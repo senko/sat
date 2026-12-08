@@ -23,7 +23,8 @@ pub(crate) fn scratch(name: &str) -> Scratch {
     Scratch(dir)
 }
 
-/// Reads a full frame from `screen`.
+/// Reads a full frame from `screen`. (`tests/common/mod.rs` has the same
+/// function for the integration tests.)
 pub(crate) fn frame_of(screen: &mut Screen) -> Frame {
     let mut frame = Frame::default();
     screen

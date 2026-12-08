@@ -6,10 +6,6 @@
 //! Output that the tests print is `seq`: one number per line, so that the
 //! first and last number on the screen say what the viewport shows.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use support::{CLEAR_KEEP_CURSOR as CLEAR, SHELL, Sat, WAIT, golden};

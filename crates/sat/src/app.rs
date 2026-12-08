@@ -348,9 +348,14 @@ impl App {
             });
     }
 
+    /// True while the edit dialog or a confirmation is open.
+    fn dialog_open(&self) -> bool {
+        self.alert.borrow().is_some() || self.edit.borrow().is_some()
+    }
+
     /// Runs a window key. Nothing happens while a dialog is open.
     fn run_shortcut(self: &Rc<Self>, shortcut: AppShortcut) {
-        if self.alert.borrow().is_some() || self.edit.borrow().is_some() {
+        if self.dialog_open() {
             return;
         }
         let visible = self.visible.get();
@@ -368,23 +373,16 @@ impl App {
                 }
             }
             AppShortcut::PreviousShell | AppShortcut::NextShell => {
-                let dir = if shortcut == AppShortcut::NextShell {
-                    Direction::Next
-                } else {
-                    Direction::Previous
-                };
-                let target = self.model.borrow().adjacent_shell(visible, dir);
+                let target = self
+                    .model
+                    .borrow()
+                    .adjacent_shell(visible, direction_of(shortcut));
                 if let Some(id) = target {
                     self.show_shell(id, true);
                 }
             }
             AppShortcut::MoveShellUp | AppShortcut::MoveShellDown => {
-                let dir = if shortcut == AppShortcut::MoveShellDown {
-                    Direction::Next
-                } else {
-                    Direction::Previous
-                };
-                self.shift_shell(visible, dir);
+                self.shift_shell(visible, direction_of(shortcut));
             }
             AppShortcut::Quit => self.window.close(),
         }
@@ -563,7 +561,7 @@ impl App {
     /// Opens the edit dialog of `project`. Ignored for an unknown project
     /// and while an edit dialog or a confirmation is open.
     pub(crate) fn edit_project(self: &Rc<Self>, project: ProjectId) {
-        if self.edit.borrow().is_some() || self.alert.borrow().is_some() {
+        if self.dialog_open() {
             log::debug!("edit project {project}: a dialog is already open");
             return;
         }
@@ -908,6 +906,15 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
                 log::error!("{e:#}");
             }
         }),
+    }
+}
+
+/// The direction of a shortcut that goes to the next or previous shell, or
+/// moves the shell down or up: down and next are `Next`.
+fn direction_of(shortcut: AppShortcut) -> Direction {
+    match shortcut {
+        AppShortcut::NextShell | AppShortcut::MoveShellDown => Direction::Next,
+        _ => Direction::Previous,
     }
 }
 

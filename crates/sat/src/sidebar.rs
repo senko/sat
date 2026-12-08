@@ -72,6 +72,11 @@ pub(crate) fn edit_button_name(project: ProjectId) -> String {
     format!("edit-project-{project}")
 }
 
+/// The widget name of the "+" button of a project row.
+pub(crate) fn new_shell_button_name(project: ProjectId) -> String {
+    format!("new-shell-{project}")
+}
+
 /// Style of the close buttons (small, and visible only on the hovered and
 /// the selected row) and of the drop line (a line in the accent color at
 /// the upper or lower edge of a row, [`dnd`]).
@@ -459,7 +464,7 @@ impl Sidebar {
     /// The "+" button of a project row.
     fn new_shell_button(&self, project: ProjectId) -> gtk::Button {
         let button = gtk::Button::builder()
-            .name(format!("new-shell-{project}"))
+            .name(new_shell_button_name(project))
             .icon_name("list-add-symbolic")
             .tooltip_text("New Shell")
             .css_classes(["flat"])

@@ -19,9 +19,10 @@
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    io::Read,
     path::{Path, PathBuf},
 };
+
+use crate::files::{ReadProblem, read_regular_capped, xdg_file};
 
 /// The largest config file that sat reads, in bytes. A larger file is
 /// ignored as a whole.
@@ -151,9 +152,7 @@ pub enum DiagnosticKind {
 /// ignored (the XDG specification says so). `None` when neither variable
 /// gives an absolute directory.
 pub fn config_path(xdg_config_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
-    let base = absolute(xdg_config_home).or_else(|| absolute(home).map(|h| h.join(".config")))?;
-    Some(base.join("sat").join("config"))
+    xdg_file(xdg_config_home, home, ".config", "config")
 }
 
 /// The config file path from the environment (see [`config_path`]).
@@ -181,38 +180,15 @@ pub fn load() -> (Option<PathBuf>, Config, Vec<Diagnostic>) {
 /// error: it gives the default [`Config`] and no diagnostics.
 pub fn load_from(path: &Path) -> (Config, Vec<Diagnostic>) {
     let file_problem = |kind| (Config::default(), vec![Diagnostic { line: None, kind }]);
-    // Only a regular file is read: opening a FIFO without a writer would
-    // block the start of sat, and a device such as /dev/zero never ends.
-    match std::fs::metadata(path) {
-        Ok(meta) if !meta.is_file() => return file_problem(DiagnosticKind::NotAFile),
-        Ok(_) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return (Config::default(), Vec::new());
+    match read_regular_capped(path, MAX_FILE_BYTES) {
+        Ok(Some(bytes)) => parse(&bytes),
+        Ok(None) => (Config::default(), Vec::new()),
+        Err(ReadProblem::NotAFile) => file_problem(DiagnosticKind::NotAFile),
+        Err(ReadProblem::TooLarge) => file_problem(DiagnosticKind::FileTooLarge),
+        Err(ReadProblem::Open(e) | ReadProblem::Read(e)) => {
+            file_problem(DiagnosticKind::Io(e.to_string()))
         }
-        Err(e) => return file_problem(DiagnosticKind::Io(e.to_string())),
     }
-    // NotFound again: the file can vanish between the metadata call and
-    // the open.
-    let file = match std::fs::File::open(path) {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return (Config::default(), Vec::new());
-        }
-        Err(e) => return file_problem(DiagnosticKind::Io(e.to_string())),
-    };
-    let mut bytes = Vec::new();
-    // One byte more than the cap shows that the file is too large, without
-    // reading all of a huge file.
-    let limit = u64::try_from(MAX_FILE_BYTES)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    if let Err(e) = file.take(limit).read_to_end(&mut bytes) {
-        return file_problem(DiagnosticKind::Io(e.to_string()));
-    }
-    if bytes.len() > MAX_FILE_BYTES {
-        return file_problem(DiagnosticKind::FileTooLarge);
-    }
-    parse(&bytes)
 }
 
 /// Collects diagnostics up to [`MAX_DIAGNOSTICS`].
@@ -410,6 +386,7 @@ fn parse_palette_entry(value: &str) -> Option<(u8, Rgb)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::Scratch;
 
     fn rgb(r: u8, g: u8, b: u8) -> Rgb {
         Rgb { r, g, b }
@@ -784,8 +761,8 @@ mod tests {
 
     #[test]
     fn file_is_read_and_a_directory_is_reported() {
-        let dir = std::env::temp_dir().join(format!("sat-core-config-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create the test directory");
+        let scratch = Scratch::new("config");
+        let dir = scratch.path();
         let file = dir.join("config");
         std::fs::write(&file, "font-size = 13\nbad").expect("write the file");
         let (c, d) = load_from(&file);
@@ -793,7 +770,7 @@ mod tests {
         assert_eq!(d.len(), 1);
         // A directory in place of the file (the same for a FIFO or a
         // device): not read, one diagnostic, no panic.
-        let (c, d) = load_from(&dir);
+        let (c, d) = load_from(dir);
         assert_eq!(c, Config::default());
         assert!(matches!(
             d.as_slice(),
@@ -802,14 +779,12 @@ mod tests {
                 kind: DiagnosticKind::NotAFile
             }]
         ));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn file_over_the_cap_is_ignored() {
-        let dir = std::env::temp_dir().join(format!("sat-core-big-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("create the test directory");
-        let file = dir.join("config");
+        let dir = Scratch::new("big");
+        let file = dir.path().join("config");
         let mut text = b"font-size = 13\n".to_vec();
         text.resize(MAX_FILE_BYTES + 1, b'\n');
         std::fs::write(&file, text).expect("write the file");
@@ -822,6 +797,5 @@ mod tests {
                 kind: DiagnosticKind::FileTooLarge
             }]
         );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

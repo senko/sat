@@ -1,5 +1,6 @@
-//! Hostile config files (`fixtures/hostile/config/`): each must parse
-//! without a panic, within a time bound, and give a sane result.
+//! Hostile config files (`fixtures/hostile/config/`) and state files
+//! (`fixtures/hostile/state/`): each must load without a panic, within a
+//! time bound, and give a sane result.
 
 use std::{
     fmt::Write as _,
@@ -12,6 +13,31 @@ use sat_core::config::{self, Config, DiagnosticKind};
 /// The time that one file may take. Parsing takes milliseconds; the bound
 /// only catches quadratic behavior.
 const LIMIT: Duration = Duration::from_secs(5);
+
+/// A temporary directory that is removed when the guard drops.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    /// Creates an empty directory for the test `name` (the process ID keeps
+    /// parallel test runs apart).
+    fn new(name: &str) -> Self {
+        let d =
+            std::env::temp_dir().join(format!("sat-core-hostile-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).expect("create the test directory");
+        Self(d)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 
 fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/config")
@@ -101,9 +127,8 @@ fn ten_megabyte_line() {
 #[test]
 fn ten_megabyte_file_of_short_lines() {
     let bytes = "a=b\n".repeat(10 * 1024 * 1024 / 4);
-    let dir = std::env::temp_dir().join(format!("sat-core-hostile-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("create the test directory");
-    let file = dir.join("config");
+    let dir = Scratch::new("big-config");
+    let file = dir.path().join("config");
     std::fs::write(&file, &bytes).expect("write the file");
     let start = Instant::now();
     let (c, d) = config::load_from(&file);
@@ -114,7 +139,6 @@ fn ten_megabyte_file_of_short_lines() {
         d.first().map(|d| &d.kind),
         Some(&DiagnosticKind::FileTooLarge)
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -160,7 +184,7 @@ mod state {
         text,
     };
 
-    use super::LIMIT;
+    use super::{LIMIT, Scratch};
 
     /// What a fixture must give.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -201,21 +225,11 @@ mod state {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/state")
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "sat-core-hostile-state-{}-{name}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).expect("create the test directory");
-        d
-    }
-
     /// Loads `bytes` as a state file within [`LIMIT`] and checks what holds
     /// for every result. Returns the result and the origin.
     fn check(name: &str, bytes: &[u8]) -> (Vec<SavedProject>, Origin) {
-        let dir = scratch(name);
-        let path = dir.join("state.json");
+        let dir = Scratch::new(name);
+        let path = dir.path().join("state.json");
         fs::write(&path, bytes).expect("write the file");
         let start = Instant::now();
         let loaded = state::load(&path, "/home/u");
@@ -259,7 +273,6 @@ mod state {
             Origin::Loaded => assert!(path.exists(), "{name}"),
             Origin::FirstRun => panic!("{name}: first run"),
         }
-        let _ = fs::remove_dir_all(&dir);
         (loaded.projects, loaded.origin)
     }
 
@@ -367,8 +380,8 @@ mod state {
 
     #[test]
     fn a_stored_state_survives_a_save_and_load() {
-        let dir = scratch("roundtrip");
-        let path = dir.join("a/b/state.json");
+        let dir = Scratch::new("roundtrip");
+        let path = dir.path().join("a/b/state.json");
         let projects: Vec<SavedProject> = (0..50)
             .map(|i| SavedProject {
                 id: i,
@@ -378,6 +391,5 @@ mod state {
             .collect();
         state::save(&path, &projects).expect("save");
         assert_eq!(state::load(&path, "/").projects, projects);
-        let _ = fs::remove_dir_all(&dir);
     }
 }

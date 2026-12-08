@@ -6,16 +6,16 @@
 //! `SAT_RANDOM_STREAMS` (default 20), `SAT_RANDOM_STREAM_BYTES` (default
 //! 262144).
 
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+#[allow(
+    dead_code,
+    reason = "the helpers are shared by several test binaries; each uses a part"
+)]
+mod common;
 
+use std::time::Duration;
+
+use common::fixtures;
 use sat_term::{Frame, Pointer, Screen};
-
-fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
-}
 
 fn replay(name: &str, cols: u16, rows: u16) -> Screen {
     let bytes = std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture");

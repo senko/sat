@@ -13,6 +13,8 @@ in [ADR 0005](adr/0005-testing-strategy.md).
 - `just deps`: download (once) and link the pinned build inputs. The
   recipes that build (`lint`, `test`, `build`, `run`, `check`) run it
   first.
+- `just audit`: security advisories of the dependencies (`cargo deny
+  check advisories`; needs the network, so not part of `just check`).
 
 Test binaries run with a memory limit of 8 GB (`.cargo/run-capped`, a
 systemd scope; `SAT_MEMORY_MAX` changes it). Temporary files go to `tmp/`
@@ -94,17 +96,22 @@ holds malformed inputs; each feature that reads such input adds cases.
 
 `crates/sat/tests/gui.rs`, with the harness in
 `crates/sat/tests/support/mod.rs`. Helpers that several test binaries
-use (`WAIT`, `SHELL`, `CLEAR`, `Sat::start_at_prompt`, `Sat::show`,
-`Sat::start_cat`, `Sat::wait_for`, `Sat::wait_frames`,
-`Sat::widget_bounds`, `settle`, `expect_tput`, `golden::pixel`, and real
-input with `xtest::Xtest`) live in the support module; add new shared
-helpers there, not in one test file. The
-sat-term tests share `crates/sat-term/tests/common/mod.rs` (integration
-tests) and `crates/sat-term/src/testutil.rs` (unit tests). Each test starts its own `Xvfb`
+use (`WAIT`, `SHELL`, `CLEAR`, `remote`, `layout`, `wait_gone`,
+`expect_cwd`, `Sat::start_at_prompt`, `Sat::start_with_shells`,
+`Sat::show`, `Sat::start_cat`, `Sat::run_marked`, `Sat::wait_for`,
+`Sat::wait_frames`, `Sat::widget_bounds`, `settle`, `expect_tput`,
+`golden::pixel`, and real input with `xtest::Xtest`) live in the support
+module, which allows dead code once for all test binaries; add new shared
+helpers there, not in one test file. The sat-term tests share
+`crates/sat-term/tests/common/mod.rs` (integration tests) and
+`crates/sat-term/src/testutil.rs` (unit tests); the sat-core unit tests
+share `crates/sat-core/src/testutil.rs`. Each test starts its own `Xvfb`
 (`-displayfd`), its own `dbus-daemon` (session policy, see below), and sat with
 `--automation` and a cleared environment (private `HOME` and XDG
 directories, `GDK_BACKEND=x11`, `GSK_RENDERER=cairo`,
-`GSETTINGS_BACKEND=memory`, `SHELL=/bin/bash`). A guard stops the three
+`GSETTINGS_BACKEND=memory`, `GTK_A11Y=none`, `NO_AT_BRIDGE=1`,
+`GIO_USE_VFS=local`, `GDK_DEBUG=no-portals`, `SHELL=/bin/bash`). A guard
+stops the three
 processes by PID when the test ends, also on a panic. Waits use the
 server-side `WaitForText`, pipes with a deadline, a pidfd for process
 exit, and the server-side `WaitFrames` (frames of sat's window); no
@@ -131,12 +138,9 @@ directory with the bus socket moves to `$XDG_RUNTIME_DIR/sat-test-*`,
 because Unix socket paths are limited to 108 bytes; the guard removes it.
 The private bus runs with its own configuration (`bus.conf` in the
 runtime directory): the policy of the standard session bus, but no
-service directories, so it starts no service on demand. Before this
-(until M2 feature 2), D-Bus activation started the document portal on
-the test bus, which mounted `doc` in the runtime directory; the guard
-could not remove a directory with a live mount, and empty `sat-test-*`
-directories stayed in `$XDG_RUNTIME_DIR`. sat also runs with
-`GIO_USE_VFS=local` and `GDK_DEBUG=no-portals` in the tests.
+service directories, so it starts no service on demand (no document
+portal, gvfs or accessibility bus; the devlog of M2 feature 2 has the
+history).
 
 ## Resize tests
 

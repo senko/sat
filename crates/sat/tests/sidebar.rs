@@ -5,59 +5,19 @@
 //! through `ActivateWidget`, which clicks a button or activates a row as
 //! the user does. Real pointer input (`XTest`) comes with drag and drop.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use std::time::Duration;
 
 use gtk::{gio, glib::prelude::*};
-use support::{RowInfo, SHELL, STATE_FILE, Sat, WAIT, expected_grid};
-
-/// The remote error name of a D-Bus error.
-fn remote(err: &gtk::glib::Error) -> String {
-    gio::DBusError::remote_error(err).map_or_else(String::new, |s| s.to_string())
-}
-
-/// Runs `command` in shell `id` and waits until it is done.
-fn run(sat: &Sat, id: u64, command: &str, tag: &str) {
-    sat.send_text(id, &format!("{command}; echo {tag}-$((40+2))\n"));
-    sat.expect_text(id, &format!("{tag}-42"), WAIT);
-}
-
-/// Waits until shell `id` is gone.
-fn wait_gone(sat: &Sat, id: u64) {
-    sat.wait_for(&format!("shell {id} to end"), Sat::shells, |shells| {
-        !shells.contains(&id)
-    });
-}
+use support::{
+    RowInfo, SHELL, STATE_FILE, Sat, WAIT, expect_cwd, expected_grid, remote, wait_gone,
+};
 
 /// Ends shell `id` with `exit` and waits until it is gone.
 fn exit_shell(sat: &Sat, id: u64) {
     sat.send_text(id, "exit\n");
     wait_gone(sat, id);
-}
-
-/// Checks in shell `id` that its working directory is `dir`.
-fn expect_cwd(sat: &Sat, id: u64, dir: &std::path::Path, tag: &str) {
-    let dir = dir.to_str().expect("UTF-8 path");
-    sat.send_text(
-        id,
-        &format!("[ \"$PWD\" = '{dir}' ] && echo {tag}-ok-$((6*7)) || echo {tag}-bad-$((6*7))\n"),
-    );
-    sat.expect_text(id, &format!("{tag}-"), WAIT);
-    sat.wait_for(
-        &format!("the cwd check {tag}"),
-        |sat| sat.screen_text(id),
-        |text| text.contains(&format!("{tag}-ok-42")) || text.contains(&format!("{tag}-bad-42")),
-    );
-    let text = sat.screen_text(id);
-    assert!(
-        text.contains(&format!("{tag}-ok-42")),
-        "shell {id} is not in {dir}:\n{text}"
-    );
 }
 
 fn row(name: &str, label: &str, selected: bool) -> RowInfo {
@@ -244,7 +204,7 @@ fn two_shells_that_end_together_leave_the_right_shell_shown() {
     // with one `kill`, so both ends arrive at about the same time. The
     // first removal may pick a shell that has also ended; the second one
     // must still leave shell 1 shown.
-    run(&sat, 3, "echo pid-$$-end", "p3");
+    sat.run_marked(3, "echo pid-$$-end", "p3");
     let text = sat.screen_text(3);
     let pid: u32 = text
         .split("pid-")
@@ -274,7 +234,7 @@ fn two_shells_that_end_together_leave_the_right_shell_shown() {
 #[test]
 fn window_title_and_rows_follow_the_terminal_titles() {
     let sat = Sat::start("titles");
-    run(&sat, SHELL, "printf '\\033]2;one\\007'", "t1");
+    sat.run_marked(SHELL, "printf '\\033]2;one\\007'", "t1");
     assert_eq!(sat.window_title(), "one");
     assert_eq!(sat.new_shell(1), 2);
     sat.expect_text(2, "$", WAIT);
@@ -283,16 +243,16 @@ fn window_title_and_rows_follow_the_terminal_titles() {
     let labels =
         |sat: &Sat| -> Vec<String> { sat.sidebar_rows().into_iter().map(|r| r.label).collect() };
     assert_eq!(labels(&sat), ["New Project", "one", "bash"]);
-    run(&sat, 2, "printf '\\033]2;two\\007'", "t2");
+    sat.run_marked(2, "printf '\\033]2;two\\007'", "t2");
     assert_eq!(sat.window_title(), "two");
     sat.show_shell(SHELL);
     assert_eq!(sat.window_title(), "one");
     // A hidden shell's title changes its row, not the window title.
-    run(&sat, 2, "printf '\\033]2;deux\\007'", "t3");
+    sat.run_marked(2, "printf '\\033]2;deux\\007'", "t3");
     assert_eq!(sat.window_title(), "one");
     assert_eq!(labels(&sat), ["New Project", "one", "deux"]);
     // An empty title: the row shows the name again, the window "sat".
-    run(&sat, SHELL, "printf '\\033]2;\\007'", "t4");
+    sat.run_marked(SHELL, "printf '\\033]2;\\007'", "t4");
     assert_eq!(sat.window_title(), "sat");
     assert_eq!(labels(&sat), ["New Project", "bash", "deux"]);
 }
@@ -304,7 +264,7 @@ fn hidden_shells_keep_running_and_draw_when_shown() {
     sat.expect_text(2, "$", WAIT);
     sat.frame_stats(SHELL, true);
     // Output of the hidden shell reaches its terminal.
-    run(&sat, SHELL, "echo hidden-out", "h1");
+    sat.run_marked(SHELL, "echo hidden-out", "h1");
     assert!(sat.screen_text(SHELL).contains("hidden-out"));
     // The hidden view does not draw.
     assert_eq!(sat.frame_stats(SHELL, false).0, 0);
@@ -370,7 +330,7 @@ fn each_terminal_keeps_its_font_size_scroll_and_selection() {
         |sat| sat.font_size(SHELL),
         |&pt| pt > 11.5,
     );
-    run(&sat, SHELL, "seq 1 300", "s1");
+    sat.run_marked(SHELL, "seq 1 300", "s1");
     sat.scroll(SHELL, -5.0);
     let position = sat.scroll_position(SHELL);
     assert!(position.0 < position.1 - position.2, "{position:?}");
@@ -384,7 +344,7 @@ fn each_terminal_keeps_its_font_size_scroll_and_selection() {
         (sat.font_size(2) - 11.0).abs() < 1e-6,
         "new terminals use the config size"
     );
-    run(&sat, 2, "echo other", "s2");
+    sat.run_marked(2, "echo other", "s2");
 
     sat.show_shell(SHELL);
     assert!((sat.font_size(SHELL) - big).abs() < 1e-6);
@@ -610,5 +570,5 @@ fn a_hidden_shell_with_5_mb_of_output_shows_its_end() {
         "history {history} rows (total {total}, visible {visible})"
     );
     // The shell works afterwards.
-    run(&sat, 2, "echo after", "af");
+    sat.run_marked(2, "echo after", "af");
 }

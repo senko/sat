@@ -5,29 +5,17 @@
 //! wheel on the sidebar, the list's keyboard navigation, the focus chain
 //! into a row's button, and the window's key controller.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use support::{
-    SHELL, STATE_FILE, Sat, WAIT,
+    SHELL, STATE_FILE, Sat, WAIT, expect_cwd,
     xtest::{self, Xtest, keysym},
 };
 
 /// sat with project 1 (shells 1, 2, 3) and project 2 (shell 4); shell 1
 /// is shown.
 fn start_with_shells(name: &str) -> Sat {
-    let sat = Sat::start(name);
-    assert_eq!(sat.new_shell(1), 2);
-    assert_eq!(sat.new_shell(1), 3);
-    assert_eq!(sat.new_project(), (2, 4));
-    for id in 2..=4 {
-        sat.expect_text(id, "$", WAIT);
-    }
-    sat.show_shell(1);
-    sat
+    Sat::start_with_shells(name, 3, 1)
 }
 
 #[test]
@@ -116,8 +104,7 @@ fn a_window_key_works_with_the_focus_in_the_sidebar() {
     sat.wait_for("wrapped to shell 1", Sat::visible_shell, |v| {
         *v == (1, true)
     });
-    sat.send_text(4, "echo end-$((40+2))\n");
-    sat.expect_text(4, "end-42", WAIT);
+    sat.run_marked(4, "", "end");
     // A key that reached bash would stand before the command (for
     // example `~` from CSI 6;5~).
     let text = sat.screen_text(4);
@@ -151,26 +138,6 @@ fn the_wheel_scrolls_the_sidebar() {
     // The wheel does not change the selection or the projects.
     assert_eq!(sat.visible_shell(), (0, false));
     assert_eq!(sat.projects().len(), 40);
-}
-
-/// Checks in shell `id` that its working directory is `dir`.
-fn expect_cwd(sat: &Sat, id: u64, dir: &std::path::Path, tag: &str) {
-    let dir = dir.to_str().expect("UTF-8 path");
-    sat.expect_text(id, "$", WAIT);
-    sat.send_text(
-        id,
-        &format!("[ \"$PWD\" = '{dir}' ] && echo {tag}-ok-$((6*7)) || echo {tag}-bad-$((6*7))\n"),
-    );
-    sat.wait_for(
-        &format!("the cwd check {tag}"),
-        |sat| sat.screen_text(id),
-        |text| text.contains(&format!("{tag}-ok-42")) || text.contains(&format!("{tag}-bad-42")),
-    );
-    let text = sat.screen_text(id);
-    assert!(
-        text.contains(&format!("{tag}-ok-42")),
-        "shell {id} is not in {dir}:\n{text}"
-    );
 }
 
 #[test]

@@ -33,12 +33,10 @@ use std::{
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
+use sat_core::model::ShellId;
 use sat_term::{
     ClipboardTarget, Event, KeyEvent, Pointer, Screen, ScrollPosition, Session, SessionOptions,
 };
-
-/// The ID of a shell. IDs are never reused within one run.
-pub(crate) type ShellId = u64;
 
 /// Bytes that one read wakeup takes from the PTY (ADR 0007).
 const READ_CHUNK: usize = 64 * 1024;

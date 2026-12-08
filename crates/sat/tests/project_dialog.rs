@@ -5,15 +5,10 @@
 //! (`choose-folder`, a `GtkFileDialog`) is checked by the owner on the
 //! desktop: it needs a file chooser that the test display does not have.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
-use gtk::gio;
 use support::{
-    STATE_FILE, Sat, WAIT,
+    STATE_FILE, Sat, WAIT, expect_cwd, remote,
     xtest::{Xtest, keysym},
 };
 
@@ -22,11 +17,6 @@ const CANCEL: &str = "dialog-cancel";
 const NAME: &str = "project-name";
 const DIR: &str = "project-dir";
 const DELETE: &str = "delete-project";
-
-/// The remote error name of a D-Bus error.
-fn remote(err: &gtk::glib::Error) -> String {
-    gio::DBusError::remote_error(err).map_or_else(String::new, |s| s.to_string())
-}
 
 /// A directory below the test's HOME.
 fn make_dir(sat: &Sat, relative: &str) -> String {
@@ -56,21 +46,6 @@ fn label_of(sat: &Sat, row: &str) -> String {
 
 fn save_sensitive(sat: &Sat) -> bool {
     sat.widget_state(SAVE).sensitive
-}
-
-/// Checks in shell `id` that its working directory is `dir`.
-fn expect_cwd(sat: &Sat, id: u64, dir: &str) {
-    sat.send_text(
-        id,
-        &format!("[ \"$PWD\" = '{dir}' ] && echo cwd-ok-$((6*7)) || echo cwd-bad-$((6*7))\n"),
-    );
-    sat.wait_for(
-        "the cwd check",
-        |sat| sat.screen_text(id),
-        |t| t.contains("cwd-ok-42") || t.contains("cwd-bad-42"),
-    );
-    let text = sat.screen_text(id);
-    assert!(text.contains("cwd-ok-42"), "not in {dir}:\n{text}");
 }
 
 #[test]
@@ -105,7 +80,7 @@ fn the_dialog_shows_the_project_and_save_applies_it() {
     // New shells start in the new directory.
     let shell = sat.new_shell(1);
     sat.expect_text(shell, "$", WAIT);
-    expect_cwd(&sat, shell, &work);
+    expect_cwd(&sat, shell, &work, "cwd");
     // The dialog shows the new values the next time.
     open(&sat, 1);
     assert_eq!(sat.widget_state(NAME).text, "Work");
@@ -488,6 +463,5 @@ fn closed_dialogs_are_freed() {
     assert_eq!(sat.live_objects(), (1, 1, 1));
     sat.wait_for("the file descriptors", Sat::open_fds, |&n| n == fds);
     // The project's shell works after all of it.
-    sat.send_text(1, "echo alive-$((40+2))\n");
-    sat.expect_text(1, "alive-42", WAIT);
+    sat.run_marked(1, "", "alive");
 }

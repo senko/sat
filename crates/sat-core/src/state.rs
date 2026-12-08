@@ -28,7 +28,7 @@ use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Write,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
@@ -36,7 +36,10 @@ use std::{
 use log::warn;
 use serde::{Deserialize, Serialize};
 
-use crate::text::{self, DEFAULT_PROJECT_NAME};
+use crate::{
+    files::{ReadProblem, read_regular_capped, xdg_file},
+    text::{self, DEFAULT_PROJECT_NAME},
+};
 
 /// The format version that this code writes and reads.
 const VERSION: u32 = 1;
@@ -130,10 +133,7 @@ fn io(what: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> StateEr
 /// `xdg_state_home` is ignored (the XDG specification says so). `None`
 /// when neither variable gives an absolute directory.
 pub fn state_path(xdg_state_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    let absolute = |v: Option<OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
-    let base =
-        absolute(xdg_state_home).or_else(|| absolute(home).map(|h| h.join(".local/state")))?;
-    Some(base.join("sat").join("state.json"))
+    xdg_file(xdg_state_home, home, ".local/state", "state.json")
 }
 
 /// The state file path from the environment (see [`state_path`]).
@@ -183,6 +183,8 @@ pub fn load(path: &Path, default_dir: &str) -> Loaded {
 /// Parses the file content. `Err` means that the file cannot be used.
 fn parse(bytes: &[u8]) -> Result<(Vec<SavedProject>, Vec<String>), String> {
     // serde_json limits the nesting depth (128): deep input is an error.
+    // Two passes: the header alone gives the "unknown version" message for
+    // a file of another version, whose other fields may differ in shape.
     let header: Header =
         serde_json::from_slice(bytes).map_err(|e| format!("not a valid state file: {e}"))?;
     if header.version != VERSION {
@@ -227,21 +229,13 @@ fn parse(bytes: &[u8]) -> Result<(Vec<SavedProject>, Vec<String>), String> {
 /// Reads at most [`MAX_STATE_BYTES`]; `Ok(None)` when the file does not
 /// exist. Only a regular file is read (a FIFO would block the start).
 fn read_capped(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::metadata(path) {
-        Ok(m) if m.is_file() => {}
-        Ok(_) => return Err("not a regular file".to_owned()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot read: {e}")),
-    }
-    let file = File::open(path).map_err(|e| format!("cannot open: {e}"))?;
-    let mut bytes = Vec::new();
-    file.take(MAX_STATE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read: {e}"))?;
-    if bytes.len() as u64 > MAX_STATE_BYTES {
-        return Err(format!("larger than {MAX_STATE_BYTES} bytes"));
-    }
-    Ok(Some(bytes))
+    let max = usize::try_from(MAX_STATE_BYTES).unwrap_or(usize::MAX);
+    read_regular_capped(path, max).map_err(|problem| match problem {
+        ReadProblem::NotAFile => "not a regular file".to_owned(),
+        ReadProblem::TooLarge => format!("larger than {MAX_STATE_BYTES} bytes"),
+        ReadProblem::Open(e) => format!("cannot open: {e}"),
+        ReadProblem::Read(e) => format!("cannot read: {e}"),
+    })
 }
 
 /// `path` with `suffix` appended to the file name.
@@ -339,15 +333,8 @@ fn write_synced(tmp: &Path, json: &[u8]) -> Result<(), StateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::Scratch;
     use std::fmt::Write as _;
-
-    fn dir(name: &str) -> PathBuf {
-        // TMPDIR is the checkout's tmp/ (.cargo/config.toml).
-        let d = std::env::temp_dir().join(format!("sat-core-state-{name}"));
-        let _ = fs::remove_dir_all(&d);
-        fs::create_dir_all(&d).expect("create the test directory");
-        d
-    }
 
     fn project(id: u64, name: &str) -> SavedProject {
         SavedProject {
@@ -381,7 +368,8 @@ mod tests {
 
     #[test]
     fn round_trip_keeps_order() {
-        let path = dir("rt").join("sat/state.json");
+        let dir = Scratch::new("rt");
+        let path = dir.path().join("sat/state.json");
         let projects = vec![project(3, "b \"quoted\" ✓"), project(1, "a\\b")];
         save(&path, &projects).expect("save");
         let loaded = load(&path, "/home/u");
@@ -393,7 +381,8 @@ mod tests {
 
     #[test]
     fn empty_list_stays_empty() {
-        let path = dir("empty-list").join("state.json");
+        let dir = Scratch::new("empty-list");
+        let path = dir.path().join("state.json");
         save(&path, &[]).expect("save");
         let loaded = load(&path, "/home/u");
         assert_eq!(loaded.projects, Vec::<SavedProject>::new());
@@ -402,17 +391,19 @@ mod tests {
 
     #[test]
     fn missing_file_is_the_first_run() {
-        let loaded = load(&dir("missing").join("state.json"), "/home/u");
+        let dir = Scratch::new("missing");
+        let loaded = load(&dir.path().join("state.json"), "/home/u");
         assert_eq!(loaded.projects, fresh_projects());
         assert_eq!(loaded.warnings, Vec::<String>::new());
         assert_eq!(loaded.origin, Origin::FirstRun);
     }
 
-    fn load_bytes(name: &str, bytes: &[u8]) -> (PathBuf, Loaded) {
-        let path = dir(name).join("state.json");
+    fn load_bytes(name: &str, bytes: &[u8]) -> (Scratch, PathBuf, Loaded) {
+        let dir = Scratch::new(name);
+        let path = dir.path().join("state.json");
         fs::write(&path, bytes).expect("write");
         let loaded = load(&path, "/home/u");
-        (path, loaded)
+        (dir, path, loaded)
     }
 
     #[test]
@@ -443,7 +434,7 @@ mod tests {
             ("huge", vec![b' '; 2 * 1024 * 1024]),
         ];
         for (name, bytes) in cases {
-            let (path, loaded) = load_bytes(name, &bytes);
+            let (_dir, path, loaded) = load_bytes(name, &bytes);
             assert_eq!(loaded.projects, fresh_projects(), "{name}");
             assert!(!loaded.warnings.is_empty(), "{name}");
             let Origin::Recovered {
@@ -460,7 +451,8 @@ mod tests {
 
     #[test]
     fn a_newer_bad_file_replaces_an_older_backup() {
-        let path = dir("bad-twice").join("state.json");
+        let dir = Scratch::new("bad-twice");
+        let path = dir.path().join("state.json");
         fs::write(&path, b"one").expect("write");
         load(&path, "/");
         fs::write(&path, b"two").expect("write");
@@ -473,7 +465,8 @@ mod tests {
 
     #[test]
     fn a_directory_is_not_read() {
-        let d = dir("not-a-file");
+        let dir = Scratch::new("not-a-file");
+        let d = dir.path();
         let path = d.join("state.json");
         fs::create_dir(&path).expect("mkdir");
         let loaded = load(&path, "/home/u");
@@ -483,7 +476,7 @@ mod tests {
 
     #[test]
     fn entries_are_repaired_or_dropped() {
-        let (_, loaded) = load_bytes(
+        let (_dir, _, loaded) = load_bytes(
             "dup",
             "{\"version\":1,\"unknown\":true,\"projects\":[\
              {\"id\":1,\"name\":\"a\\u0000b\\u001b[31m\\u202e\",\"dir\":\"/x\"},\
@@ -507,7 +500,7 @@ mod tests {
             r#"{{"version":1,"projects":[{{"id":1,"name":"{}","dir":"/"}}]}}"#,
             "é".repeat(5000)
         );
-        let (_, loaded) = load_bytes("longname", json.as_bytes());
+        let (_dir, _, loaded) = load_bytes("longname", json.as_bytes());
         assert_eq!(
             loaded.projects.first().map(|p| p.name.chars().count()),
             Some(200)
@@ -522,14 +515,15 @@ mod tests {
         }
         json.pop();
         json.push_str("]}");
-        let (_, loaded) = load_bytes("many", json.as_bytes());
+        let (_dir, _, loaded) = load_bytes("many", json.as_bytes());
         assert_eq!(loaded.projects.len(), MAX_PROJECTS);
         assert_eq!(loaded.warnings.len(), 1);
     }
 
     #[test]
     fn save_replaces_and_a_stale_temp_file_does_not_matter() {
-        let path = dir("replace").join("state.json");
+        let dir = Scratch::new("replace");
+        let path = dir.path().join("state.json");
         fs::write(with_suffix(&path, ".tmp"), b"junk").expect("write");
         save(&path, &[project(1, "a")]).expect("save");
         save(&path, &[project(2, "b")]).expect("save again");
@@ -539,7 +533,8 @@ mod tests {
     #[test]
     fn files_and_directory_are_private() {
         use std::os::unix::fs::PermissionsExt as _;
-        let d = dir("modes");
+        let dir = Scratch::new("modes");
+        let d = dir.path();
         let path = d.join("new").join("state.json");
         // A stale temporary file with a wider mode must not pass it on.
         fs::create_dir_all(d.join("new")).expect("mkdir");
@@ -558,7 +553,8 @@ mod tests {
 
     #[test]
     fn a_bad_file_gets_a_numbered_backup_when_bad_is_taken() {
-        let d = dir("bad-taken");
+        let dir = Scratch::new("bad-taken");
+        let d = dir.path();
         let path = d.join("state.json");
         fs::write(&path, b"not json").expect("write");
         fs::create_dir_all(with_suffix(&path, ".bad")).expect("a directory named .bad");
@@ -578,7 +574,8 @@ mod tests {
 
     #[test]
     fn save_error_leaves_no_temp_file() {
-        let d = dir("save-error");
+        let dir = Scratch::new("save-error");
+        let d = dir.path();
         // The target is a directory: the rename fails.
         let path = d.join("state.json");
         fs::create_dir(&path).expect("mkdir");

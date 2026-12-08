@@ -15,6 +15,13 @@
 //! (see [`FONT_FILES`]), with the font cache in the test's directory.
 //! Golden screenshots are compared in [`golden`]. Real pointer and key
 //! input goes through [`xtest`] (ADR 0015).
+//!
+//! Every test binary includes this module and uses a part of it.
+
+#![allow(
+    dead_code,
+    reason = "the harness is shared by several test binaries; each uses a part"
+)]
 
 pub(crate) mod corpus;
 pub(crate) mod golden;
@@ -60,7 +67,7 @@ const WINDOW_SHADOW: i32 = 10;
 pub(crate) const SCREEN: &str = "1920x1080x24";
 
 /// How long Xvfb, dbus-daemon and sat may take to start.
-pub(crate) const START_DEADLINE: Duration = Duration::from_secs(60);
+const START_DEADLINE: Duration = Duration::from_secs(60);
 
 /// The deadline for one D-Bus call that does not wait for the screen.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
@@ -491,7 +498,7 @@ impl Sat {
     /// Starts sat with `--automation`, waits until it is ready, opens one
     /// shell in the first project (the "New Project" of the first run)
     /// and waits for its prompt. That shell is [`SHELL`]: sat itself opens
-    /// no shell at start (ground rules, M2).
+    /// no shell at start (ground rules, ADR 0014).
     pub(crate) fn start(name: &str) -> Self {
         Self::start_with_env(name, &[])
     }
@@ -1610,6 +1617,94 @@ impl Sat {
     pub(crate) fn start_cat(name: &str) -> Self {
         let sat = Self::start_at_prompt(name);
         sat.exec_cat("");
+        sat
+    }
+}
+
+/// The size of the terminal view in the golden screenshots, in logical
+/// pixels (at scale 2: 749 x 480).
+pub(crate) const VIEW: (u32, u32) = (749, 644);
+
+/// The remote error name of a D-Bus error (empty when the error did not
+/// come from a remote peer).
+pub(crate) fn remote(err: &glib::Error) -> String {
+    gio::DBusError::remote_error(err).map_or_else(String::new, |s| s.to_string())
+}
+
+/// The shell IDs of each project, in order.
+pub(crate) fn layout(sat: &Sat) -> Vec<Vec<u64>> {
+    sat.projects().into_iter().map(|p| p.shells).collect()
+}
+
+/// Waits until shell `id` is gone.
+pub(crate) fn wait_gone(sat: &Sat, id: u64) {
+    sat.wait_for(&format!("shell {id} to end"), Sat::shells, |shells| {
+        !shells.contains(&id)
+    });
+}
+
+/// Checks in shell `id` that its working directory is `dir`. `tag` makes
+/// the output of this check differ from earlier ones on the screen.
+pub(crate) fn expect_cwd(sat: &Sat, id: u64, dir: impl AsRef<Path>, tag: &str) {
+    let dir = dir.as_ref().to_str().expect("UTF-8 path");
+    sat.expect_text(id, "$", WAIT);
+    sat.send_text(
+        id,
+        &format!("[ \"$PWD\" = '{dir}' ] && echo {tag}-ok-$((6*7)) || echo {tag}-bad-$((6*7))\n"),
+    );
+    sat.wait_for(
+        &format!("the cwd check {tag}"),
+        |sat| sat.screen_text(id),
+        |text| text.contains(&format!("{tag}-ok-42")) || text.contains(&format!("{tag}-bad-42")),
+    );
+    let text = sat.screen_text(id);
+    assert!(
+        text.contains(&format!("{tag}-ok-42")),
+        "shell {id} is not in {dir}:\n{text}"
+    );
+}
+
+impl Sat {
+    /// Runs `command` in shell `id` (an empty one runs nothing) and waits
+    /// until `echo <tag>-42` after it shows. The result of the arithmetic
+    /// differs from the echoed command line, so a match is output.
+    pub(crate) fn run_marked(&self, id: u64, command: &str, tag: &str) {
+        let line = if command.is_empty() {
+            format!("echo {tag}-$((40+2))\n")
+        } else {
+            format!("{command}; echo {tag}-$((40+2))\n")
+        };
+        self.send_text(id, &line);
+        self.expect_text(id, &format!("{tag}-42"), WAIT);
+    }
+
+    /// Starts sat with project 1 (shells 1 to `in_first`) and project 2
+    /// (shell `in_first + 1`), waits for all prompts and shows shell
+    /// `shown`.
+    pub(crate) fn start_with_shells(name: &str, in_first: u64, shown: u64) -> Self {
+        let sat = Self::start(name);
+        for expected in 2..=in_first {
+            assert_eq!(sat.new_shell(1), expected);
+        }
+        assert_eq!(sat.new_project(), (2, in_first + 1));
+        for id in 2..=in_first + 1 {
+            sat.expect_text(id, "$", WAIT);
+        }
+        sat.show_shell(shown);
+        sat
+    }
+
+    /// Starts sat at the prompt and shows `content` on a clear screen.
+    pub(crate) fn start_showing(name: &str, content: &str) -> Self {
+        let sat = Self::start_at_prompt(name);
+        sat.show(content);
+        sat
+    }
+
+    /// Like [`Sat::start_cat`], then clears the screen.
+    pub(crate) fn start_cat_cleared(name: &str) -> Self {
+        let sat = Self::start_cat(name);
+        sat.feed_output(SHELL, CLEAR.as_bytes());
         sat
     }
 }

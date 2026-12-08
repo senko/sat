@@ -23,7 +23,6 @@ use std::{
 };
 
 use libghostty_vt::{
-    fmt::{Format, Formatter},
     point::{Coordinate, Point, Space},
     selection::gesture::{DragEvent, Geometry, PressEvent, ReleaseEvent},
 };
@@ -244,14 +243,7 @@ impl Screen {
         let Some(selection) = self.terminal.selection()? else {
             return Ok(None);
         };
-        let mut formatter = Formatter::new(&self.terminal)?;
-        formatter
-            .set_format(Format::Plain)?
-            .set_unwrap(true)?
-            .set_trim(true)?
-            .set_selection(Some(selection))?;
-        let bytes = formatter.format_alloc(None)?;
-        Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+        self.format_plain(selection, true).map(Some)
     }
 }
 

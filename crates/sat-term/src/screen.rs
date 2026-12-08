@@ -660,9 +660,20 @@ impl Screen {
             self.terminal.grid_ref(Point::Viewport(last))?,
             false,
         );
+        self.format_plain(selection, false)
+    }
+
+    /// The text of `selection` as plain text, trailing blanks trimmed;
+    /// `unwrap` joins soft wrapped rows. Invalid UTF-8 becomes U+FFFD.
+    pub(crate) fn format_plain(
+        &self,
+        selection: Selection<'_>,
+        unwrap: bool,
+    ) -> Result<String, Error> {
         let mut formatter = Formatter::new(&self.terminal)?;
         formatter
             .set_format(Format::Plain)?
+            .set_unwrap(unwrap)?
             .set_trim(true)?
             .set_selection(Some(selection))?;
         let bytes = formatter.format_alloc(None)?;

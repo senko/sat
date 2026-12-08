@@ -18,13 +18,13 @@ use gtk::{
     prelude::*,
 };
 
-use sat_core::model::{Half, Row};
+use sat_core::model::{Half, Row, ShellId};
 
 use crate::{
     app::App,
     clipboard, live,
     sidebar::{self, RowInfo},
-    terminal::{ShellId, Terminal},
+    terminal::Terminal,
     view::TerminalView,
 };
 
@@ -330,10 +330,7 @@ fn handle_call(
     invocation: gio::DBusMethodInvocation,
 ) {
     match method {
-        "Shells" => {
-            let ids: Vec<u64> = target.app.shell_ids();
-            invocation.return_value(Some(&(ids,).to_variant()));
-        }
+        "Shells" => shells(target, invocation),
         "Projects" | "NewProject" | "NewShell" | "ShowShell" | "VisibleShell" | "CloseShell"
         | "Alert" | "AlertRespond" => {
             project_call(target, method, params, invocation);
@@ -342,10 +339,7 @@ fn handle_call(
             sidebar_call(target, method, params, invocation);
         }
         "SetWidgetText" | "WidgetState" => named_widget_call(target, method, params, invocation),
-        "LiveDialogs" => {
-            let count = u64::try_from(target.app.live_dialogs()).unwrap_or(u64::MAX);
-            invocation.return_value(Some(&(count,).to_variant()));
-        }
+        "LiveDialogs" => live_dialogs(target, invocation),
         "WidgetBounds" | "FocusedWidget" | "WaitFrames" => {
             widget_call(target, method, params, invocation);
         }
@@ -353,40 +347,11 @@ fn handle_call(
         "ScreenText" | "SendText" | "WaitForText" | "FeedOutput" => {
             shell_call(target, method, params, invocation);
         }
-        "Screenshot" => with_args(
-            params,
-            invocation,
-            |(id, path): (u64, String), invocation| {
-                if !Path::new(&path).is_absolute() {
-                    return invocation.return_dbus_error(
-                        ERR_INVALID_ARGS,
-                        "the screenshot path must be absolute",
-                    );
-                }
-                with_view(target, id, invocation, |view, invocation| {
-                    match view.screenshot(Path::new(&path)) {
-                        Ok(()) => invocation.return_value(None),
-                        Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
-                    }
-                });
-            },
-        ),
+        "Screenshot" => screenshot(target, params, invocation),
         "SendKeys" => send_keys(target, params, invocation),
         "SetFocus" => set_focus(target, params, invocation),
-        "WindowTitle" => {
-            let title = target
-                .app
-                .window()
-                .title()
-                .map(String::from)
-                .unwrap_or_default();
-            invocation.return_value(Some(&(title,).to_variant()));
-        }
-        "WindowSize" => {
-            let window = target.app.window();
-            let size = (window.width(), window.height());
-            invocation.return_value(Some(&size.to_variant()));
-        }
+        "WindowTitle" => window_title(target, invocation),
+        "WindowSize" => window_size(target, invocation),
         "Scroll" | "ScrollPosition" => scroll_call(target, method, params, invocation),
         "MouseClick" | "MouseDrag" | "SelectionText" => {
             pointer_call(target, method, params, invocation);
@@ -396,22 +361,95 @@ fn handle_call(
         }
         "FrameStats" => frame_stats(target, params, invocation),
         "GridSize" | "ViewGeometry" | "FontSize" => view_info(target, method, params, invocation),
-        "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
-        "LiveObjects" => {
-            let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
-            let counts = (
-                count(live::count(&live::TERMINALS)),
-                count(live::count(&live::VIEWS)),
-                count(sat_term::live_sessions()),
-            );
-            invocation.return_value(Some(&counts.to_variant()));
-        }
+        "SetSidebarWidth" => set_sidebar_width(target, params, invocation),
+        "SetWindowSize" => set_window_size(target, params, invocation),
+        "LiveObjects" => live_objects(invocation),
         "Quit" => {
             invocation.return_value(None);
             target.application.quit();
         }
-        _ => invocation.return_dbus_error(ERR_UNKNOWN_METHOD, "unknown method"),
+        _ => unknown_method(invocation),
     }
+}
+
+/// Answers with the "unknown method" error. The functions that serve a
+/// group of methods match each name and end with this, so that a method
+/// that is in the list of `handle_call` but not in its function is an
+/// error and does not run another method.
+fn unknown_method(invocation: gio::DBusMethodInvocation) {
+    invocation.return_dbus_error(ERR_UNKNOWN_METHOD, "unknown method");
+}
+
+/// Answers with the error `code` and the message of `error` (with its
+/// causes, for an `anyhow` error): the one format of all error messages.
+fn return_error(
+    invocation: gio::DBusMethodInvocation,
+    code: &str,
+    error: &(impl std::fmt::Display + ?Sized),
+) {
+    invocation.return_dbus_error(code, &format!("{error:#}"));
+}
+
+/// `Shells`.
+fn shells(target: &Target, invocation: gio::DBusMethodInvocation) {
+    let ids: Vec<u64> = target.app.shell_ids();
+    invocation.return_value(Some(&(ids,).to_variant()));
+}
+
+/// `LiveDialogs`.
+fn live_dialogs(target: &Target, invocation: gio::DBusMethodInvocation) {
+    let count = u64::try_from(target.app.live_dialogs()).unwrap_or(u64::MAX);
+    invocation.return_value(Some(&(count,).to_variant()));
+}
+
+/// `LiveObjects`: the counts of terminals, views and sessions that exist.
+fn live_objects(invocation: gio::DBusMethodInvocation) {
+    let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+    let counts = (
+        count(live::count(&live::TERMINALS)),
+        count(live::count(&live::VIEWS)),
+        count(sat_term::live_sessions()),
+    );
+    invocation.return_value(Some(&counts.to_variant()));
+}
+
+/// `Screenshot(id, path)`: the view of shell `id` as a PNG at the absolute
+/// `path`.
+fn screenshot(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    with_args(
+        params,
+        invocation,
+        |(id, path): (u64, String), invocation| {
+            if !Path::new(&path).is_absolute() {
+                return invocation
+                    .return_dbus_error(ERR_INVALID_ARGS, "the screenshot path must be absolute");
+            }
+            with_view(target, id, invocation, |view, invocation| {
+                match view.screenshot(Path::new(&path)) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => return_error(invocation, ERR_FAILED, &e),
+                }
+            });
+        },
+    );
+}
+
+/// `WindowTitle`.
+fn window_title(target: &Target, invocation: gio::DBusMethodInvocation) {
+    let title = target
+        .app
+        .window()
+        .title()
+        .map(String::from)
+        .unwrap_or_default();
+    invocation.return_value(Some(&(title,).to_variant()));
+}
+
+/// `WindowSize`.
+fn window_size(target: &Target, invocation: gio::DBusMethodInvocation) {
+    let window = target.app.window();
+    let size = (window.width(), window.height());
+    invocation.return_value(Some(&size.to_variant()));
 }
 
 /// Answers with the "wrong arguments" error.
@@ -445,7 +483,7 @@ fn shell_call(
             with_shell(target, id, invocation, |shell, invocation| {
                 match shell.screen_text() {
                     Ok(text) => invocation.return_value(Some(&(text,).to_variant())),
-                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+                    Err(e) => return_error(invocation, ERR_FAILED, &e),
                 }
             });
         }),
@@ -456,7 +494,7 @@ fn shell_call(
                 with_shell(target, id, invocation, |shell, invocation| {
                     match shell.send_text(&text) {
                         Ok(()) => invocation.return_value(None),
-                        Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+                        Err(e) => return_error(invocation, ERR_FAILED, &e),
                     }
                 });
             },
@@ -473,7 +511,7 @@ fn shell_call(
                 });
             },
         ),
-        _ => with_args(
+        "FeedOutput" => with_args(
             params,
             invocation,
             |(id, data): (u64, Vec<u8>), invocation| {
@@ -487,6 +525,7 @@ fn shell_call(
                 });
             },
         ),
+        _ => unknown_method(invocation),
     }
 }
 
@@ -504,13 +543,13 @@ fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
                 // The window: only sat's own window keys.
                 return match target.app.send_window_keys(&keys) {
                     Ok(()) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                    Err(e) => return_error(invocation, ERR_INVALID_ARGS, &e),
                 };
             }
             with_view(target, id, invocation, |view, invocation| {
                 match view.send_accelerators(&keys) {
                     Ok(()) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                    Err(e) => return_error(invocation, ERR_INVALID_ARGS, &e),
                 }
             });
         },
@@ -526,8 +565,8 @@ fn scroll_call(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    if method == "Scroll" {
-        return with_args(params, invocation, |(id, dy): (u64, f64), invocation| {
+    match method {
+        "Scroll" => with_args(params, invocation, |(id, dy): (u64, f64), invocation| {
             if !dy.is_finite() || dy.abs() > MAX_SCROLL_STEPS {
                 return invocation
                     .return_dbus_error(ERR_INVALID_ARGS, "dy must be finite, at most 10000 steps");
@@ -536,18 +575,21 @@ fn scroll_call(
                 view.on_scroll(dy);
                 invocation.return_value(None);
             });
-        });
-    }
-    with_args(params, invocation, |(id,): (u64,), invocation| {
-        with_view(target, id, invocation, |view, invocation| {
-            match view.scroll_position() {
-                Some(p) => {
-                    invocation.return_value(Some(&(p.offset, p.total, p.visible).to_variant()));
+        }),
+        "ScrollPosition" => with_args(params, invocation, |(id,): (u64,), invocation| {
+            with_view(target, id, invocation, |view, invocation| {
+                match view.scroll_position() {
+                    Some(p) => {
+                        invocation.return_value(Some(&(p.offset, p.total, p.visible).to_variant()));
+                    }
+                    None => {
+                        invocation.return_dbus_error(ERR_FAILED, "the scroll position is unknown");
+                    }
                 }
-                None => invocation.return_dbus_error(ERR_FAILED, "the scroll position is unknown"),
-            }
-        });
-    });
+            });
+        }),
+        _ => unknown_method(invocation),
+    }
 }
 
 /// `MouseClick`, `MouseDrag` and `SelectionText`: pointer input and its
@@ -560,7 +602,7 @@ fn pointer_call(
 ) {
     let answer = |invocation: gio::DBusMethodInvocation, result: anyhow::Result<()>| match result {
         Ok(()) => invocation.return_value(None),
-        Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+        Err(e) => return_error(invocation, ERR_INVALID_ARGS, &e),
     };
     match method {
         "MouseClick" => with_args(
@@ -581,16 +623,17 @@ fn pointer_call(
                 });
             },
         ),
-        _ => with_args(params, invocation, |(id,): (u64,), invocation| {
+        "SelectionText" => with_args(params, invocation, |(id,): (u64,), invocation| {
             with_view(target, id, invocation, |view, invocation| {
                 match view.selection_text() {
                     Ok(text) => {
                         invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
                     }
-                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                    Err(e) => return_error(invocation, ERR_FAILED, &e),
                 }
             });
         }),
+        _ => unknown_method(invocation),
     }
 }
 
@@ -605,8 +648,8 @@ fn clipboard_call(
 ) {
     const BAD_WHICH: &str = "which must be clipboard or primary";
     let display = WidgetExt::display(target.app.window());
-    if method == "SetClipboardText" {
-        return with_args(
+    match method {
+        "SetClipboardText" => with_args(
             params,
             invocation,
             |(which, text): (String, String), invocation| match clipboard::Kind::parse(&which) {
@@ -618,21 +661,20 @@ fn clipboard_call(
                 }
                 None => invocation.return_dbus_error(ERR_INVALID_ARGS, BAD_WHICH),
             },
-        );
+        ),
+        "ClipboardText" => with_args(params, invocation, |(which,): (String,), invocation| {
+            match clipboard::Kind::parse(&which) {
+                Some(kind) => clipboard::read_text(&display, kind, move |result| match result {
+                    Ok(text) => {
+                        invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
+                    }
+                    Err(e) => return_error(invocation, ERR_FAILED, &e),
+                }),
+                None => invocation.return_dbus_error(ERR_INVALID_ARGS, BAD_WHICH),
+            }
+        }),
+        _ => unknown_method(invocation),
     }
-    with_args(
-        params,
-        invocation,
-        |(which,): (String,), invocation| match clipboard::Kind::parse(&which) {
-            Some(kind) => clipboard::read_text(&display, kind, move |result| match result {
-                Ok(text) => {
-                    invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
-                }
-                Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
-            }),
-            None => invocation.return_dbus_error(ERR_INVALID_ARGS, BAD_WHICH),
-        },
-    );
 }
 
 /// `GridSize(id)`, `ViewGeometry(id)` and `FontSize(id)`.
@@ -647,7 +689,8 @@ fn view_info(
             let reply = match method {
                 "GridSize" => view.grid_size().map(|g| g.to_variant()),
                 "FontSize" => Some((view.font_size(),).to_variant()),
-                _ => view.geometry().map(|g| g.to_variant()),
+                "ViewGeometry" => view.geometry().map(|g| g.to_variant()),
+                _ => return unknown_method(invocation),
             };
             match reply {
                 Some(reply) => invocation.return_value(Some(&reply)),
@@ -657,32 +700,32 @@ fn view_info(
     });
 }
 
-/// `SetSidebarWidth(width)` and `SetWindowSize(width, height)`: the sizes
-/// that tests use to resize the view without a window manager.
-fn set_size(
+/// `SetSidebarWidth(width)`: the sizes that tests use to resize the view
+/// without a window manager.
+fn set_sidebar_width(
     target: &Target,
-    method: &str,
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    let valid = 0..=MAX_PIXELS;
-    if method == "SetSidebarWidth"
-        && let Some((width,)) = params.get::<(i32,)>()
-        && valid.contains(&width)
-    {
-        // The sidebar keeps the position within its limits.
-        target.app.paned().set_position(width);
-        return invocation.return_value(None);
+    match params.get::<(i32,)>() {
+        Some((width,)) if (0..=MAX_PIXELS).contains(&width) => {
+            // The sidebar keeps the position within its limits.
+            target.app.paned().set_position(width);
+            invocation.return_value(None);
+        }
+        _ => wrong_args(invocation),
     }
-    if method == "SetWindowSize"
-        && let Some((w, h)) = params.get::<(i32, i32)>()
-        && (1..=MAX_PIXELS).contains(&w)
-        && (1..=MAX_PIXELS).contains(&h)
-    {
-        target.app.window().set_default_size(w, h);
-        return invocation.return_value(None);
+}
+
+/// `SetWindowSize(width, height)` (see [`set_sidebar_width`]).
+fn set_window_size(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    match params.get::<(i32, i32)>() {
+        Some((w, h)) if (1..=MAX_PIXELS).contains(&w) && (1..=MAX_PIXELS).contains(&h) => {
+            target.app.window().set_default_size(w, h);
+            invocation.return_value(None);
+        }
+        _ => wrong_args(invocation),
     }
-    wrong_args(invocation);
 }
 
 /// `FrameStats(id, reset)`.
@@ -707,7 +750,7 @@ fn set_focus(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
             with_view(target, id, invocation, |view, invocation| {
                 match view.set_focused(focused) {
                     Ok(()) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                    Err(e) => return_error(invocation, ERR_FAILED, &e),
                 }
             });
         },
@@ -749,7 +792,7 @@ fn project_call(
             }
             match app.new_shell(project) {
                 Ok(shell) => invocation.return_value(Some(&(shell,).to_variant())),
-                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                Err(e) => return_error(invocation, ERR_FAILED, &e),
             }
         }),
         "ShowShell" => with_args(params, invocation, |(id,): (u64,), invocation| {
@@ -766,7 +809,7 @@ fn project_call(
             }
             match app.close_shell(id) {
                 Ok(()) => invocation.return_value(None),
-                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                Err(e) => return_error(invocation, ERR_FAILED, &e),
             }
         }),
         "Alert" => {
@@ -781,17 +824,18 @@ fn project_call(
                 invocation,
                 |(response,): (String,), invocation| match app.respond_to_alert(&response) {
                     Ok(()) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                    Err(e) => return_error(invocation, ERR_INVALID_ARGS, &e),
                 },
             );
         }
-        _ => {
+        "VisibleShell" => {
             let visible = app.visible_shell();
             let focused = visible
                 .and_then(|id| app.view(id))
                 .is_some_and(|view| view.has_focus());
             invocation.return_value(Some(&(visible.unwrap_or(0), focused).to_variant()));
         }
+        _ => unknown_method(invocation),
     }
 }
 
@@ -825,7 +869,7 @@ fn sidebar_call(
         "SidebarScroll" => {
             invocation.return_value(Some(&sidebar.scroll_state().to_variant()));
         }
-        _ => with_args(params, invocation, |(name,): (String,), invocation| {
+        "ActivateWidget" => with_args(params, invocation, |(name,): (String,), invocation| {
             match find_widget_anywhere(target.app.window(), &name) {
                 None => invocation
                     .return_dbus_error(ERR_INVALID_ARGS, &format!("no widget named {name:?}")),
@@ -838,6 +882,7 @@ fn sidebar_call(
                 },
             }
         }),
+        _ => unknown_method(invocation),
     }
 }
 
@@ -865,8 +910,8 @@ fn named_widget_call(
         )),
         Some(w) => Ok(w),
     };
-    if method == "WidgetState" {
-        return with_args(params, invocation, |(name,): (String,), invocation| {
+    match method {
+        "WidgetState" => with_args(params, invocation, |(name,): (String,), invocation| {
             let widget = match find(&name) {
                 Ok(widget) => widget,
                 Err((code, message)) => return invocation.return_dbus_error(code, &message),
@@ -887,37 +932,43 @@ fn named_widget_call(
             let shown = widget.is_visible() && widget.is_child_visible();
             let state = (shown, widget.is_sensitive(), text);
             invocation.return_value(Some(&state.to_variant()));
-        });
-    }
-    with_args(
-        params,
-        invocation,
-        |(name, text): (String, String), invocation| {
-            if text.len() > MAX_WIDGET_TEXT {
-                return invocation
-                    .return_dbus_error(ERR_LIMITS, "SetWidgetText takes at most 64 KiB of text");
-            }
-            let widget = match find(&name) {
-                Ok(widget) => widget,
-                Err((code, message)) => return invocation.return_dbus_error(code, &message),
-            };
-            let editable = widget
-                .dynamic_cast_ref::<gtk::Editable>()
-                .filter(|e| e.is_editable());
-            match editable {
-                Some(_) if !widget.is_sensitive() || !widget.is_visible() => invocation
-                    .return_dbus_error(ERR_FAILED, &format!("the widget {name:?} is not usable")),
-                Some(editable) => {
-                    editable.set_text(&text);
-                    invocation.return_value(None);
+        }),
+        "SetWidgetText" => with_args(
+            params,
+            invocation,
+            |(name, text): (String, String), invocation| {
+                if text.len() > MAX_WIDGET_TEXT {
+                    return invocation.return_dbus_error(
+                        ERR_LIMITS,
+                        "SetWidgetText takes at most 64 KiB of text",
+                    );
                 }
-                None => invocation.return_dbus_error(
-                    ERR_FAILED,
-                    &format!("the widget {name:?} is not an editable text"),
-                ),
-            }
-        },
-    );
+                let widget = match find(&name) {
+                    Ok(widget) => widget,
+                    Err((code, message)) => return invocation.return_dbus_error(code, &message),
+                };
+                let editable = widget
+                    .dynamic_cast_ref::<gtk::Editable>()
+                    .filter(|e| e.is_editable());
+                match editable {
+                    Some(_) if !widget.is_sensitive() || !widget.is_visible() => invocation
+                        .return_dbus_error(
+                            ERR_FAILED,
+                            &format!("the widget {name:?} is not usable"),
+                        ),
+                    Some(editable) => {
+                        editable.set_text(&text);
+                        invocation.return_value(None);
+                    }
+                    None => invocation.return_dbus_error(
+                        ERR_FAILED,
+                        &format!("the widget {name:?} is not an editable text"),
+                    ),
+                }
+            },
+        ),
+        _ => unknown_method(invocation),
+    }
 }
 
 /// The window's widget tree first, then the other toplevels (a file
@@ -971,7 +1022,7 @@ fn widget_call(
                 .unwrap_or_default();
             invocation.return_value(Some(&(name,).to_variant()));
         }
-        _ => with_args(params, invocation, |(count,): (u32,), invocation| {
+        "WaitFrames" => with_args(params, invocation, |(count,): (u32,), invocation| {
             if !(1..=MAX_WAIT_FRAMES).contains(&count) {
                 return invocation.return_dbus_error(
                     ERR_INVALID_ARGS,
@@ -980,6 +1031,7 @@ fn widget_call(
             }
             wait_frames(window, count, invocation);
         }),
+        _ => unknown_method(invocation),
     }
 }
 
@@ -1034,35 +1086,38 @@ fn drag_call(
     invocation: gio::DBusMethodInvocation,
 ) {
     let app = &target.app;
-    if method == "DragState" {
-        let info = app.sidebar().drag_info();
-        let name = |row: Option<Row>| row.map(sidebar::row_name).unwrap_or_default();
-        let (line, half) = match info.line {
-            Some((row, half)) => (sidebar::row_name(row), half_name(half).to_owned()),
-            None => (String::new(), String::new()),
-        };
-        let reply = (name(info.dragged), name(info.hover), line, half);
-        return invocation.return_value(Some(&reply.to_variant()));
-    }
-    with_args(
-        params,
-        invocation,
-        |(dragged, row, half): (String, String, String), invocation| {
-            let parsed = (
-                sidebar::parse_row_name(&dragged).filter(|&r| app.has_row(r)),
-                sidebar::parse_row_name(&row).filter(|&r| app.has_row(r)),
-                parse_half(&half),
-            );
-            let (Some(dragged), Some(row), Some(half)) = parsed else {
-                return invocation.return_dbus_error(
+    match method {
+        "DragState" => {
+            let info = app.sidebar().drag_info();
+            let name = |row: Option<Row>| row.map(sidebar::row_name).unwrap_or_default();
+            let (line, half) = match info.line {
+                Some((row, half)) => (sidebar::row_name(row), half_name(half).to_owned()),
+                None => (String::new(), String::new()),
+            };
+            let reply = (name(info.dragged), name(info.hover), line, half);
+            invocation.return_value(Some(&reply.to_variant()));
+        }
+        "DropRow" => with_args(
+            params,
+            invocation,
+            |(dragged, row, half): (String, String, String), invocation| {
+                let parsed = (
+                    sidebar::parse_row_name(&dragged).filter(|&r| app.has_row(r)),
+                    sidebar::parse_row_name(&row).filter(|&r| app.has_row(r)),
+                    parse_half(&half),
+                );
+                let (Some(dragged), Some(row), Some(half)) = parsed else {
+                    return invocation.return_dbus_error(
                     ERR_INVALID_ARGS,
                     "DropRow takes two rows of the sidebar (project-ID, shell-ID) and above or below",
                 );
-            };
-            let moved = app.drop_on(dragged, row, half);
-            invocation.return_value(Some(&(moved,).to_variant()));
-        },
-    );
+                };
+                let moved = app.drop_on(dragged, row, half);
+                invocation.return_value(Some(&(moved,).to_variant()));
+            },
+        ),
+        _ => unknown_method(invocation),
+    }
 }
 
 /// The name of a half in `DropRow` and `DragState`.

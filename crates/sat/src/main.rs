@@ -74,7 +74,7 @@ fn main() -> glib::ExitCode {
 }
 
 /// Shows the window with the saved projects and no shell (ground rules,
-/// M2); the second activation only presents it.
+/// ADR 0014); the second activation only presents it.
 fn activate(application: &adw::Application, automation: bool) {
     if let Some(window) = application.active_window() {
         window.present();

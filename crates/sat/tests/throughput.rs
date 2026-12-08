@@ -19,10 +19,6 @@
 //! shell prints a line every 10 ms; the visible view must have no gap
 //! between draws over [`MAX_GAP`], and the hidden view must not draw.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use std::{

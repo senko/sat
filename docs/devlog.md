@@ -3,7 +3,33 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 exit test
+## 2026-12-08: M2 maintenance pass
+
+Two read-only reviewers (sat-core and sat-term; sat), one implementer for
+the code, the orchestrator for the docs. `just check` and every GUI test
+binary pass; no behaviour change except one race: a state file that
+disappears between the type check and the open now counts as "no file",
+as the config loader already did.
+
+- sat-core: one helper for the XDG file paths and one for the
+  regular-file check with a capped read (config and state shared them as
+  copies); one scratch-directory guard for its tests.
+- sat-term: `Session::spawn` split (home, start directory, PTY);
+  `Session::queue` picks buffer and cap once; one formatter helper for
+  the screen text and the selected text; shared test helpers.
+- sat: `automation.rs` dispatches each method with its own arm and ends
+  in "unknown method", so that a method in one list but not the other
+  fails instead of running another handler; `handle_call` bodies moved to
+  functions; one error format. The `ShellId` alias is gone;
+  `App::dialog_open`. GUI test helpers that 2 to 13 test binaries had as
+  copies are in the support module, which allows dead code once.
+- Docs: architecture.md (status, lists, the finished "Planned (M2)"
+  section removed), pointers from ADR base texts to their addenda
+  (0006, 0007, 0008, 0009, 0010, 0014), testing.md (environment list,
+  `just audit`, shared helpers).
+
+M2 is ready for the owner checks.
+
 
 Measured on 1f6f956 (release, Xvfb, cairo, nothing else building):
 

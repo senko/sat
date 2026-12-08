@@ -5,26 +5,13 @@
 //! row, the row under the pointer and the drop line, so that the tests
 //! wait for them instead of sleeping.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
-use gtk::{gio, glib::prelude::*};
+use gtk::glib::prelude::*;
 use support::{
-    DragState, STATE_FILE, Sat, WAIT,
+    DragState, STATE_FILE, Sat, WAIT, layout, remote,
     xtest::{self, Xtest},
 };
-
-fn remote(err: &gtk::glib::Error) -> String {
-    gio::DBusError::remote_error(err).map_or_else(String::new, |s| s.to_string())
-}
-
-/// The shell IDs of each project, in order.
-fn layout(sat: &Sat) -> Vec<Vec<u64>> {
-    sat.projects().into_iter().map(|p| p.shells).collect()
-}
 
 /// The project IDs in order.
 fn project_order(sat: &Sat) -> Vec<u64> {
@@ -43,16 +30,7 @@ fn selected(sat: &Sat) -> Vec<String> {
 /// sat with project 1 (shells 1, 2, 3, 4) and project 2 (shell 5); shell 2
 /// is shown and focused.
 fn start_with_shells(name: &str) -> Sat {
-    let sat = Sat::start(name);
-    for expected in 2..=4 {
-        assert_eq!(sat.new_shell(1), expected);
-    }
-    assert_eq!(sat.new_project(), (2, 5));
-    for id in 2..=5 {
-        sat.expect_text(id, "$", WAIT);
-    }
-    sat.show_shell(2);
-    sat
+    Sat::start_with_shells(name, 4, 2)
 }
 
 /// Drags the row `dragged` with the pointer to `to` (window surface

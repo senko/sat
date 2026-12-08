@@ -7,10 +7,6 @@
 //! that sat reports until it matches what the cell size and the view size
 //! demand.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use support::{

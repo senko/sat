@@ -634,7 +634,7 @@ mod tests {
         }
     }
 
-    /// One line with the mix of the M1 survey corpus: plain and long ASCII
+    /// One line with the mix of the survey corpus (ADR 0006): plain and long ASCII
     /// lines, 16, 256 and 24-bit colors with attributes, Latin, Greek and
     /// Cyrillic, CJK, emoji, box drawing.
     fn mixed_line(rng: &mut Rng) -> String {
@@ -698,7 +698,7 @@ mod tests {
     }
 
     /// Measures `Renderer::draw` for a 200x60 screen with every row dirty
-    /// (ADR 0006: 2.7 ms in the survey spike). Needs a display. GUI programs
+    /// (ADR 0006: 2.7 ms in its design spike). Needs a display. GUI programs
     /// run only under the test harness (`crates/sat/tests/support`), which
     /// starts sat, not unit tests, and a bare `xvfb-run` is not allowed
     /// (docs/testing.md). So this test has no runner now (backlog); the

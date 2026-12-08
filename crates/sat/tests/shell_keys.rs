@@ -5,15 +5,11 @@
 //! `ActivateWidget`; the dialogs are read and answered with `Alert` and
 //! `AlertRespond`.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
-use gtk::{gio, glib::prelude::*};
+use gtk::glib::prelude::*;
 use support::{
-    CLEAR, SHELL, STATE_FILE, Sat, WAIT,
+    CLEAR, SHELL, STATE_FILE, Sat, WAIT, layout, remote, wait_gone,
     xtest::{self, Xtest},
 };
 
@@ -24,21 +20,6 @@ const PREVIOUS: &str = "<Control>Page_Up";
 const NEXT: &str = "<Control>Page_Down";
 const MOVE_UP: &str = "<Control><Shift>Page_Up";
 const MOVE_DOWN: &str = "<Control><Shift>Page_Down";
-
-fn remote(err: &gtk::glib::Error) -> String {
-    gio::DBusError::remote_error(err).map_or_else(String::new, |s| s.to_string())
-}
-
-fn wait_gone(sat: &Sat, id: u64) {
-    sat.wait_for(&format!("shell {id} to end"), Sat::shells, |shells| {
-        !shells.contains(&id)
-    });
-}
-
-/// The shell IDs of each project, in order.
-fn layout(sat: &Sat) -> Vec<Vec<u64>> {
-    sat.projects().into_iter().map(|p| p.shells).collect()
-}
 
 /// Starts `sleep 30` in shell `id` and waits until the program runs: a
 /// process `sleep` whose parent is a child of sat. (Before the `exec`, the
@@ -361,8 +342,7 @@ fn closed_and_ended_shells_free_their_terminals() {
         *n == one
     });
     // The remaining shell still works.
-    sat.send_text(SHELL, "echo alive-$((40+2))\n");
-    sat.expect_text(SHELL, "alive-42", WAIT);
+    sat.run_marked(SHELL, "", "alive");
 
     // The last shell, focused, ends by `exit` ...
     sat.show_shell(SHELL);
@@ -390,8 +370,7 @@ fn closed_and_ended_shells_free_their_terminals() {
 fn a_program_in_the_background_does_not_ask() {
     let sat = Sat::start("close-bg");
     sat.send_text(SHELL, "sleep 30 &\n");
-    sat.send_text(SHELL, "echo bg-$((40+2))\n");
-    sat.expect_text(SHELL, "bg-42", WAIT);
+    sat.run_marked(SHELL, "", "bg");
     sat.send_keys(SHELL, &[CLOSE]);
     wait_gone(&sat, SHELL);
     assert!(sat.alert().is_none());

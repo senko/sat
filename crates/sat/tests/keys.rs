@@ -5,10 +5,6 @@
 //! clears the screen, types `|`, the keys and `|`, and looks for
 //! `|<expected>|`. `SendKeys` does not use the input method (ADR 0009).
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use gtk::{gio, glib::prelude::*};
@@ -247,8 +243,7 @@ fn ctrl_c_interrupts_a_running_command() {
     );
     sat.expect_text(SHELL, "started-42", WAIT);
     sat.send_keys(SHELL, &["<Control>c"]);
-    sat.send_text(SHELL, "echo back-$((40+2))\n");
-    sat.expect_text(SHELL, "back-42", WAIT);
+    sat.run_marked(SHELL, "", "back");
 }
 
 #[test]

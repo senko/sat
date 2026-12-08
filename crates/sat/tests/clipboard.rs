@@ -8,33 +8,11 @@
 //! `FeedOutput` (exact content, no prompt); the paste tests run `cat -v`,
 //! which prints each byte that it gets in a readable form.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use std::time::{Duration, Instant};
 
-use support::{CLEAR, SHELL, Sat, WAIT, golden};
-
-/// The size of the terminal view in the golden screenshot, in logical
-/// pixels.
-const VIEW: (u32, u32) = (749, 644);
-
-/// Starts sat, waits for the prompt and shows `content` on a clear screen.
-fn show(name: &str, content: &str) -> Sat {
-    let sat = Sat::start_at_prompt(name);
-    sat.show(content);
-    sat
-}
-
-/// Starts sat with `cat -vT` (see `Sat::exec_cat`) and a clear screen.
-fn start_cat(name: &str) -> Sat {
-    let sat = Sat::start_cat(name);
-    sat.feed_output(SHELL, CLEAR.as_bytes());
-    sat
-}
+use support::{CLEAR, SHELL, Sat, VIEW, WAIT, golden};
 
 /// Base64 of `bytes` (for OSC 52).
 fn base64(bytes: &[u8]) -> String {
@@ -59,7 +37,7 @@ const TEXT: &str = "hello world foo.bar baz,qux (paren)\r\nsecond line here\r\nt
 
 #[test]
 fn drag_selects_the_exact_text() {
-    let sat = show("c-drag", TEXT);
+    let sat = Sat::start_showing("c-drag", TEXT);
     assert_eq!(sat.selection_text(SHELL), "");
     // Both end cells are included.
     sat.mouse_drag(SHELL, (6, 0), (10, 0));
@@ -86,7 +64,7 @@ fn drag_selects_the_exact_text() {
 
 #[test]
 fn a_plain_click_clears_the_selection() {
-    let sat = show("c-click", TEXT);
+    let sat = Sat::start_showing("c-click", TEXT);
     sat.mouse_drag(SHELL, (0, 0), (4, 0));
     assert_eq!(sat.selection_text(SHELL), "hello");
     sat.mouse_click(SHELL, 20, 5, 1, 1);
@@ -95,7 +73,7 @@ fn a_plain_click_clears_the_selection() {
 
 #[test]
 fn double_click_selects_a_word() {
-    let sat = show("c-word", TEXT);
+    let sat = Sat::start_showing("c-word", TEXT);
     sat.mouse_click(SHELL, 1, 0, 1, 2);
     assert_eq!(sat.selection_text(SHELL), "hello");
     // libghostty-vt's boundaries: `.` joins, a comma and brackets split.
@@ -111,7 +89,7 @@ fn double_click_selects_a_word() {
 
 #[test]
 fn triple_click_selects_a_line() {
-    let sat = show("c-line", TEXT);
+    let sat = Sat::start_showing("c-line", TEXT);
     sat.mouse_click(SHELL, 3, 0, 1, 3);
     assert_eq!(
         sat.selection_text(SHELL),
@@ -123,7 +101,7 @@ fn triple_click_selects_a_line() {
 
 #[test]
 fn bad_pointer_arguments_are_errors() {
-    let sat = show("c-bad", TEXT);
+    let sat = Sat::start_showing("c-bad", TEXT);
     let (cols, rows) = sat.grid_size(SHELL);
     for (col, row, button, count) in [
         (u32::from(cols), 0, 1, 1),
@@ -155,7 +133,7 @@ fn bad_pointer_arguments_are_errors() {
 
 #[test]
 fn ctrl_shift_c_copies_to_the_clipboard() {
-    let sat = show("c-copy", TEXT);
+    let sat = Sat::start_showing("c-copy", TEXT);
     sat.set_clipboard_text("clipboard", "kept");
     // Nothing is selected: the clipboard stays as it is.
     sat.send_keys(SHELL, &["<Control><Shift>c"]);
@@ -172,7 +150,7 @@ fn ctrl_shift_c_copies_to_the_clipboard() {
 
 #[test]
 fn the_selection_goes_to_the_primary_selection() {
-    let sat = show("c-primary", TEXT);
+    let sat = Sat::start_showing("c-primary", TEXT);
     sat.set_clipboard_text("primary", "old");
     sat.mouse_drag(SHELL, (6, 0), (10, 0));
     assert_eq!(sat.clipboard_text("primary"), "world");
@@ -189,7 +167,7 @@ fn the_selection_goes_to_the_primary_selection() {
 
 #[test]
 fn ctrl_shift_v_types_the_clipboard_into_the_program() {
-    let sat = start_cat("c-paste");
+    let sat = Sat::start_cat_cleared("c-paste");
     sat.set_clipboard_text("clipboard", "pasted text");
     sat.send_keys(SHELL, &["<Control><Shift>v"]);
     sat.expect_text(SHELL, "pasted text", WAIT);
@@ -213,7 +191,7 @@ fn ctrl_shift_v_types_into_the_shell() {
 
 #[test]
 fn paste_is_bracketed_when_the_program_asks() {
-    let sat = start_cat("c-bracketed");
+    let sat = Sat::start_cat_cleared("c-bracketed");
     sat.feed_output(SHELL, b"\x1b[?2004h");
     sat.set_clipboard_text("clipboard", "hello\nworld");
     sat.send_keys(SHELL, &["<Control><Shift>v"]);
@@ -224,7 +202,7 @@ fn paste_is_bracketed_when_the_program_asks() {
 
 #[test]
 fn paste_cannot_end_the_bracket_early() {
-    let sat = start_cat("c-sanitize");
+    let sat = Sat::start_cat_cleared("c-sanitize");
     sat.feed_output(SHELL, b"\x1b[?2004h");
     // An ESC, the end sequence of the bracket, a control character, a DEL.
     sat.set_clipboard_text("clipboard", "a\x1b[201~b\x1bc\x03d\x7fe");
@@ -236,7 +214,7 @@ fn paste_cannot_end_the_bracket_early() {
 
 #[test]
 fn middle_click_pastes_the_primary_selection() {
-    let sat = start_cat("c-middle");
+    let sat = Sat::start_cat_cleared("c-middle");
     sat.set_clipboard_text("primary", "from-primary");
     sat.set_clipboard_text("clipboard", "from-clipboard");
     sat.mouse_click(SHELL, 5, 5, 2, 1);
@@ -298,7 +276,7 @@ fn a_paste_of_20_mib_arrives_completely_without_blocking_the_ui() {
 
 #[test]
 fn osc_52_write_sets_the_clipboards() {
-    let sat = show("c-osc52", "");
+    let sat = Sat::start_showing("c-osc52", "");
     let write = |target: &str, text: &str| {
         let seq = format!("\x1b]52;{target};{}\x07", base64(text.as_bytes()));
         sat.feed_output(SHELL, seq.as_bytes());
@@ -320,7 +298,7 @@ fn osc_52_write_sets_the_clipboards() {
 
 #[test]
 fn osc_52_read_gets_no_clipboard_content() {
-    let sat = start_cat("c-osc52-read");
+    let sat = Sat::start_cat_cleared("c-osc52-read");
     let secret = "SECRET-CLIPBOARD-VALUE";
     sat.set_clipboard_text("clipboard", secret);
     sat.set_clipboard_text("primary", secret);
@@ -347,7 +325,7 @@ fn select_world(sat: &Sat) {
 
 #[test]
 fn typing_clears_the_selection_but_not_the_primary_selection() {
-    let sat = show("c-type-clears", TEXT);
+    let sat = Sat::start_showing("c-type-clears", TEXT);
     select_world(&sat);
     sat.send_keys(SHELL, &["a"]);
     assert_eq!(sat.selection_text(SHELL), "");
@@ -362,7 +340,7 @@ fn typing_clears_the_selection_but_not_the_primary_selection() {
 
 #[test]
 fn keys_that_send_nothing_and_shortcuts_keep_the_selection() {
-    let sat = show("c-keep-keys", TEXT);
+    let sat = Sat::start_showing("c-keep-keys", TEXT);
     select_world(&sat);
     // A modifier alone, the copy shortcut, scrolling and font size keys.
     sat.send_keys(SHELL, &["Shift_L"]);
@@ -379,7 +357,7 @@ fn keys_that_send_nothing_and_shortcuts_keep_the_selection() {
 
 #[test]
 fn output_elsewhere_keeps_the_selection() {
-    let sat = show("c-keep-output", TEXT);
+    let sat = Sat::start_showing("c-keep-output", TEXT);
     select_world(&sat);
     // Another row, and the cursor moves around.
     sat.feed_output(SHELL, b"\x1b[10;1Hbelow\x1b[4;1H");
@@ -391,7 +369,7 @@ fn output_elsewhere_keeps_the_selection() {
 
 #[test]
 fn output_that_overwrites_selected_cells_clears_the_selection() {
-    let sat = show("c-output-clears", TEXT);
+    let sat = Sat::start_showing("c-output-clears", TEXT);
     select_world(&sat);
     sat.feed_output(SHELL, b"\x1b[1;9HXY");
     assert_eq!(sat.selection_text(SHELL), "");
@@ -400,7 +378,7 @@ fn output_that_overwrites_selected_cells_clears_the_selection() {
 
 #[test]
 fn a_paste_clears_the_selection() {
-    let sat = start_cat("c-paste-clears");
+    let sat = Sat::start_cat_cleared("c-paste-clears");
     sat.feed_output(SHELL, format!("{CLEAR}sel-text\r\n").as_bytes());
     sat.mouse_drag(SHELL, (0, 0), (7, 0));
     assert_eq!(sat.selection_text(SHELL), "sel-text");

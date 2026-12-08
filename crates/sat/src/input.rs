@@ -136,7 +136,7 @@ pub(crate) enum FontSizeChange {
 /// The modifiers must be exactly those; Caps lock and Num lock do not
 /// count.
 ///
-/// Window keys (M2, ground rules): Ctrl+PageUp/PageDown show the
+/// Window keys (ground rules, ADR 0010 addendum): Ctrl+PageUp/PageDown show the
 /// previous/next shell, Ctrl+Shift+PageUp/PageDown move the shell,
 /// Ctrl+Shift+T opens and Ctrl+Shift+W closes a shell, Ctrl+Shift+Q
 /// closes the window. The same exact-modifier rule applies.

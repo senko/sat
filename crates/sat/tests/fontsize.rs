@@ -4,10 +4,6 @@
 //! program never sees these keys. Keys go through `SendKeys`, so they use
 //! the same `input::intercept` as the keyboard.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use support::{SHELL, Sat, WAIT, expect_tput};
@@ -128,11 +124,7 @@ fn size_stays_in_bounds() {
 #[test]
 fn the_keys_do_not_reach_the_program() {
     let sat = start("fs-swallow");
-    sat.send_text(
-        SHELL,
-        "stty -icanon -echo -icrnl -isig; printf 'ready-%s' $((40+2)); exec cat -vT\n",
-    );
-    sat.expect_text(SHELL, "ready-42", WAIT);
+    sat.exec_cat("");
     sat.feed_output(SHELL, b"\x1b[2J\x1b[H");
     sat.send_keys(
         SHELL,

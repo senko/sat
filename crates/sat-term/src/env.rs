@@ -19,7 +19,7 @@ const REMOVED_NAMES: [&str; 4] = ["VTE_VERSION", "WINDOWID", "TMUX", "TMUX_PANE"
 const REMOVED_PREFIXES: [&str; 4] = ["GHOSTTY_", "KITTY_", "ALACRITTY_", "WEZTERM_"];
 
 /// The version that `TERM_PROGRAM_VERSION` reports.
-pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn is_removed(name: &OsStr) -> bool {
     let bytes = name.as_encoded_bytes();

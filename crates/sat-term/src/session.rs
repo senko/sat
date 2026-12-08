@@ -18,7 +18,7 @@ use std::{
     collections::VecDeque,
     ffi::{OsStr, OsString},
     os::fd::{AsFd, BorrowedFd},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ExitStatus},
     sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
@@ -63,7 +63,8 @@ pub struct SessionOptions {
     pub args: Vec<OsString>,
     /// The working directory. If it is not a directory, the session starts
     /// in `$HOME` (else the home in `/etc/passwd`; `/` when that is unset
-    /// or not a directory either) and logs a warning. `None` keeps the directory of the caller.
+    /// or not a directory either) and logs a warning. `None` keeps the
+    /// directory of the caller.
     pub cwd: Option<PathBuf>,
     /// Columns.
     pub cols: u16,
@@ -177,6 +178,43 @@ fn pixels(cells: u16, cell_px: u32) -> u16 {
     u16::try_from(u32::from(cells).saturating_mul(cell_px)).unwrap_or(u16::MAX)
 }
 
+/// The home directory: `HOME` of the environment, else the one of the
+/// passwd entry, if it is a directory; else `/`.
+fn resolve_home(base: &Env, passwd_home: Option<PathBuf>) -> PathBuf {
+    env::get(base, "HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .or(passwd_home)
+        .filter(|h| h.is_dir())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// The working directory of the child: `wanted` if it is a directory; else
+/// `home`, with a warning. `None` keeps the directory of the caller.
+fn resolve_cwd(wanted: Option<&Path>, home: PathBuf) -> Option<PathBuf> {
+    match wanted {
+        Some(dir) if dir.is_dir() => Some(dir.to_owned()),
+        Some(dir) => {
+            log::warn!(
+                "working directory {} is not a directory; starting in {}",
+                dir.display(),
+                home.display()
+            );
+            Some(home)
+        }
+        None => None,
+    }
+}
+
+/// Opens a PTY pair with the window size `size`.
+fn open_pty(
+    size: pty_process::Size,
+) -> pty_process::Result<(pty_process::blocking::Pty, pty_process::blocking::Pts)> {
+    let (pty, pts) = pty_process::blocking::open()?;
+    pty.resize(size)?;
+    Ok((pty, pts))
+}
+
 impl Session {
     /// Starts the child on a new PTY.
     pub fn spawn(options: SessionOptions) -> Result<Self, Error> {
@@ -192,24 +230,8 @@ impl Session {
                 passwd.as_ref().and_then(|p| p.shell.as_ref()),
             )
         });
-        let home = env::get(&base, "HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| passwd.and_then(|p| p.home))
-            .filter(|h| h.is_dir())
-            .unwrap_or_else(|| PathBuf::from("/"));
-        let cwd = match options.cwd.as_ref() {
-            Some(dir) if dir.is_dir() => Some(dir.clone()),
-            Some(dir) => {
-                log::warn!(
-                    "working directory {} is not a directory; starting in {}",
-                    dir.display(),
-                    home.display()
-                );
-                Some(home)
-            }
-            None => None,
-        };
+        let home = resolve_home(&base, passwd.and_then(|p| p.home));
+        let cwd = resolve_cwd(options.cwd.as_deref(), home);
         let term = options
             .term
             .unwrap_or_else(|| env::choose_term(&base).to_owned());
@@ -220,15 +242,10 @@ impl Session {
             program: program_name.clone(),
             source,
         };
-        let (pty, pts) = pty_process::blocking::open().map_err(spawn_err)?;
         let (cw, ch) = options.cell_px;
-        pty.resize(pty_process::Size::new_with_pixel(
-            rows,
-            cols,
-            pixels(cols, cw),
-            pixels(rows, ch),
-        ))
-        .map_err(spawn_err)?;
+        let size =
+            pty_process::Size::new_with_pixel(rows, cols, pixels(cols, cw), pixels(rows, ch));
+        let (pty, pts) = open_pty(size).map_err(spawn_err)?;
         let mut command = pty_process::blocking::Command::new(&program)
             .args(&options.args)
             .env_clear()
@@ -466,18 +483,16 @@ impl Session {
     /// focus reports). Drops it when the buffer is full: the child does not
     /// read its input.
     fn queue(&mut self, data: &[u8]) {
-        if !self.deferred.is_empty() {
-            // Behind a paste in progress: keep the order.
-            if self.deferred.len().saturating_add(data.len()) <= MAX_DEFERRED_INPUT {
-                self.deferred.extend(data);
-            } else {
-                log::warn!("input buffer full; dropped {} bytes of input", data.len());
-            }
-            return;
-        }
-        // The cap protects against a child that never reads its input.
-        if self.pending.len().saturating_add(data.len()) <= MAX_PENDING_INPUT {
-            self.pending.extend(data);
+        // Behind a paste in progress the data goes to the same buffer, to
+        // keep the order. The cap protects against a child that never reads
+        // its input.
+        let (buffer, cap) = if self.deferred.is_empty() {
+            (&mut self.pending, MAX_PENDING_INPUT)
+        } else {
+            (&mut self.deferred, MAX_DEFERRED_INPUT)
+        };
+        if buffer.len().saturating_add(data.len()) <= cap {
+            buffer.extend(data);
         } else {
             log::warn!("input buffer full; dropped {} bytes of input", data.len());
         }

@@ -4,21 +4,13 @@
 //! and compares it with `tests/golden/<name>.png` (see
 //! `support/golden.rs` for the workflow).
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use std::fmt::Write as _;
 
 use gtk::glib::prelude::*;
 
-use support::{SHELL, Sat, WAIT, golden};
-
-/// The size of the terminal view in the golden screenshots, in logical
-/// pixels (at scale 2: 749 x 480).
-const VIEW: (u32, u32) = (749, 644);
+use support::{SHELL, Sat, VIEW, WAIT, golden};
 
 /// Starts sat, waits for the prompt (so that the shell writes nothing
 /// more), and feeds `content` after a clear screen.

@@ -2,10 +2,6 @@
 //! driven through the automation interface (ADR 0005, ADR 0009). See
 //! `support/mod.rs` for the harness.
 
-#[allow(
-    dead_code,
-    reason = "the harness is shared by several test binaries; each uses a part"
-)]
 mod support;
 
 use std::{
@@ -66,8 +62,7 @@ fn the_shell_is_shell_in_home_interactive_and_not_a_login_shell() {
 fn typed_command_runs() {
     let sat = Sat::start("echo");
     sat.expect_text(SHELL, "$", WAIT);
-    sat.send_text(SHELL, "echo hi-$((40+2))\n");
-    sat.expect_text(SHELL, "hi-42", WAIT);
+    sat.run_marked(SHELL, "", "hi");
     assert!(sat.screen_text(SHELL).contains("hi-42"));
 }
 

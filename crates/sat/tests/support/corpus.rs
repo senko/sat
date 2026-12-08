@@ -15,7 +15,7 @@ use std::{
 
 /// The generator version, part of the file name. Raise it when the
 /// generator changes its output.
-pub(crate) const VERSION: u32 = 1;
+const VERSION: u32 = 1;
 
 /// The size of the corpus: about 100 MB (the last line goes over it).
 pub(crate) const SIZE: usize = 100_000_000;
@@ -206,7 +206,7 @@ fn line(rng: &mut Rng, out: &mut String) {
 }
 
 /// Writes about `size` bytes of corpus to `path`.
-pub(crate) fn generate(path: &Path, size: usize) -> std::io::Result<()> {
+fn generate(path: &Path, size: usize) -> std::io::Result<()> {
     let mut rng = Rng::new(SEED);
     let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut written = 0;

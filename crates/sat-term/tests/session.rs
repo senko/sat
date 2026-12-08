@@ -15,10 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use rustix::{
-    event::{PollFd, PollFlags, Timespec, poll},
-    process::{PidfdFlags, WaitOptions, pidfd_open, test_kill_process, waitpid},
-};
+use rustix::process::{WaitOptions, test_kill_process, waitpid};
 use sat_term::{Event, Progress, Session, SessionOptions};
 
 const DEADLINE: Duration = Duration::from_secs(30);
@@ -135,19 +132,13 @@ impl Shell {
     /// Waits for the exit of the child with a pidfd, then reaps it.
     fn wait_exit(&mut self) -> ExitStatus {
         let pid = common::pid_of(&self.session);
-        let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+        let pidfd = common::open_pidfd(pid);
         loop {
             if let Some(status) = self.session.try_wait().expect("try_wait") {
                 return status;
             }
-            let left = self.deadline.saturating_duration_since(Instant::now());
-            assert!(!left.is_zero(), "the child did not exit");
-            let spec = Timespec {
-                tv_sec: left.as_secs().try_into().expect("seconds"),
-                tv_nsec: 0,
-            };
-            let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
-            let _ = poll(&mut fds, Some(&spec));
+            assert!(Instant::now() < self.deadline, "the child did not exit");
+            common::wait_pidfd(&pidfd, self.deadline);
         }
     }
 
@@ -430,18 +421,14 @@ fn program_that_does_not_exist_is_an_error() {
 fn drop_hangs_up_the_child() {
     let shell = Shell::start("drop");
     let pid = common::pid_of(&shell.session);
-    let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+    let pidfd = common::open_pidfd(pid);
     let deadline = shell.deadline;
     drop(shell);
     // bash gets SIGHUP from the closed PTY and exits.
-    let left = deadline.saturating_duration_since(Instant::now());
-    let spec = Timespec {
-        tv_sec: left.as_secs().try_into().expect("seconds"),
-        tv_nsec: 0,
-    };
-    let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
-    let ready = poll(&mut fds, Some(&spec)).expect("poll");
-    assert_eq!(ready, 1, "bash did not exit after the PTY was closed");
+    assert!(
+        common::wait_pidfd(&pidfd, deadline),
+        "bash did not exit after the PTY was closed"
+    );
 }
 
 /// With `leave_reaping_to_caller`, a drop after the child exited leaves the
@@ -451,18 +438,11 @@ fn drop_leaves_the_reap_to_the_caller_when_asked() {
     let mut shell = Shell::start("no-reap");
     shell.session.leave_reaping_to_caller();
     let pid = common::pid_of(&shell.session);
-    let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+    let pidfd = common::open_pidfd(pid);
     shell.send("exit\n");
     shell.wait_eof();
-    let left = shell.deadline.saturating_duration_since(Instant::now());
-    let spec = Timespec {
-        tv_sec: left.as_secs().try_into().expect("seconds"),
-        tv_nsec: 0,
-    };
-    let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
-    assert_eq!(
-        poll(&mut fds, Some(&spec)).expect("poll"),
-        1,
+    assert!(
+        common::wait_pidfd(&pidfd, shell.deadline),
         "bash did not exit"
     );
     drop(shell);
