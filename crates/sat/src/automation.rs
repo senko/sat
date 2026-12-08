@@ -19,7 +19,9 @@ use gtk::{
 };
 
 use crate::{
+    app::App,
     clipboard,
+    sidebar::RowInfo,
     terminal::{ShellId, Terminal},
     view::TerminalView,
 };
@@ -34,6 +36,8 @@ pub(crate) const READY_LINE: &str = "sat-automation-ready";
 
 /// The error name for an ID that names no shell.
 const ERR_UNKNOWN_SHELL: &str = "net.senko.Sat.Error.UnknownShell";
+/// The error name for an ID that names no project.
+const ERR_UNKNOWN_PROJECT: &str = "net.senko.Sat.Error.UnknownProject";
 /// The error name for a failed operation on a shell.
 const ERR_FAILED: &str = "net.senko.Sat.Error.Failed";
 /// The D-Bus error for arguments of the wrong type or value.
@@ -169,6 +173,39 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="which" type="s"/>
       <arg direction="in" name="text" type="s"/>
     </method>
+    <method name="Projects">
+      <arg direction="out" name="projects" type="a(tssat)"/>
+    </method>
+    <method name="NewProject">
+      <arg direction="out" name="project" type="t"/>
+      <arg direction="out" name="shell" type="t"/>
+    </method>
+    <method name="NewShell">
+      <arg direction="in" name="project" type="t"/>
+      <arg direction="out" name="shell" type="t"/>
+    </method>
+    <method name="ShowShell">
+      <arg direction="in" name="id" type="t"/>
+    </method>
+    <method name="VisibleShell">
+      <arg direction="out" name="id" type="t"/>
+      <arg direction="out" name="focused" type="b"/>
+    </method>
+    <method name="SidebarRows">
+      <arg direction="out" name="rows" type="a(ssb)"/>
+    </method>
+    <method name="SidebarWidth">
+      <arg direction="out" name="width" type="i"/>
+    </method>
+    <method name="SidebarScroll">
+      <arg direction="out" name="value" type="d"/>
+      <arg direction="out" name="upper" type="d"/>
+      <arg direction="out" name="page_size" type="d"/>
+      <arg direction="out" name="scrollbar_visible" type="b"/>
+    </method>
+    <method name="ActivateWidget">
+      <arg direction="in" name="name" type="s"/>
+    </method>
     <method name="Quit"/>
   </interface>
 </node>
@@ -176,14 +213,10 @@ const INTROSPECTION_XML: &str = r#"
 
 /// What the methods act on.
 pub(crate) struct Target {
-    /// The views of the shells, in order of creation.
-    pub(crate) shells: Vec<TerminalView>,
-    /// The main window.
-    pub(crate) window: gtk::Window,
-    /// The paned between the sidebar and the terminal pane.
-    pub(crate) paned: gtk::Paned,
+    /// The window, the projects and the shells.
+    pub(crate) app: Rc<App>,
     /// The application, for `Quit`.
-    pub(crate) app: gtk::Application,
+    pub(crate) application: gtk::Application,
 }
 
 /// Exports the interface on the session bus and prints [`READY_LINE`] when
@@ -194,7 +227,7 @@ pub(crate) fn export(target: Target) -> Result<(), glib::Error> {
     let interface = node
         .lookup_interface(BUS_NAME)
         .ok_or_else(|| glib::Error::new(gio::IOErrorEnum::Failed, "interface not in XML"))?;
-    let app = target.app.clone();
+    let app = target.application.clone();
     let target = Rc::new(target);
     connection
         .register_object(OBJECT_PATH, &interface)
@@ -236,13 +269,14 @@ fn handle_call(
 ) {
     match method {
         "Shells" => {
-            let ids: Vec<u64> = target
-                .shells
-                .iter()
-                .filter_map(TerminalView::terminal)
-                .map(Terminal::id)
-                .collect();
+            let ids: Vec<u64> = target.app.shell_ids();
             invocation.return_value(Some(&(ids,).to_variant()));
+        }
+        "Projects" | "NewProject" | "NewShell" | "ShowShell" | "VisibleShell" => {
+            project_call(target, method, params, invocation);
+        }
+        "SidebarRows" | "SidebarWidth" | "SidebarScroll" | "ActivateWidget" => {
+            sidebar_call(target, method, params, invocation);
         }
         "ScreenText" | "SendText" | "WaitForText" | "FeedOutput" => {
             shell_call(target, method, params, invocation);
@@ -268,11 +302,17 @@ fn handle_call(
         "SendKeys" => send_keys(target, params, invocation),
         "SetFocus" => set_focus(target, params, invocation),
         "WindowTitle" => {
-            let title = target.window.title().map(String::from).unwrap_or_default();
+            let title = target
+                .app
+                .window()
+                .title()
+                .map(String::from)
+                .unwrap_or_default();
             invocation.return_value(Some(&(title,).to_variant()));
         }
         "WindowSize" => {
-            let size = (target.window.width(), target.window.height());
+            let window = target.app.window();
+            let size = (window.width(), window.height());
             invocation.return_value(Some(&size.to_variant()));
         }
         "Scroll" | "ScrollPosition" => scroll_call(target, method, params, invocation),
@@ -287,7 +327,7 @@ fn handle_call(
         "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
         "Quit" => {
             invocation.return_value(None);
-            target.app.quit();
+            target.application.quit();
         }
         _ => invocation.return_dbus_error(ERR_UNKNOWN_METHOD, "unknown method"),
     }
@@ -476,7 +516,7 @@ fn clipboard_call(
     invocation: gio::DBusMethodInvocation,
 ) {
     const BAD_WHICH: &str = "which must be clipboard or primary";
-    let display = WidgetExt::display(&target.window);
+    let display = WidgetExt::display(target.app.window());
     if method == "SetClipboardText" {
         return with_args(
             params,
@@ -542,7 +582,8 @@ fn set_size(
         && let Some((width,)) = params.get::<(i32,)>()
         && valid.contains(&width)
     {
-        target.paned.set_position(width);
+        // The sidebar keeps the position within its limits.
+        target.app.paned().set_position(width);
         return invocation.return_value(None);
     }
     if method == "SetWindowSize"
@@ -550,7 +591,7 @@ fn set_size(
         && (1..=MAX_PIXELS).contains(&w)
         && (1..=MAX_PIXELS).contains(&h)
     {
-        target.window.set_default_size(w, h);
+        target.app.window().set_default_size(w, h);
         return invocation.return_value(None);
     }
     wrong_args(invocation);
@@ -585,6 +626,153 @@ fn set_focus(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
     );
 }
 
+/// `Projects`, `NewProject`, `NewShell(project)`, `ShowShell(id)` and
+/// `VisibleShell`: the projects and the shell lifecycle, through the same
+/// code as the sidebar's buttons and rows.
+fn project_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let app = &target.app;
+    match method {
+        "Projects" => {
+            let projects: Vec<(u64, String, String, Vec<u64>)> = app
+                .projects()
+                .into_iter()
+                .map(|p| (p.id, p.name, p.dir, p.shells))
+                .collect();
+            invocation.return_value(Some(&(projects,).to_variant()));
+        }
+        "NewProject" => match app.new_project() {
+            (project, Ok(shell)) => invocation.return_value(Some(&(project, shell).to_variant())),
+            (project, Err(e)) => invocation.return_dbus_error(
+                ERR_FAILED,
+                &format!("project {project} was added, but {e:#}"),
+            ),
+        },
+        "NewShell" => with_args(params, invocation, |(project,): (u64,), invocation| {
+            if !app.has_project(project) {
+                return invocation.return_dbus_error(
+                    ERR_UNKNOWN_PROJECT,
+                    &format!("no project with ID {project}"),
+                );
+            }
+            match app.new_shell(project) {
+                Ok(shell) => invocation.return_value(Some(&(shell,).to_variant())),
+                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+            }
+        }),
+        "ShowShell" => with_args(params, invocation, |(id,): (u64,), invocation| {
+            if app.show_shell(id, true) {
+                invocation.return_value(None);
+            } else {
+                invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+            }
+        }),
+        _ => {
+            let visible = app.visible_shell();
+            let focused = visible
+                .and_then(|id| app.view(id))
+                .is_some_and(|view| view.has_focus());
+            invocation.return_value(Some(&(visible.unwrap_or(0), focused).to_variant()));
+        }
+    }
+}
+
+/// `SidebarRows`, `SidebarWidth`, `SidebarScroll` and
+/// `ActivateWidget(name)`.
+fn sidebar_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let sidebar = target.app.sidebar();
+    match method {
+        "SidebarRows" => {
+            let rows: Vec<(String, String, bool)> = sidebar
+                .shown_rows()
+                .into_iter()
+                .map(
+                    |RowInfo {
+                         name,
+                         label,
+                         selected,
+                     }| (name, label, selected),
+                )
+                .collect();
+            invocation.return_value(Some(&(rows,).to_variant()));
+        }
+        "SidebarWidth" => {
+            invocation.return_value(Some(&(sidebar.widget().width(),).to_variant()));
+        }
+        "SidebarScroll" => {
+            invocation.return_value(Some(&sidebar.scroll_state().to_variant()));
+        }
+        _ => with_args(params, invocation, |(name,): (String,), invocation| {
+            let root: &gtk::Widget = target.app.window().upcast_ref();
+            match find_widget(root, &name) {
+                None => invocation
+                    .return_dbus_error(ERR_INVALID_ARGS, &format!("no widget named {name:?}")),
+                Some(widget) if !widget.is_sensitive() || !widget.is_visible() => invocation
+                    .return_dbus_error(ERR_FAILED, &format!("the widget {name:?} is not usable")),
+                Some(widget) => match activate_widget(&widget) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(why) => invocation
+                        .return_dbus_error(ERR_FAILED, &format!("the widget {name:?} {why}")),
+                },
+            }
+        }),
+    }
+}
+
+/// Acts on a widget as a click does: a button is clicked at once (GTK's
+/// own `activate` of a realized button clicks after a delay), an
+/// activatable list row is activated. Only widgets that sat named count: a
+/// widget whose name is still its class name (GTK's default, for example
+/// `GtkPaned`) is refused, so that a typo in a test cannot act on some
+/// other widget. A widget that does not react to activation is an error.
+fn activate_widget(widget: &gtk::Widget) -> Result<(), &'static str> {
+    if widget.widget_name() == widget.type_().name() {
+        return Err("has no name that sat set");
+    }
+    if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+        button.emit_clicked();
+        return Ok(());
+    }
+    if let Some(row) = widget.downcast_ref::<gtk::ListBoxRow>()
+        && !row.is_activatable()
+    {
+        return Err("is a row that cannot be activated");
+    }
+    if widget.activate() {
+        Ok(())
+    } else {
+        Err("cannot be activated")
+    }
+}
+
+/// Finds the widget named `name` in the tree under `root` (depth first).
+/// An empty name matches nothing.
+fn find_widget(root: &gtk::Widget, name: &str) -> Option<gtk::Widget> {
+    if name.is_empty() {
+        return None;
+    }
+    if root.widget_name() == name {
+        return Some(root.clone());
+    }
+    let mut child = root.first_child();
+    while let Some(widget) = child {
+        if let Some(found) = find_widget(&widget, name) {
+            return Some(found);
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
 /// Runs `f` with the view of shell `id`, or answers with an error.
 fn with_view(
     target: &Target,
@@ -592,12 +780,8 @@ fn with_view(
     invocation: gio::DBusMethodInvocation,
     f: impl FnOnce(&TerminalView, gio::DBusMethodInvocation),
 ) {
-    let view = target
-        .shells
-        .iter()
-        .find(|v| v.terminal().is_some_and(|t| t.id() == id));
-    match view {
-        Some(view) => f(view, invocation),
+    match target.app.view(id) {
+        Some(view) => f(&view, invocation),
         None => invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}")),
     }
 }

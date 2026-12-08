@@ -96,13 +96,20 @@ fn control_characters_in_the_title_are_removed() {
     assert_eq!(sat.window_title(), "abc");
 }
 
+/// M2 replaces M1 works item 11: when the shell exits, its row and view go,
+/// the project and the window stay (works items 7 and 16).
 #[test]
-fn exit_closes_the_window_and_ends_sat() {
+fn exit_removes_the_shell_and_the_window_stays() {
     let mut sat = Sat::start("exit");
     sat.expect_text(SHELL, "$", WAIT);
     sat.send_text(SHELL, "exit\n");
-    let status = sat.wait_exit(WAIT).expect("sat did not exit in time");
-    assert!(status.success(), "exit status {status:?}\n{}", sat.log());
+    sat.wait_for("shells after exit", Sat::shells, Vec::is_empty);
+    assert!(sat.wait_exit(Duration::ZERO).is_none(), "sat ended");
+    assert_eq!(sat.visible_shell(), (0, false));
+    assert_eq!(sat.window_title(), "sat");
+    let projects = sat.projects();
+    assert_eq!(projects.len(), 1, "{projects:?}");
+    assert_eq!(projects[0].shells, [] as [u64; 0], "{projects:?}");
 }
 
 #[test]
@@ -164,6 +171,16 @@ fn wrong_arguments_are_a_dbus_error() {
 fn frame_stats_count_draws_and_reset() {
     let sat = Sat::start("frames");
     sat.expect_text(SHELL, "$", WAIT);
+    // The prompt is in the terminal before the view draws it: wait for the
+    // first draw.
+    let deadline = Instant::now() + WAIT;
+    while sat.frame_stats(SHELL, false).0 == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "the view did not draw the prompt"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
     let (frames, _) = sat.frame_stats(SHELL, true);
     assert!(frames > 0, "the view drew the prompt");
     sat.send_text(SHELL, "echo frame-$((1+1))\n");

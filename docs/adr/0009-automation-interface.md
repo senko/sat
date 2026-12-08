@@ -135,3 +135,40 @@ introspection XML in `crates/sat/src/automation.rs` is the full list, and
 each method has a test in `crates/sat/tests/`. `WindowSize` reports the
 window without its frame: 10 px less than the size that `SetWindowSize`
 sets (the test harness keeps this in `WINDOW_SHADOW`).
+
+## Addendum (2026-12-08): projects, shells and the sidebar (M2)
+
+The shell list is dynamic (ADR 0014). Every method with a shell ID works
+for any live shell, and gives `net.senko.Sat.Error.UnknownShell` for an
+ID that never existed or whose shell ended. `Shells()` lists the shells
+in sidebar order. sat opens no shell at start: the test harness opens one
+with `NewShell` (it gets ID 1).
+
+- `Projects() -> a(tssat)`: per project in order: ID, name, start
+  directory, shell IDs in order.
+- `NewProject() -> (tt)`: as the "New Project" button: a project "New
+  Project" in `$HOME` and a shell in it, shown. When the shell cannot
+  start: `net.senko.Sat.Error.Failed` (the project stays).
+- `NewShell(t project) -> t`: as the "+" button of the project: a shell
+  at the end of the project, shown and focused. An unknown project:
+  `net.senko.Sat.Error.UnknownProject`.
+- `ShowShell(t id)`: as a click on the shell's row: shown and focused.
+- `VisibleShell() -> (tb)`: the shell in the pane (0 when none; IDs start
+  at 1) and whether its view has the keyboard focus.
+- `SidebarRows() -> a(ssb)`: the rows in the order that the list shows
+  them (read from the widgets, not the model): widget name (`project-ID`,
+  `shell-ID`), label text, selected.
+- `SidebarWidth() -> i`: the allocated width of the sidebar.
+  `SetSidebarWidth` is now limited to 150-600 px.
+- `SidebarScroll() -> (dddb)`: the vertical adjustment of the sidebar
+  (value, upper, page size) and whether a vertical scrollbar is visible.
+- `ActivateWidget(s name)`: finds the widget with this name in the main
+  window and acts as a click: a button is clicked at once (GTK's own
+  `activate` of a button clicks after a delay), another widget is
+  activated (a list row is selected and activated). No such widget:
+  `org.freedesktop.DBus.Error.InvalidArgs`; a hidden or insensitive one,
+  a row that cannot be activated (a project row), a widget that does not
+  react to activation, or a widget whose name is still GTK's default (its
+  class name, for example "GtkPaned"): `net.senko.Sat.Error.Failed`, so
+  that a test cannot pass by acting on nothing or on the wrong widget.
+  Feature 5 extends it to dialogs.

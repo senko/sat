@@ -3,7 +3,45 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 feature 1, projects model and saved state
+## 2026-12-08: M2 feature 2, sidebar and many shells
+
+- The window has the sidebar and many shells (ADR 0014). `App` owns the
+  model; a flat GtkListBox (project rows with "+", shell rows with the
+  terminal title or the program name, sorted by `Model::rows()`) and a
+  GtkStack of terminal views with a "No shell open" page follow it.
+  Sidebar width 150-600 px, no scrollbar, a "New Project" button.
+- sat opens no shell at start; the first run has one empty "New
+  Project". Projects are saved when they change, never over a bad file
+  that could not be moved aside. A shell exit removes its row and view
+  and shows the next shell; the window stays (M1 works item 11 ends). The
+  window title is the visible shell's title, or "sat".
+- New terminals start at the pane's grid, so no SIGWINCH follows the
+  start (before, bash redrew its prompt over test content). The GLib child
+  watch outlives a dropped terminal, and the session no longer reaps on
+  drop in the GUI (ADR 0007 addendum): no zombies.
+- Automation (ADR 0009 addendum): `Projects`, `NewProject`, `NewShell`,
+  `ShowShell`, `VisibleShell`, `SidebarRows`, `SidebarWidth`,
+  `SidebarScroll`, `ActivateWidget`. The harness opens shell 1 through
+  `NewShell`, so the M1 tests stay (except the exit test and two resize
+  tests that set the sidebar over 600 px).
+- Hidden flood (release, Xvfb, works item 14): hidden `cat` of 100 MB
+  0.66-0.68 s, visible view longest gap 18-19 ms, hidden view 0 draws.
+- Test harness: the private bus now has its own configuration without
+  service directories. Before, D-Bus activation started the document
+  portal on each test's bus; it mounted `doc` in the test's runtime
+  directory, and for agents' worktrees (whose runtime directory is in
+  `$XDG_RUNTIME_DIR`) empty `sat-test-*` directories stayed behind (19
+  found, empty, no mounts or processes left). The old runs' runtime
+  directories held 4454 such entries; the new runs have none.
+- Review (clean context): no bugs in the model and widget sync, saving,
+  reaping or automation. Fixed from it: `frame_stats_count_draws_and_reset`
+  assumed the prompt was drawn when it was in the terminal model (1
+  failure in 3 parallel runs; it now waits for the first draw); the "No
+  shell open" page named Ctrl+Shift+T before feature 3; `ActivateWidget`
+  now refuses rows that cannot be activated, widgets that do not react
+  and widgets with GTK's default name; a new test ends two shells, one of
+  them visible, with one `kill`.
+
 
 - `sat_core::model` (ADR 0013): projects with stable IDs, name and start
   directory; shells per project (runtime IDs); one move operation per

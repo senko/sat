@@ -28,3 +28,5 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | The X11 XTEST extension, the x11rb documentation and EWMH `_NET_WM_PID` | Real pointer input for the drag-and-drop tests under Xvfb (M2 survey). |
 | POSIX `tcgetpgrp(3)` and job control | How sat tells that a program other than the shell runs in the foreground. |
 | GNOME Terminal's behaviour | It asks before it closes a tab with a running program; its tab keys (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q). No code read. |
+| GTK 4 documentation (GtkListBox sort function and selection, GtkStack, GtkPaned, GtkScrolledWindow `GTK_POLICY_EXTERNAL`), libadwaita `AdwStatusPage`, GLib `g_child_watch_add` | The sidebar and the shell lifecycle (ADR 0014). |
+| [dbus-daemon(1)](https://dbus.freedesktop.org/doc/dbus-daemon.1.html) | The private test bus configuration without service directories. |

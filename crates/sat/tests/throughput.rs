@@ -14,6 +14,10 @@
 //! a running `cat`, and the shell's next output must reach the terminal
 //! within [`MAX_INTERRUPT`]. (Works item 12 makes the Ctrl+C limit an owner
 //! check on the desktop; this is an extra check under Xvfb.)
+//!
+//! M2 works item 14: a hidden shell `cat`s the corpus while the visible
+//! shell prints a line every 10 ms; the visible view must have no gap
+//! between draws over [`MAX_GAP`], and the hidden view must not draw.
 
 #[allow(
     dead_code,
@@ -167,4 +171,42 @@ fn ctrl_c_stops_the_flood_quickly() {
         latency <= MAX_INTERRUPT,
         "Ctrl+C took {latency:?} (limit {MAX_INTERRUPT:?})"
     );
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn a_hidden_flood_keeps_the_visible_shell_smooth() {
+    let file = corpus_file();
+    let sat = start("hidden");
+    let project = sat.projects()[0].id;
+    let flood = sat.new_shell(project);
+    sat.expect_text(flood, "$", WAIT);
+    sat.show_shell(SHELL);
+    sat.send_text(SHELL, "while :; do echo tick-$((1+1)); sleep 0.01; done\n");
+    sat.expect_text(SHELL, "tick-2", WAIT);
+    sat.frame_stats(SHELL, true);
+    sat.frame_stats(flood, true);
+    sat.send_text(
+        flood,
+        &format!(
+            "TIMEFORMAT='elapsed=%R'; time cat {}; echo finished-$((1+1))\n",
+            file.display()
+        ),
+    );
+    sat.expect_text(flood, "finished-2", CORPUS_WAIT);
+    let (frames, gap) = sat.frame_stats(SHELL, false);
+    let (hidden_frames, _) = sat.frame_stats(flood, false);
+    let screen = sat.screen_text(flood);
+    let total = parse_elapsed(&screen)
+        .unwrap_or_else(|| panic!("no elapsed line on the screen:\n{screen}"));
+    println!(
+        "hidden flood: cat {total:.3} s; visible view {frames} frames, longest gap {gap:?}; \
+         hidden view {hidden_frames} frames"
+    );
+    assert!(frames > 0, "the visible view did not draw");
+    assert!(
+        gap <= MAX_GAP,
+        "longest gap between draws of the visible view {gap:?} (limit {MAX_GAP:?})"
+    );
+    assert_eq!(hidden_frames, 0, "the hidden view drew");
 }

@@ -13,12 +13,18 @@
 //! ([`Callbacks`]) for the title, for the end of the shell and for a
 //! clipboard write of the program; the widget that draws the screen sets a
 //! redraw callback ([`Terminal::set_redraw`]), which runs after output that
-//! changed the screen. M2 creates one `Terminal` per shell, each with its
-//! own ID.
+//! changed the screen. The application ([`crate::app`]) creates one
+//! `Terminal` per shell, each with the ID that the model gave the shell.
+//!
+//! When the last clone of a `Terminal` is dropped before the child has
+//! exited (the shell is closed, or the PTY reported the end of file before
+//! the child exit), the child watch stays: GLib reaps the child when it
+//! exits, so that no zombie stays (ADR 0014).
 
 use std::{
     cell::RefCell,
     os::fd::AsRawFd,
+    path::{Path, PathBuf},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -38,11 +44,33 @@ const READ_CHUNK: usize = 64 * 1024;
 /// get the output that is still in the PTY (64 × 64 KiB = 4 MiB).
 const MAX_DRAIN_READS: usize = 64;
 
-/// Columns and rows until the view gets its first size allocation and
-/// sizes the terminal ([`Terminal::resize`]).
-const INITIAL_SIZE: (u16, u16) = (80, 24);
+/// The size of a new terminal: columns, rows and the cell size in device
+/// pixels. The view sizes the terminal at each allocation
+/// ([`Terminal::resize`]); a terminal that starts at the size of its pane
+/// needs no resize then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StartSize {
+    /// Columns.
+    pub(crate) cols: u16,
+    /// Rows.
+    pub(crate) rows: u16,
+    /// Cell width and height in device pixels; `(0, 0)` when unknown.
+    pub(crate) cell_px: (u32, u32),
+}
 
-/// The window title when the shell sets none, or an unusable one.
+impl Default for StartSize {
+    /// 80x24 without a cell size, until the view has a size.
+    fn default() -> Self {
+        Self {
+            cols: 80,
+            rows: 24,
+            cell_px: (0, 0),
+        }
+    }
+}
+
+/// The window title when no shell is visible, or the visible shell has no
+/// usable title.
 pub(crate) const DEFAULT_TITLE: &str = "sat";
 
 /// The most characters of a title that sat uses.
@@ -50,12 +78,15 @@ const MAX_TITLE_CHARS: usize = 200;
 
 /// Called with the target and the text of an OSC 52 clipboard write.
 pub(crate) type ClipboardWriteFn = Box<dyn Fn(ClipboardTarget, &str)>;
+/// Called with the new title of the terminal (`None`: no usable title).
+pub(crate) type TitleFn = Box<dyn Fn(Option<&str>)>;
 
 /// What the owner of a [`Terminal`] wants to hear about.
 pub(crate) struct Callbacks {
     /// The shell set a new title. The text is sanitized
-    /// ([`sanitize_title`]).
-    pub(crate) title_changed: Box<dyn Fn(&str)>,
+    /// ([`sanitize_title`]); `None` when nothing usable is left (the
+    /// program set an empty title).
+    pub(crate) title_changed: TitleFn,
     /// The shell ended (the PTY closed, or the child exited). Called once.
     pub(crate) exited: Box<dyn Fn()>,
     /// The program wrote a clipboard (OSC 52). The text is untrusted and
@@ -64,17 +95,13 @@ pub(crate) struct Callbacks {
 }
 
 /// Makes a title that the shell set safe to show: removes control and
-/// invisible format characters, trims, and caps the length. An empty
-/// result becomes [`DEFAULT_TITLE`].
-pub(crate) fn sanitize_title(raw: &str) -> String {
+/// invisible format characters, trims, and caps the length. `None` when
+/// the result is empty.
+pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
     // One character filter for titles and project names (sat-core).
     let cleaned = sat_core::text::strip_hidden(raw, MAX_TITLE_CHARS);
     let trimmed = cleaned.trim();
-    if trimmed.is_empty() {
-        DEFAULT_TITLE.to_owned()
-    } else {
-        trimmed.to_owned()
-    }
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
 struct Waiter {
@@ -114,13 +141,15 @@ pub(crate) struct Terminal {
 
 impl Drop for State {
     fn drop(&mut self) {
-        for source in [
-            self.read_watch.take(),
-            self.write_watch.take(),
-            self.child_watch.take(),
-        ]
-        .into_iter()
-        .flatten()
+        // The child watch is not removed: GLib reaps the child when it
+        // exits (its callback finds no terminal then and does nothing).
+        // Removed, it would leave a child that is still alive (it gets
+        // SIGHUP now) as a zombie until sat exits. The session does not
+        // reap on drop (`leave_reaping_to_caller`), so the watch never
+        // finds its child reaped by someone else.
+        for source in [self.read_watch.take(), self.write_watch.take()]
+            .into_iter()
+            .flatten()
         {
             source.remove();
         }
@@ -133,17 +162,26 @@ impl Drop for State {
 }
 
 impl Terminal {
-    /// Starts the user's shell in `$HOME`, 80x24, and attaches it to the
-    /// main loop of the calling thread.
-    pub(crate) fn start(id: ShellId, callbacks: Callbacks) -> Result<Self, sat_term::Error> {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let session = Session::spawn(SessionOptions {
-            cwd: home,
-            cols: INITIAL_SIZE.0,
-            rows: INITIAL_SIZE.1,
+    /// Starts the user's shell in `cwd` at `size`, and attaches it to the
+    /// main loop of the calling thread. A `cwd` that is not a directory
+    /// gives the home directory (`sat_term::Session::spawn`).
+    pub(crate) fn start(
+        id: ShellId,
+        cwd: PathBuf,
+        size: StartSize,
+        callbacks: Callbacks,
+    ) -> Result<Self, sat_term::Error> {
+        let mut session = Session::spawn(SessionOptions {
+            cwd: Some(cwd),
+            cols: size.cols,
+            rows: size.rows,
+            cell_px: size.cell_px,
             screen: crate::settings::get().screen.clone(),
             ..SessionOptions::default()
         })?;
+        // The child watch below reaps the child, also after the terminal
+        // is dropped.
+        session.leave_reaping_to_caller();
         let pid = session.pid();
         let fd = session.fd().as_raw_fd();
         let shared = Rc::new(Shared {
@@ -197,9 +235,13 @@ impl Terminal {
         Ok(Self { shared })
     }
 
-    /// The ID of this shell.
-    pub(crate) fn id(&self) -> ShellId {
-        self.shared.id
+    /// The file name of the program that runs (for example "bash"); the
+    /// name of a shell row until the program sets a title.
+    pub(crate) fn program_name(&self) -> String {
+        let state = self.shared.state.borrow();
+        let program = Path::new(state.session.program());
+        let name = program.file_name().unwrap_or(program.as_os_str());
+        sat_core::text::strip_hidden(&name.to_string_lossy(), MAX_TITLE_CHARS)
     }
 
     /// True once the shell has ended (end of file or child exit).
@@ -529,7 +571,7 @@ fn after_output(shared: &Rc<Shared>) {
     for event in events {
         match event {
             Event::TitleChanged(title) => {
-                (shared.callbacks.title_changed)(&sanitize_title(&title));
+                (shared.callbacks.title_changed)(sanitize_title(&title).as_deref());
             }
             Event::ClipboardWrite { target, text } if !text.is_empty() => {
                 (shared.callbacks.clipboard_write)(target, &text);
@@ -600,33 +642,39 @@ mod tests {
 
     #[test]
     fn title_without_control_characters_is_kept() {
-        assert_eq!(sanitize_title("my title"), "my title");
+        assert_eq!(sanitize_title("my title").as_deref(), Some("my title"));
     }
 
     #[test]
     fn title_loses_control_characters() {
-        assert_eq!(sanitize_title("a\x1b[31mb\nc\u{7}d\u{9b}e"), "a[31mbcde");
+        assert_eq!(
+            sanitize_title("a\x1b[31mb\nc\u{7}d\u{9b}e").as_deref(),
+            Some("a[31mbcde")
+        );
     }
 
     #[test]
     fn title_loses_bidi_controls_and_separators() {
         assert_eq!(
-            sanitize_title("ab\u{202e}cd\u{2029}x\u{2066}y\u{2069}\u{200f}z\u{feff}\u{061c}"),
-            "abcdxyz"
+            sanitize_title("ab\u{202e}cd\u{2029}x\u{2066}y\u{2069}\u{200f}z\u{feff}\u{061c}")
+                .as_deref(),
+            Some("abcdxyz")
         );
     }
 
     #[test]
-    fn empty_or_blank_title_falls_back() {
-        assert_eq!(sanitize_title(""), DEFAULT_TITLE);
-        assert_eq!(sanitize_title(" \t\x07 "), DEFAULT_TITLE);
+    fn empty_or_blank_title_is_none() {
+        assert_eq!(sanitize_title(""), None);
+        assert_eq!(sanitize_title(" \t\x07 "), None);
     }
 
     #[test]
     fn long_title_is_capped() {
         let long = "x".repeat(10_000);
-        assert_eq!(sanitize_title(&long).chars().count(), MAX_TITLE_CHARS);
+        let capped = sanitize_title(&long).expect("a title");
+        assert_eq!(capped.chars().count(), MAX_TITLE_CHARS);
         let wide = "é".repeat(10_000);
-        assert_eq!(sanitize_title(&wide).chars().count(), MAX_TITLE_CHARS);
+        let capped = sanitize_title(&wide).expect("a title");
+        assert_eq!(capped.chars().count(), MAX_TITLE_CHARS);
     }
 }

@@ -284,9 +284,39 @@ fn start_xvfb(screen: &str) -> (Proc, String) {
     (proc, format!(":{}", number.trim()))
 }
 
+/// The configuration of the private bus: the policy of the standard
+/// session bus, but no service directories. So the bus starts no service
+/// on demand (document portal, gvfs and others): nothing outside sat runs
+/// on it, and nothing writes into the runtime directory after the test.
+/// The socket is in the test's runtime directory.
+/// <https://dbus.freedesktop.org/doc/dbus-daemon.1.html>
+fn bus_config(runtime: &Path) -> String {
+    format!(
+        r#"<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir={}</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"#,
+        runtime.display()
+    )
+}
+
 fn start_bus(runtime: &Path) -> (Proc, String) {
+    let config = runtime.join("bus.conf");
+    std::fs::write(&config, bus_config(runtime)).expect("write the bus configuration");
+    let mut config_arg = std::ffi::OsString::from("--config-file=");
+    config_arg.push(&config);
     let mut child = Command::new("dbus-daemon")
-        .args(["--session", "--nofork", "--print-address=1"])
+        .arg(config_arg)
+        .args(["--nofork", "--print-address=1"])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("XDG_RUNTIME_DIR", runtime)
@@ -368,10 +398,51 @@ fn sat_command(
 /// that the goldens do not depend on GNOME's default font (docs/config.md).
 pub(crate) const TEST_CONFIG: &str = "font-family = DejaVu Sans Mono\nfont-size = 11\n";
 
+/// A file that the harness writes before sat starts: a path relative to
+/// the test's `HOME`, and the bytes.
+pub(crate) type HomeFile<'a> = (&'a str, &'a [u8]);
+
+/// The state file, relative to the test's `HOME` (the harness sets
+/// `XDG_STATE_HOME` to `HOME/.state`).
+pub(crate) const STATE_FILE: &str = ".state/sat/state.json";
+
+/// One project as `Projects()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProjectInfo {
+    pub(crate) id: u64,
+    pub(crate) name: String,
+    pub(crate) dir: String,
+    pub(crate) shells: Vec<u64>,
+}
+
+/// One sidebar row as `SidebarRows()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowInfo {
+    /// The widget name: `project-ID` or `shell-ID`.
+    pub(crate) name: String,
+    pub(crate) label: String,
+    pub(crate) selected: bool,
+}
+
 impl Sat {
-    /// Starts sat with `--automation` and waits until it is ready.
+    /// Starts sat with `--automation`, waits until it is ready, opens one
+    /// shell in the first project (the "New Project" of the first run)
+    /// and waits for its prompt. That shell is [`SHELL`]: sat itself opens
+    /// no shell at start (ground rules, M2).
     pub(crate) fn start(name: &str) -> Self {
         Self::start_with_env(name, &[])
+    }
+
+    /// Starts sat with `--automation` and waits until it is ready, without
+    /// opening a shell.
+    pub(crate) fn start_empty(name: &str) -> Self {
+        Self::start_with_files(name, &[])
+    }
+
+    /// Like [`Sat::start_empty`], with files written into the test's `HOME`
+    /// before sat starts (for example [`STATE_FILE`]).
+    pub(crate) fn start_with_files(name: &str, files: &[HomeFile<'_>]) -> Self {
+        Self::start_ready(name, &[], TEST_CONFIG, SCREEN, files)
     }
 
     /// Like [`Sat::start`], with more environment variables for sat (for
@@ -396,16 +467,45 @@ impl Sat {
         config: &str,
         screen: &str,
     ) -> Self {
-        let (sat, ready) = Self::start_inner(name, true, extra_env, config, screen);
+        let sat = Self::start_ready(name, extra_env, config, screen, &[]);
+        sat.open_first_shell();
+        sat
+    }
+
+    /// Starts sat with `--automation` and waits until the interface is
+    /// ready.
+    fn start_ready(
+        name: &str,
+        extra_env: &[(&str, &str)],
+        config: &str,
+        screen: &str,
+        files: &[HomeFile<'_>],
+    ) -> Self {
+        let (sat, ready) = Self::start_inner(name, true, extra_env, config, screen, files);
         let rx = ready.expect("automation mode reads stdout");
         wait_line(&rx, READY_LINE, |l| l == READY_LINE);
         sat
     }
 
+    /// Opens a shell in the first project and waits for its prompt; it must
+    /// be the first shell of the run ([`SHELL`]).
+    fn open_first_shell(&self) {
+        let Some(first) = self.projects().first().map(|p| p.id) else {
+            panic!("no project to open a shell in\nlog:\n{}", self.log());
+        };
+        assert_eq!(
+            self.new_shell(first),
+            SHELL,
+            "the first shell has ID {SHELL}"
+        );
+        // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
+        self.expect_text(SHELL, "$", WAIT);
+    }
+
     /// Starts sat without `--automation`. The caller must stop it by
     /// dropping the value.
     pub(crate) fn start_plain(name: &str) -> Self {
-        Self::start_inner(name, false, &[], TEST_CONFIG, SCREEN).0
+        Self::start_inner(name, false, &[], TEST_CONFIG, SCREEN, &[]).0
     }
 
     fn start_inner(
@@ -414,6 +514,7 @@ impl Sat {
         extra_env: &[(&str, &str)],
         config: &str,
         screen: &str,
+        files: &[HomeFile<'_>],
     ) -> (Self, Option<mpsc::Receiver<String>>) {
         let dir = fresh_dir(name);
         let runtime = runtime_dir(&dir);
@@ -446,6 +547,13 @@ impl Sat {
         let config_dir = home.join(".config/sat");
         std::fs::create_dir_all(&config_dir).expect("create the config directory");
         std::fs::write(config_dir.join("config"), config).expect("write the config file");
+        for (relative, bytes) in files {
+            let path = home.join(relative);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("create the directory of a file");
+            }
+            std::fs::write(&path, bytes).expect("write a file before the start");
+        }
         let log = std::fs::File::create(dir.join("sat.log")).expect("create the log file");
         let mut child = sat_command(&dir, &display, &address, automation, extra_env)
             .stdout(Stdio::piped())
@@ -531,6 +639,184 @@ impl Sat {
     pub(crate) fn shells(&self) -> Vec<u64> {
         let reply = self.call("Shells", None, CALL_TIMEOUT).expect("Shells");
         reply.get::<(Vec<u64>,)>().expect("Shells replies (at)").0
+    }
+
+    /// The child processes of sat (PID and the state letter of
+    /// `/proc/PID/stat`, `Z` for a zombie), from a scan of `/proc`.
+    pub(crate) fn child_processes(&self) -> Vec<(u32, char)> {
+        let parent = self.process.pid();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut children = Vec::new();
+        for entry in entries.flatten() {
+            let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|n| n.parse::<u32>().ok())
+            else {
+                continue;
+            };
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            // `pid (comm) state ppid ...`; comm may contain spaces and ')'.
+            let Some((_, rest)) = stat.rsplit_once(") ") else {
+                continue;
+            };
+            let mut fields = rest.split(' ');
+            let state = fields.next().and_then(|f| f.chars().next());
+            let ppid = fields.next().and_then(|f| f.parse::<u32>().ok());
+            if let (Some(state), Some(ppid)) = (state, ppid)
+                && ppid == parent
+            {
+                children.push((pid, state));
+            }
+        }
+        children
+    }
+
+    /// The test's `HOME`.
+    pub(crate) fn home(&self) -> PathBuf {
+        self.dir.join("home")
+    }
+
+    /// The text of the state file, empty when it does not exist.
+    pub(crate) fn state_text(&self) -> String {
+        std::fs::read_to_string(self.home().join(STATE_FILE)).unwrap_or_default()
+    }
+
+    /// `Projects()`.
+    pub(crate) fn projects(&self) -> Vec<ProjectInfo> {
+        let reply = self
+            .call("Projects", None, CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("Projects: {e}\nlog:\n{}", self.log()));
+        let (projects,) = reply
+            .get::<(Vec<(u64, String, String, Vec<u64>)>,)>()
+            .expect("Projects replies (a(tssat))");
+        projects
+            .into_iter()
+            .map(|(id, name, dir, shells)| ProjectInfo {
+                id,
+                name,
+                dir,
+                shells,
+            })
+            .collect()
+    }
+
+    /// `NewProject()`: the new project and its shell.
+    pub(crate) fn new_project(&self) -> (u64, u64) {
+        let reply = self
+            .call("NewProject", None, CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("NewProject: {e}\nlog:\n{}", self.log()));
+        reply.get::<(u64, u64)>().expect("NewProject replies (tt)")
+    }
+
+    /// `NewShell(project)`: the new shell.
+    pub(crate) fn new_shell(&self, project: u64) -> u64 {
+        self.try_new_shell(project)
+            .unwrap_or_else(|e| panic!("NewShell: {e}\nlog:\n{}", self.log()))
+    }
+
+    /// `NewShell(project)`, with the error.
+    pub(crate) fn try_new_shell(&self, project: u64) -> Result<u64, glib::Error> {
+        let reply = self.call("NewShell", Some(&(project,).to_variant()), CALL_TIMEOUT)?;
+        Ok(reply.get::<(u64,)>().expect("NewShell replies (t)").0)
+    }
+
+    /// `ShowShell(id)`.
+    pub(crate) fn show_shell(&self, id: u64) {
+        self.call("ShowShell", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("ShowShell: {e}\nlog:\n{}", self.log()));
+    }
+
+    /// `VisibleShell()`: the visible shell (0: none) and whether its view
+    /// has the keyboard focus.
+    pub(crate) fn visible_shell(&self) -> (u64, bool) {
+        let reply = self
+            .call("VisibleShell", None, CALL_TIMEOUT)
+            .expect("VisibleShell");
+        reply
+            .get::<(u64, bool)>()
+            .expect("VisibleShell replies (tb)")
+    }
+
+    /// `SidebarRows()`: the rows in the order that the sidebar shows them.
+    pub(crate) fn sidebar_rows(&self) -> Vec<RowInfo> {
+        let reply = self
+            .call("SidebarRows", None, CALL_TIMEOUT)
+            .expect("SidebarRows");
+        let (rows,) = reply
+            .get::<(Vec<(String, String, bool)>,)>()
+            .expect("SidebarRows replies (a(ssb))");
+        rows.into_iter()
+            .map(|(name, label, selected)| RowInfo {
+                name,
+                label,
+                selected,
+            })
+            .collect()
+    }
+
+    /// The widget names of [`Sat::sidebar_rows`].
+    pub(crate) fn row_names(&self) -> Vec<String> {
+        self.sidebar_rows().into_iter().map(|r| r.name).collect()
+    }
+
+    /// `SidebarWidth()`: the width of the sidebar in logical pixels.
+    pub(crate) fn sidebar_width(&self) -> i32 {
+        let reply = self
+            .call("SidebarWidth", None, CALL_TIMEOUT)
+            .expect("SidebarWidth");
+        reply.get::<(i32,)>().expect("SidebarWidth replies (i)").0
+    }
+
+    /// `SidebarScroll()`: the vertical adjustment (value, upper, page size)
+    /// and whether a scrollbar is visible.
+    pub(crate) fn sidebar_scroll(&self) -> (f64, f64, f64, bool) {
+        let reply = self
+            .call("SidebarScroll", None, CALL_TIMEOUT)
+            .expect("SidebarScroll");
+        reply
+            .get::<(f64, f64, f64, bool)>()
+            .expect("SidebarScroll replies (dddb)")
+    }
+
+    /// `ActivateWidget(name)`.
+    pub(crate) fn activate_widget(&self, name: &str) {
+        self.try_activate_widget(name)
+            .unwrap_or_else(|e| panic!("ActivateWidget({name}): {e}\nlog:\n{}", self.log()));
+    }
+
+    /// `ActivateWidget(name)`, with the error.
+    pub(crate) fn try_activate_widget(&self, name: &str) -> Result<(), glib::Error> {
+        self.call("ActivateWidget", Some(&(name,).to_variant()), CALL_TIMEOUT)
+            .map(|_| ())
+    }
+
+    /// Reads `read` every 20 ms until `done` holds for its value, at most
+    /// [`WAIT`]; returns the value. For state without a D-Bus signal
+    /// (layout, the end of a shell).
+    pub(crate) fn wait_for<T: std::fmt::Debug>(
+        &self,
+        what: &str,
+        read: impl Fn(&Self) -> T,
+        done: impl Fn(&T) -> bool,
+    ) -> T {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let value = read(self);
+            if done(&value) {
+                return value;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what}: still {value:?} after {WAIT:?}\nlog:\n{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// `ScreenText(id)`.
@@ -945,7 +1231,7 @@ fn name_has_owner(client: &gio::DBusConnection, name: &str) -> bool {
 /// long; a passing one does not.
 pub(crate) const WAIT: Duration = Duration::from_secs(30);
 
-/// The ID of the first shell (M1 has one).
+/// The ID of the shell that [`Sat::start`] opens.
 pub(crate) const SHELL: u64 = 1;
 
 /// Hides the cursor, clears the screen and homes the cursor.
@@ -993,8 +1279,13 @@ pub(crate) fn settle(sat: &Sat, want: impl Fn(&Sat, Geometry) -> bool) -> ((u16,
 /// Asks bash for the size that it sees and waits for the answer. The
 /// needle is built so that the typed command line does not contain it.
 pub(crate) fn expect_tput(sat: &Sat, grid: (u16, u16), tag: &str) {
-    sat.send_text(SHELL, &format!("echo {tag}=$(tput cols)x$(tput lines)\n"));
-    sat.expect_text(SHELL, &format!("{tag}={}x{}", grid.0, grid.1), WAIT);
+    expect_tput_in(sat, SHELL, grid, tag);
+}
+
+/// [`expect_tput`] in shell `id`.
+pub(crate) fn expect_tput_in(sat: &Sat, id: u64, grid: (u16, u16), tag: &str) {
+    sat.send_text(id, &format!("echo {tag}=$(tput cols)x$(tput lines)\n"));
+    sat.expect_text(id, &format!("{tag}={}x{}", grid.0, grid.1), WAIT);
 }
 
 impl Sat {
@@ -1006,10 +1297,8 @@ impl Sat {
 
     /// Like [`Sat::start_at_prompt`], with more environment variables.
     pub(crate) fn start_at_prompt_with_env(name: &str, extra_env: &[(&str, &str)]) -> Self {
-        let sat = Self::start_with_env(name, extra_env);
-        // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
-        sat.expect_text(SHELL, "$", WAIT);
-        sat
+        // `start_with_env` waits for the prompt.
+        Self::start_with_env(name, extra_env)
     }
 
     /// Clears the screen and shows `content` on it (`FeedOutput`).

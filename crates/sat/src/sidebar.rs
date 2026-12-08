@@ -1,0 +1,419 @@
+//! The sidebar: the projects and their shells as one flat `GtkListBox`
+//! (docs/adr/0014-sidebar-and-shells.md).
+//!
+//! - Rows: a header row per project (its name and a "+" button), then one
+//!   row per shell (the terminal title, or the shell's name). Each row is
+//!   created once and kept; [`Sidebar::sync`] adds and removes rows so that
+//!   they match the model, and a sort function orders them by their index
+//!   in [`Model::rows`]. A change of order is `invalidate_sort()`: the row
+//!   widgets, the focus and the selection stay.
+//! - Widget names: `project-ID`, `shell-ID`, `new-shell-ID` (the "+"
+//!   button) and `new-project`. The sort function reads the row from the
+//!   name; the automation interface finds widgets by it.
+//! - Selection: the row of the visible shell is the selected row. Selecting
+//!   a shell row (keyboard) shows its shell; activating it (click, Enter)
+//!   also gives its terminal the focus. Project rows cannot be selected or
+//!   activated.
+//! - No scrollbar: the vertical scrollbar policy is `EXTERNAL`; the wheel
+//!   and the touchpad still scroll (product requirement 7).
+//!
+//! The sidebar does not own the model. The application calls
+//! [`Sidebar::sync`] after each model change and gets user actions through
+//! [`Actions`].
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+use gtk::prelude::*;
+use sat_core::model::{Model, ProjectId, Row, ShellId};
+
+/// The narrowest sidebar, in logical pixels.
+pub(crate) const MIN_WIDTH: i32 = 150;
+/// The widest sidebar, in logical pixels.
+pub(crate) const MAX_WIDTH: i32 = 600;
+
+/// Indent of the shell rows under their project, in logical pixels.
+const SHELL_INDENT: i32 = 12;
+
+/// The widget name of the "New Project" button.
+pub(crate) const NEW_PROJECT_BUTTON: &str = "new-project";
+
+/// The widget name of a row: `project-ID` or `shell-ID`.
+pub(crate) fn row_name(row: Row) -> String {
+    match row {
+        Row::Project(id) => format!("project-{id}"),
+        Row::Shell(id) => format!("shell-{id}"),
+    }
+}
+
+/// Parses [`row_name`]. `None` for any other text.
+pub(crate) fn parse_row_name(name: &str) -> Option<Row> {
+    if let Some(id) = name.strip_prefix("project-") {
+        return parse_id(id).map(Row::Project);
+    }
+    name.strip_prefix("shell-")
+        .and_then(parse_id)
+        .map(Row::Shell)
+}
+
+/// A decimal `u64` without sign or leading `+` (`str::parse` accepts `+`).
+fn parse_id(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// What the sidebar asks of the application.
+pub(crate) struct Actions {
+    /// Show this shell; with `true`, also give its terminal the focus.
+    pub(crate) show_shell: Box<dyn Fn(ShellId, bool)>,
+    /// The "+" button of a project: a new shell in it.
+    pub(crate) new_shell: Box<dyn Fn(ProjectId)>,
+    /// The "New Project" button.
+    pub(crate) new_project: Box<dyn Fn()>,
+}
+
+/// One row as the automation interface reports it.
+pub(crate) struct RowInfo {
+    /// The widget name ([`row_name`]).
+    pub(crate) name: String,
+    /// The text of the row's label.
+    pub(crate) label: String,
+    /// Whether the row is selected.
+    pub(crate) selected: bool,
+}
+
+struct RowWidgets {
+    row: gtk::ListBoxRow,
+    label: gtk::Label,
+}
+
+struct Inner {
+    root: gtk::Box,
+    scrolled: gtk::ScrolledWindow,
+    list: gtk::ListBox,
+    rows: RefCell<HashMap<Row, RowWidgets>>,
+    /// The index of each row in [`Model::rows`], for the sort function.
+    order: Rc<RefCell<HashMap<Row, usize>>>,
+    /// The shell whose row the application selected (the visible shell).
+    selected: Cell<Option<ShellId>>,
+    /// True while the sidebar changes the selection itself: the selection
+    /// signal then calls no action.
+    quiet: Cell<bool>,
+    actions: Actions,
+}
+
+/// The sidebar. Clones share it.
+#[derive(Clone)]
+pub(crate) struct Sidebar(Rc<Inner>);
+
+impl Sidebar {
+    /// Creates the sidebar, without rows.
+    pub(crate) fn new(actions: Actions) -> Self {
+        let list = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::Single)
+            .activate_on_single_click(true)
+            .css_classes(["navigation-sidebar"])
+            .build();
+        let scrolled = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::External)
+            .vexpand(true)
+            .child(&list)
+            .build();
+        let new_project = gtk::Button::builder()
+            .name(NEW_PROJECT_BUTTON)
+            .child(
+                &adw::ButtonContent::builder()
+                    .icon_name("list-add-symbolic")
+                    .label("New Project")
+                    .build(),
+            )
+            .css_classes(["flat"])
+            .focus_on_click(false)
+            .margin_start(6)
+            .margin_end(6)
+            .margin_top(6)
+            .margin_bottom(6)
+            .build();
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .width_request(MIN_WIDTH)
+            .build();
+        root.append(&scrolled);
+        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        root.append(&new_project);
+
+        let order: Rc<RefCell<HashMap<Row, usize>>> = Rc::default();
+        let positions = Rc::clone(&order);
+        list.set_sort_func(move |a, b| {
+            let positions = positions.borrow();
+            let at = |r: &gtk::ListBoxRow| {
+                parse_row_name(r.widget_name().as_str())
+                    .and_then(|row| positions.get(&row).copied())
+            };
+            at(a).cmp(&at(b)).into()
+        });
+        let sidebar = Self(Rc::new(Inner {
+            root,
+            scrolled,
+            list,
+            rows: RefCell::default(),
+            order,
+            selected: Cell::new(None),
+            quiet: Cell::new(false),
+            actions,
+        }));
+        sidebar.connect_signals(&new_project);
+        sidebar
+    }
+
+    fn connect_signals(&self, new_project: &gtk::Button) {
+        let weak = Rc::downgrade(&self.0);
+        self.0.list.connect_row_activated(move |_, row| {
+            let Some(inner) = weak.upgrade() else { return };
+            if let Some(Row::Shell(id)) = parse_row_name(row.widget_name().as_str()) {
+                (inner.actions.show_shell)(id, true);
+            }
+        });
+        let weak = Rc::downgrade(&self.0);
+        self.0.list.connect_row_selected(move |_, row| {
+            let Some(inner) = weak.upgrade() else { return };
+            if inner.quiet.get() {
+                return;
+            }
+            match row.and_then(|r| parse_row_name(r.widget_name().as_str())) {
+                Some(Row::Shell(id)) if inner.selected.get() != Some(id) => {
+                    (inner.actions.show_shell)(id, false);
+                }
+                Some(_) => {}
+                // The selection must stay on the visible shell.
+                None => {
+                    let visible = inner.selected.get();
+                    Self(inner).select_shell(visible);
+                }
+            }
+        });
+        let weak = Rc::downgrade(&self.0);
+        new_project.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                (inner.actions.new_project)();
+            }
+        });
+    }
+
+    /// The widget to put into the window.
+    pub(crate) fn widget(&self) -> &gtk::Box {
+        &self.0.root
+    }
+
+    /// Makes the rows match `model`: removes the rows of projects and
+    /// shells that are gone, adds rows for new ones (a new shell row gets
+    /// `shell_label`), updates the project names, and sorts.
+    pub(crate) fn sync(&self, model: &Model, shell_label: impl Fn(ShellId) -> String) {
+        let inner = &self.0;
+        let order = model.rows();
+        {
+            let mut positions = inner.order.borrow_mut();
+            positions.clear();
+            positions.extend(order.iter().enumerate().map(|(i, &row)| (row, i)));
+        }
+        let stale: Vec<Row> = {
+            let positions = inner.order.borrow();
+            let rows = inner.rows.borrow();
+            rows.keys()
+                .filter(|row| !positions.contains_key(row))
+                .copied()
+                .collect()
+        };
+        inner.quiet.set(true);
+        for row in stale {
+            let removed = inner.rows.borrow_mut().remove(&row);
+            if let Some(widgets) = removed {
+                inner.list.remove(&widgets.row);
+            }
+        }
+        for &row in &order {
+            if inner.rows.borrow().contains_key(&row) {
+                continue;
+            }
+            let widgets = self.make_row(row);
+            if let Row::Shell(id) = row {
+                widgets.label.set_label(&shell_label(id));
+            }
+            inner.list.append(&widgets.row);
+            inner.rows.borrow_mut().insert(row, widgets);
+        }
+        inner.quiet.set(false);
+        for project in model.projects() {
+            self.set_label(Row::Project(project.id), &project.name);
+        }
+        inner.list.invalidate_sort();
+    }
+
+    /// Sets the text of a row (a project name, a shell title).
+    pub(crate) fn set_label(&self, row: Row, text: &str) {
+        if let Some(widgets) = self.0.rows.borrow().get(&row)
+            && widgets.label.label() != text
+        {
+            widgets.label.set_label(text);
+        }
+    }
+
+    /// Selects the row of `shell` (the visible shell), or no row. Calls no
+    /// action.
+    pub(crate) fn select_shell(&self, shell: Option<ShellId>) {
+        let inner = &self.0;
+        inner.selected.set(shell);
+        let row = shell.and_then(|id| {
+            inner
+                .rows
+                .borrow()
+                .get(&Row::Shell(id))
+                .map(|w| w.row.clone())
+        });
+        inner.quiet.set(true);
+        match row {
+            Some(row) => inner.list.select_row(Some(&row)),
+            None => inner.list.unselect_all(),
+        }
+        inner.quiet.set(false);
+    }
+
+    /// The rows in the order that the list shows them, read from the
+    /// widgets (not from the model). For the automation interface.
+    pub(crate) fn shown_rows(&self) -> Vec<RowInfo> {
+        let rows = self.0.rows.borrow();
+        let mut out = Vec::new();
+        let mut index = 0;
+        while let Some(row) = self.0.list.row_at_index(index) {
+            let name = row.widget_name().to_string();
+            let label = parse_row_name(&name)
+                .and_then(|r| rows.get(&r))
+                .map(|w| w.label.label().to_string())
+                .unwrap_or_default();
+            out.push(RowInfo {
+                name,
+                label,
+                selected: row.is_selected(),
+            });
+            index += 1;
+        }
+        out
+    }
+
+    /// The vertical scroll state: `(value, upper, page size, scrollbar
+    /// visible)`. For the automation interface.
+    pub(crate) fn scroll_state(&self) -> (f64, f64, f64, bool) {
+        let scrolled = &self.0.scrolled;
+        let adjustment = scrolled.vadjustment();
+        let bar = scrolled.vscrollbar();
+        (
+            adjustment.value(),
+            adjustment.upper(),
+            adjustment.page_size(),
+            bar.is_visible() && bar.is_mapped(),
+        )
+    }
+
+    /// Creates the widgets of one row.
+    fn make_row(&self, row: Row) -> RowWidgets {
+        let label = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        content.append(&label);
+        let widget = gtk::ListBoxRow::builder()
+            .name(row_name(row))
+            .child(&content)
+            .build();
+        match row {
+            Row::Project(id) => {
+                widget.set_selectable(false);
+                widget.set_activatable(false);
+                label.add_css_class("heading");
+                content.append(&self.new_shell_button(id));
+            }
+            Row::Shell(_) => {
+                content.set_margin_start(SHELL_INDENT);
+            }
+        }
+        RowWidgets { row: widget, label }
+    }
+
+    /// The "+" button of a project row.
+    fn new_shell_button(&self, project: ProjectId) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .name(format!("new-shell-{project}"))
+            .icon_name("list-add-symbolic")
+            .tooltip_text("New Shell")
+            .css_classes(["flat"])
+            .focus_on_click(false)
+            .valign(gtk::Align::Center)
+            .build();
+        let weak = Rc::downgrade(&self.0);
+        button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                (inner.actions.new_shell)(project);
+            }
+        });
+        button
+    }
+}
+
+/// Keeps the position of the paned handle within [`MIN_WIDTH`] and
+/// [`MAX_WIDTH`]: the user's drag, and `SetSidebarWidth`. (`GtkPaned` has
+/// no settable limits; the minimum also holds through the sidebar's width
+/// request.)
+pub(crate) fn limit_width(paned: &gtk::Paned) {
+    paned.connect_position_notify(|paned| {
+        let position = paned.position();
+        let limited = position.clamp(MIN_WIDTH, MAX_WIDTH);
+        if limited != position {
+            paned.set_position(limited);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_names_round_trip() {
+        for row in [
+            Row::Project(1),
+            Row::Shell(1),
+            Row::Project(u64::MAX),
+            Row::Shell(0),
+        ] {
+            assert_eq!(parse_row_name(&row_name(row)), Some(row));
+        }
+    }
+
+    #[test]
+    fn other_names_are_no_rows() {
+        for name in [
+            "",
+            "project-",
+            "shell-",
+            "project-+1",
+            "shell--1",
+            "shell-1x",
+            "shell- 1",
+            "shell-18446744073709551616",
+            "new-project",
+            "new-shell-1",
+            "Shell-1",
+            "shell-١",
+        ] {
+            assert_eq!(parse_row_name(name), None, "{name:?}");
+        }
+    }
+}

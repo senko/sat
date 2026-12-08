@@ -16,7 +16,7 @@
 
 use std::{
     collections::VecDeque,
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     os::fd::{AsFd, BorrowedFd},
     path::PathBuf,
     process::{Child, ExitStatus},
@@ -121,6 +121,8 @@ pub struct Session {
     // Declared before `child`: it is closed first, then `Reaper` tries to reap.
     pty: pty_process::blocking::Pty,
     child: Reaper,
+    /// The program that runs on the PTY (as resolved at the start).
+    program: OsString,
     screen: Screen,
     pending: VecDeque<u8>,
     /// The rest of a paste, and input that came after it. Moves into
@@ -217,7 +219,11 @@ impl Session {
         }
         Ok(Self {
             pty,
-            child: Reaper(child),
+            child: Reaper {
+                child,
+                on_drop: true,
+            },
+            program,
             screen,
             pending: VecDeque::new(),
             deferred: VecDeque::new(),
@@ -234,7 +240,13 @@ impl Session {
 
     /// The process ID of the child.
     pub fn pid(&self) -> u32 {
-        self.child.0.id()
+        self.child.child.id()
+    }
+
+    /// The program that the session started (`$SHELL`, the passwd shell,
+    /// `/bin/bash`, or the program of [`SessionOptions`]).
+    pub fn program(&self) -> &OsStr {
+        &self.program
     }
 
     /// The screen of the session.
@@ -488,13 +500,21 @@ impl Session {
         self.cell_px
     }
 
+    /// Tells the session not to reap the child when it is dropped: the
+    /// caller's child watch (GLib) reaps it, also after the drop. Without
+    /// this, a drop just after the child exited would reap it before the
+    /// child watch, which then finds no child.
+    pub fn leave_reaping_to_caller(&mut self) {
+        self.child.on_drop = false;
+    }
+
     /// Returns the exit status if the child has exited, and reaps it. Never
     /// blocks. Later calls return the same status.
     ///
     /// Use either this or a child watch of the event loop (GLib), not both:
     /// both reap with `waitpid`, and the second one finds no child.
     pub fn try_wait(&mut self) -> Result<Option<ExitStatus>, Error> {
-        self.child.0.try_wait().map_err(|source| Error::Io {
+        self.child.child.try_wait().map_err(|source| Error::Io {
             what: "wait for the child",
             source,
         })
@@ -526,14 +546,18 @@ impl Session {
 }
 
 /// Tries a non-blocking reap when the session is dropped, after the PTY is
-/// closed (the child got SIGHUP). A child that is still alive at this moment
-/// stays a zombie until sat exits. The GUI avoids this: it watches the child
-/// with a GLib child watch, which reaps it, and drops the session after the
-/// watch fired.
-struct Reaper(Child);
+/// closed (the child got SIGHUP), unless the caller reaps the child itself
+/// ([`Session::leave_reaping_to_caller`]). A child that is still alive at
+/// this moment stays a zombie until the program exits.
+struct Reaper {
+    child: Child,
+    on_drop: bool,
+}
 
 impl Drop for Reaper {
     fn drop(&mut self) {
-        let _ = self.0.try_wait();
+        if self.on_drop {
+            let _ = self.child.try_wait();
+        }
     }
 }

@@ -1,33 +1,29 @@
 //! sat: a GNOME terminal with tabs grouped in projects, built on
 //! libghostty-vt.
 //!
-//! The window has a resizable sidebar placeholder and the terminal pane,
-//! which runs one shell in a [`view::TerminalView`]. With `--automation`,
-//! sat exports the D-Bus automation interface. docs/architecture.md
-//! describes the structure.
+//! The window ([`app::App`]) has the sidebar with the projects and their
+//! shells, and the terminal pane, which shows one shell at a time in a
+//! [`view::TerminalView`]. With `--automation`, sat exports the D-Bus
+//! automation interface. docs/architecture.md describes the structure.
 
+mod app;
 mod automation;
 mod clipboard;
 mod font;
 mod input;
 mod render;
 mod settings;
+mod sidebar;
 mod terminal;
 mod view;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use gtk::{gdk, gio, glib};
-
-use terminal::{Callbacks, DEFAULT_TITLE, Terminal};
-use view::TerminalView;
+use gtk::{gio, glib};
 
 /// The application ID: D-Bus name, desktop file name and icon name.
 const APP_ID: &str = "net.senko.Sat";
-
-/// Initial width of the sidebar in pixels.
-const SIDEBAR_WIDTH: i32 = 240;
 
 /// Set when sat quits because of an error; the exit status is then 1.
 static FAILED: AtomicBool = AtomicBool::new(false);
@@ -76,122 +72,31 @@ fn main() -> glib::ExitCode {
     }
 }
 
-/// Shows the window with one shell; the second activation only presents it.
-fn activate(app: &adw::Application, automation: bool) {
-    if let Some(window) = app.active_window() {
+/// Shows the window with the saved projects and no shell (ground rules,
+/// M2); the second activation only presents it.
+fn activate(application: &adw::Application, automation: bool) {
+    if let Some(window) = application.active_window() {
         window.present();
         return;
     }
-    let (window, paned, sidebar) = build_window(app);
-    let weak = window.downgrade();
-    let title_window = window.downgrade();
-    let callbacks = Callbacks {
-        title_changed: Box::new(move |title| {
-            if let Some(window) = title_window.upgrade() {
-                window.set_title(Some(title));
-            }
-        }),
-        clipboard_write: Box::new(|target, text| {
-            // OSC 52 write by the program (allowed; reads are denied in
-            // `sat_term`, ADR 0011).
-            if let Some(display) = gdk::Display::default() {
-                clipboard::set_text(&display, target.into(), text);
-            }
-        }),
-        exited: Box::new(move || {
-            // M1: the window closes when the shell exits, and with it the
-            // application (works item 11).
-            if let Some(window) = weak.upgrade() {
-                window.close();
-            }
-        }),
-    };
-    let shell = match Terminal::start(1, callbacks) {
-        Ok(shell) => shell,
-        Err(e) => {
-            // M1 has one shell; without it the window is useless.
-            log::error!("cannot start the shell: {e}");
-            fail();
-            app.quit();
-            return;
-        }
-    };
-    let view = TerminalView::new(&shell);
-    paned.set_end_child(Some(&view));
-    set_default_size(&window, &paned, &sidebar, &view);
-    window.present();
-    view.grab_focus();
+    let app = app::App::new(application);
+    app.window().present();
     if automation {
         let target = automation::Target {
-            shells: vec![view.clone()],
-            window: window.clone().upcast(),
-            paned: paned.clone(),
-            app: app.clone().upcast(),
+            app: app.clone(),
+            application: application.clone().upcast(),
         };
         if let Err(e) = automation::export(target) {
             log::error!("cannot export the automation interface: {e}");
             fail();
-            app.quit();
+            application.quit();
             return;
         }
     }
-    // The shell lives as long as the application.
-    app.connect_shutdown(move |_| {
-        let _ = &shell;
+    // The projects and shells live as long as the application.
+    application.connect_shutdown(move |_| {
+        let _ = &app;
     });
-}
-
-/// Sets the default size of the window to what fits the sidebar (at its
-/// initial width) and the terminal view at its natural size
-/// ([`view::DEFAULT_GRID`]), plus the header bar and the window frame.
-/// The user's resizing replaces it.
-fn set_default_size(
-    window: &adw::ApplicationWindow,
-    paned: &gtk::Paned,
-    sidebar: &gtk::ScrolledWindow,
-    view: &TerminalView,
-) {
-    let width_of = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).1;
-    let height_of = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
-    // The paned asks for its children's natural widths plus the handle.
-    let handle =
-        width_of(paned.upcast_ref()) - width_of(sidebar.upcast_ref()) - width_of(view.upcast_ref());
-    let width = SIDEBAR_WIDTH + handle.max(0) + width_of(view.upcast_ref());
-    let bar = adw::HeaderBar::new();
-    let height = height_of(view.upcast_ref()) + height_of(bar.upcast_ref());
-    window.set_default_size(width, height);
-}
-
-/// Creates the main window (not yet shown). Returns it, the paned whose
-/// end child is the terminal pane, and the sidebar.
-fn build_window(
-    app: &adw::Application,
-) -> (adw::ApplicationWindow, gtk::Paned, gtk::ScrolledWindow) {
-    let sidebar = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .child(&gtk::Label::new(Some("Projects")))
-        .build();
-
-    let paned = gtk::Paned::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .start_child(&sidebar)
-        .position(SIDEBAR_WIDTH)
-        .resize_start_child(false)
-        .shrink_start_child(false)
-        .resize_end_child(true)
-        .shrink_end_child(true)
-        .build();
-
-    let content = adw::ToolbarView::new();
-    content.add_top_bar(&adw::HeaderBar::new());
-    content.set_content(Some(&paned));
-
-    let window = adw::ApplicationWindow::builder()
-        .application(app)
-        .title(DEFAULT_TITLE)
-        .content(&content)
-        .build();
-    (window, paned, sidebar)
 }
 
 #[cfg(test)]

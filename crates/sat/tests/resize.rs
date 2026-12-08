@@ -91,8 +91,9 @@ fn long_line_reflows_when_narrowed_and_widened() {
         text.lines().any(|l| l.starts_with(&"x".repeat(150))),
         "one line of 150 x expected:\n{text}"
     );
-    // Narrow: the line wraps at the new width.
-    sat.set_sidebar_width(SIDEBAR + 800);
+    // Narrow: the line wraps at the new width. (The sidebar is at most
+    // 600 px wide, so the window narrows.)
+    sat.set_window_size(900, 800);
     let ((narrow, _), _) = settle(&sat, |g2| g2.2 < g_wide.2);
     assert!(narrow < 100, "{narrow} columns");
     let text = sat.screen_text(SHELL);
@@ -107,7 +108,7 @@ fn long_line_reflows_when_narrowed_and_widened() {
     assert!(total >= 150, "{total} x on the screen:\n{text}");
     assert!(text.contains("<END3>"), "{text}");
     // Wide again: the line joins.
-    sat.set_sidebar_width(SIDEBAR);
+    sat.set_window_size(1850, 800);
     settle(&sat, |g2| g2.2 == g_wide.2);
     let text = sat.screen_text(SHELL);
     assert!(
@@ -203,11 +204,13 @@ fn many_quick_resizes_end_in_the_right_size() {
 #[test]
 fn tiny_view_has_at_least_one_cell() {
     let (sat, _, _) = start("tiny");
-    sat.set_sidebar_width(3000);
+    // The sidebar is at most 600 px wide: the smallest window (GTK keeps
+    // the window at its minimum size) makes the view small.
+    sat.set_window_size(1, 1);
     let (grid, _) = settle(&sat, |g| g.2 < 200);
     assert!(grid.0 >= 1 && grid.1 >= 1);
-    // The shell stays alive: after the sidebar shrinks, it answers.
-    sat.set_sidebar_width(SIDEBAR);
+    // The shell stays alive: after the window grows, it answers.
+    sat.set_window_size(900, 600);
     let (grid, _) = settle(&sat, |g| g.2 > 200);
     assert!(grid.0 > 1);
     sat.send_text(SHELL, "echo alive-$((3*5))\n");

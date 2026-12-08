@@ -57,7 +57,7 @@ use crate::{
     font,
     input::{self, FontSizeChange, Input, Shortcut},
     render::CellMetrics,
-    terminal::Terminal,
+    terminal::{StartSize, Terminal},
 };
 use sat_term::{Action, Key, KeyEvent, ScrollPosition};
 
@@ -326,6 +326,54 @@ impl Default for FrameStats {
 /// The natural size of the view in columns and rows: what the window asks
 /// for at first, before the user resizes it.
 pub(crate) const DEFAULT_GRID: (u16, u16) = (100, 30);
+
+/// The cell metrics of the configured font, measured with the Pango
+/// context and the scale of `widget`: what a new view in its place uses.
+fn configured_metrics(widget: &gtk::Widget) -> CellMetrics {
+    crate::render::Renderer::default().metrics(
+        &widget.pango_context(),
+        &font::terminal_font(),
+        widget_scale(widget),
+    )
+}
+
+/// The natural size of a view in logical pixels ([`DEFAULT_GRID`] cells
+/// of the configured font), measured in `widget`. The window's default
+/// size uses it before any view exists.
+pub(crate) fn natural_size(widget: &impl IsA<gtk::Widget>) -> (i32, i32) {
+    configured_metrics(widget.as_ref()).grid_size(DEFAULT_GRID.0, DEFAULT_GRID.1)
+}
+
+/// The size of a new terminal that will fill `pane` (the pane has its
+/// size already): the grid that fits and the cell size in device pixels,
+/// as the view will compute them at its first allocation. With it the
+/// shell starts at its final size and gets no SIGWINCH right after the
+/// start. `None` before the pane has a size.
+pub(crate) fn grid_for(pane: &impl IsA<gtk::Widget>) -> Option<StartSize> {
+    let pane = pane.as_ref();
+    let (width, height) = (pane.width(), pane.height());
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let metrics = configured_metrics(pane);
+    let (cols, rows) = metrics.cells_in(width, height);
+    Some(StartSize {
+        cols,
+        rows,
+        cell_px: (metrics.width, metrics.height),
+    })
+}
+
+/// Device pixels per logical pixel of `widget`: its surface's (possibly
+/// fractional) scale, else the integer scale factor.
+fn widget_scale(widget: &gtk::Widget) -> f64 {
+    widget
+        .native()
+        .and_then(|n| n.surface())
+        .map(|s| s.scale())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .unwrap_or_else(|| f64::from(widget.scale_factor().max(1)))
+}
 
 glib::wrapper! {
     /// The widget that shows one terminal.
@@ -717,11 +765,7 @@ impl TerminalView {
     /// Device pixels per logical pixel: the surface's (possibly
     /// fractional) scale, else the integer scale factor.
     fn scale(&self) -> f64 {
-        self.native()
-            .and_then(|n| n.surface())
-            .map(|s| s.scale())
-            .filter(|s| s.is_finite() && *s > 0.0)
-            .unwrap_or_else(|| f64::from(self.scale_factor().max(1)))
+        widget_scale(self.upcast_ref())
     }
 
     /// Renders the view at device resolution and saves it as a PNG file.

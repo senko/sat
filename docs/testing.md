@@ -95,17 +95,25 @@ holds malformed inputs; each feature that reads such input adds cases.
 `crates/sat/tests/gui.rs`, with the harness in
 `crates/sat/tests/support/mod.rs`. Helpers that several test binaries
 use (`WAIT`, `SHELL`, `CLEAR`, `Sat::start_at_prompt`, `Sat::show`,
-`Sat::start_cat`, `settle`, `expect_tput`, `golden::pixel`) live in the
-support module; add new shared helpers there, not in one test file. The
+`Sat::start_cat`, `Sat::wait_for`, `settle`, `expect_tput`,
+`golden::pixel`) live in the support module; add new shared helpers there, not in one test file. The
 sat-term tests share `crates/sat-term/tests/common/mod.rs` (integration
 tests) and `crates/sat-term/src/testutil.rs` (unit tests). Each test starts its own `Xvfb`
-(`-displayfd`), its own `dbus-daemon --session`, and sat with
+(`-displayfd`), its own `dbus-daemon` (session policy, see below), and sat with
 `--automation` and a cleared environment (private `HOME` and XDG
 directories, `GDK_BACKEND=x11`, `GSK_RENDERER=cairo`,
 `GSETTINGS_BACKEND=memory`, `SHELL=/bin/bash`). A guard stops the three
 processes by PID when the test ends, also on a panic. Waits use the
 server-side `WaitForText`, pipes with a deadline, and a pidfd for process
 exit; no sleeps. The tests need `Xvfb` and `dbus-daemon`.
+
+sat opens no shell at start (ground rules, M2). `Sat::start` and the
+other `start*` helpers open one shell with `NewShell` in the first project
+(the first run's "New Project") and wait for its prompt; it is `SHELL`
+(ID 1), so the M1 tests work as before. `Sat::start_empty` starts without
+a shell; `Sat::start_with_files` also writes files into the test's `HOME`
+before the start (for example `STATE_FILE`, the state file under the
+test's `XDG_STATE_HOME`).
 
 Debian's `/etc/bash.bashrc` sets its own `PS1`, so tests do not depend on
 the prompt text beyond `$`. `gui.rs` also checks the shell itself: sat starts
@@ -117,9 +125,15 @@ silently).
 
 In a checkout with a long path (an agent's worktree), the runtime
 directory with the bus socket moves to `$XDG_RUNTIME_DIR/sat-test-*`,
-because Unix socket paths are limited to 108 bytes; the guard removes it. sat runs with `GIO_USE_VFS=local` and
-`GDK_DEBUG=no-portals` in the tests, so that the private bus starts no
-gvfs or portal helpers.
+because Unix socket paths are limited to 108 bytes; the guard removes it.
+The private bus runs with its own configuration (`bus.conf` in the
+runtime directory): the policy of the standard session bus, but no
+service directories, so it starts no service on demand. Before this
+(until M2 feature 2), D-Bus activation started the document portal on
+the test bus, which mounted `doc` in the runtime directory; the guard
+could not remove a directory with a live mount, and empty `sat-test-*`
+directories stayed in `$XDG_RUNTIME_DIR`. sat also runs with
+`GIO_USE_VFS=local` and `GDK_DEBUG=no-portals` in the tests.
 
 ## Resize tests
 
@@ -131,6 +145,27 @@ no D-Bus signal for a finished resize, so these tests poll `GridSize` and
 gives the view an exact size; the golden tests use it, because the window
 follows the natural size of the view. After a resize bash redraws its
 prompt: run a command and wait for its output before feeding content.
+
+## Sidebar and shell tests
+
+`crates/sat/tests/sidebar.rs` (ADR 0014) checks the M2 lifecycle through
+`Projects`, `NewProject`, `NewShell`, `ShowShell`, `VisibleShell`,
+`SidebarRows` (the rows as the list shows them, with labels and the
+selection), `SidebarWidth`, `SidebarScroll` and `ActivateWidget`, which
+clicks a button or activates a row by its widget name (`new-project`,
+`new-shell-ID`, `shell-ID`): rows and order after new projects and shells,
+a row click shows and focuses its shell, a shell exit shows the next shell
+and leaves no child process (zombie) of sat, the window title and the row
+labels from terminal titles, hidden shells keep running and do not draw,
+a hidden shell gets the pane's size when shown, a new shell starts at the
+pane's size, font size, scroll position and selection per terminal, the
+sidebar width limits (150-600 px), no scrollbar with 60 projects, the
+first run, restored projects in order without shells, a project directory
+that is gone (the shell starts in `$HOME`), a damaged state file (kept as
+`state.json.bad`), and hostile arguments. State without a D-Bus signal
+(layout, the end of a shell) is polled with `Sat::wait_for` (every 20 ms,
+with the usual deadline). Real pointer and wheel input (XTest) comes with
+drag and drop (M2 feature 4).
 
 ## Scroll tests
 
@@ -238,7 +273,10 @@ virtual screen, `Sat::start_on_screen`), `cat corpus` must finish in
 3.0 s of shell time with no gap between two draws over 150 ms
 (`FrameStats`, ADR 0009; the draw after the last output is not measured).
 In a second case Ctrl+C during a flood must bring the shell's next output
-into the terminal within 0.5 s. Works item 12 makes the Ctrl+C limit an
+into the terminal within 0.5 s. A third case (M2 works item 14) opens a
+second shell, hides it, and `cat`s the corpus in it while the visible
+shell prints a line every 10 ms: the visible view must have no gap
+between draws over 150 ms, and the hidden view must not draw. Works item 12 makes the Ctrl+C limit an
 owner check on the desktop; this case is an extra check under Xvfb. The
 test prints its numbers. It uses the cairo renderer;
 `SAT_TEST_GSK_RENDERER=ngl` selects GTK's GL renderer (ADR 0008

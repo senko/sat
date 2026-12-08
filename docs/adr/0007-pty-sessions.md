@@ -89,3 +89,18 @@ it. This replaces "the GUI splits larger pastes" above (ADR 0011).
 When the requested directory does not exist, the shell starts in `$HOME`;
 when `HOME` is unset, empty or not a directory, it starts in `/`
 (`Session::spawn`).
+
+## Addendum (2026-12-08): reaping in the GUI, start size
+
+With many shells (ADR 0014) a terminal can be dropped before its child
+exits (the PTY reported the end of file first, or the shell is closed).
+The GUI keeps the child watch of a dropped terminal, so that GLib reaps
+the child when it exits, and calls `Session::leave_reaping_to_caller`, so
+that the session's drop does not reap first (the child watch would then
+find no child). This replaces "after the GUI has removed its child watch"
+under "Exit" for the GUI; other users of `Session` (tests, `sat-record`)
+keep the reap on drop.
+
+A new terminal starts with the grid and cell size of the pane that will
+show it (`SessionOptions::cols`, `rows`, `cell_px`), not 80x24, so that
+the shell gets no SIGWINCH right after its start.

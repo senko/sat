@@ -176,7 +176,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
    IDs, order, one move operation that can later move a shell to another
    project, the drop rules; `state.json` with serde (new dependency, ADR);
    atomic write; hostile state files in the hostile-input set.
-2. **hard** Sidebar and many shells: the ListBox (project rows with "+"
+2. (done) **hard** Sidebar and many shells: the ListBox (project rows with "+"
    and edit buttons, shell rows with title and close button), the
    GtkStack of views, the "No shell" page, new project, new shell, shell
    exit (the window stays), window title, start and first run, saving on
@@ -351,8 +351,9 @@ needs attention (bell or notification; stays until the tab is shown).
   tabs, check the real use and consider a smaller default.
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
-- Automation: a signal when a shell exits; a mutable list of shells and
-  create/close methods (M2).
+- Automation: a signal when a shell exits.
+- Sidebar: arrow keys on a shell row and Tab to the "+" button are not
+  tested (needs XTest, feature 4, or an owner check).
 - The shell inherits sat's environment as is (including `GDK_*` and
   `GSK_*` when they are set); decide whether to remove toolkit variables.
 - Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the

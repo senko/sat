@@ -17,7 +17,7 @@ use std::{
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    process::{PidfdFlags, pidfd_open, test_kill_process},
+    process::{PidfdFlags, WaitOptions, pidfd_open, test_kill_process, waitpid},
 };
 use sat_term::{Event, Progress, Session, SessionOptions};
 
@@ -169,6 +169,7 @@ impl Shell {
 #[test]
 fn echo_and_read_back() {
     let mut shell = Shell::start("echo");
+    assert_eq!(shell.session.program(), "/bin/bash");
     shell.send("echo hello-$((40+2))\n");
     shell.wait_until("the output", |s| s.has_line("hello-42"));
     shell.finish();
@@ -441,6 +442,32 @@ fn drop_hangs_up_the_child() {
     let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
     let ready = poll(&mut fds, Some(&spec)).expect("poll");
     assert_eq!(ready, 1, "bash did not exit after the PTY was closed");
+}
+
+/// With `leave_reaping_to_caller`, a drop after the child exited leaves the
+/// child for the caller's own reap (the GUI's child watch).
+#[test]
+fn drop_leaves_the_reap_to_the_caller_when_asked() {
+    let mut shell = Shell::start("no-reap");
+    shell.session.leave_reaping_to_caller();
+    let pid = common::pid_of(&shell.session);
+    let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+    shell.send("exit\n");
+    shell.wait_eof();
+    let left = shell.deadline.saturating_duration_since(Instant::now());
+    let spec = Timespec {
+        tv_sec: left.as_secs().try_into().expect("seconds"),
+        tv_nsec: 0,
+    };
+    let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
+    assert_eq!(
+        poll(&mut fds, Some(&spec)).expect("poll"),
+        1,
+        "bash did not exit"
+    );
+    drop(shell);
+    let reaped = waitpid(Some(pid), WaitOptions::NOHANG).expect("waitpid");
+    assert!(reaped.is_some(), "the drop reaped the child");
 }
 
 /// A session with a program that only sleeps (the tests feed its screen

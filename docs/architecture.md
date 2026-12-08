@@ -28,7 +28,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | Done for M1. |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: window with one shell, terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. The sidebar is a placeholder until M2. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -47,7 +47,10 @@ without a display (ground rules, requirement 14).
   EOF), buffered non-blocking input, resize, `try_wait`. The caller owns
   the event loop: it watches `Session::fd()`, calls `read_available`,
   drains the events, and reaps the child with a child watch. Dropping a
-  session closes the PTY (the child gets SIGHUP).
+  session closes the PTY (the child gets SIGHUP) and reaps a child that
+  has exited, unless the caller reaps it itself
+  (`leave_reaping_to_caller`, the GUI). `Session::program` is the program
+  that runs (the GUI's shell row name).
 - Pure helpers: `shell` (which shell to start) and `terminfo` (does
   `xterm-ghostty` exist), both internal to the crate; `env` (the child
   environment, ADR 0007).
@@ -127,18 +130,41 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 
 ## sat
 
-- `main.rs`: the application, the `--automation` flag, the window with
-  one `TerminalView`.
-- `terminal.rs`: `Terminal`, one per shell, with a `ShellId`. It owns a
-  `sat_term::Session` and its GLib watches: the PTY read watch at
+- `main.rs`: the application and the `--automation` flag; it creates the
+  `App` and presents the window.
+- `app.rs` ([ADR 0014](adr/0014-sidebar-and-shells.md)): `App` owns the
+  window (header bar, `GtkPaned` with the sidebar and a `GtkStack`), the
+  `sat_core::model::Model` (the source of truth for projects, shells and
+  order), a map from shell IDs to views, titles and program names, the
+  visible shell and the state writer. New project, new shell (in the
+  project directory, else `$HOME`; at the pane's grid size), show a shell,
+  shell end (`Model::shell_after_removal` picks the next shell; else the
+  "No shell open" status page), the window title (visible shell's title,
+  else "sat"). At the start it loads the state file and opens no shell; it
+  saves after each change of the saved projects, and never when a bad
+  state file could not be moved away. A hidden view is not mapped: it does
+  not draw, and its terminal gets the pane's size only when it is shown
+  (`GtkStack` allocates the visible child only).
+- `sidebar.rs` (ADR 0014): one flat `GtkListBox` (project header rows
+  with a "+" button, shell rows with the title or the program name),
+  ordered by a sort function over `Model::rows()`; rows are kept across
+  syncs. Widget names `project-ID`, `shell-ID`, `new-shell-ID`,
+  `new-project`. The selected row is the visible shell. The scrolled window
+  has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
+  The sidebar reports user actions to `App` through callbacks; it does not
+  own the model.
+- `terminal.rs`: `Terminal`, one per shell, with the model's `ShellId`. It
+  owns a `sat_term::Session` and its GLib watches: the PTY read watch at
   `DEFAULT_IDLE`, a write watch while input is pending, and the child
   watch that reaps the shell. After each read it drains the screen events
   (the title goes through `sanitize_title`) and answers `WaitForText`
   waiters. EOF or the child watch ends the shell once (`exited` callback;
-  in M1 the window closes). A redraw callback runs after output that
-  changed the screen (`Screen::needs_redraw`); a `clipboard_write`
-  callback takes OSC 52 writes. The read watch runs below GTK's redraw
-  priority, so the frame clock keeps its rate during a flood of output.
+  `App` removes the shell in an idle callback). The child watch outlives a
+  dropped terminal, so that GLib reaps the child (ADR 0007 addendum). A
+  redraw callback runs after output that changed the screen
+  (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52
+  writes. The read watch runs below GTK's redraw priority, so the frame
+  clock keeps its rate during a flood of output.
 - `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
   terminal (ADR 0006): grid at the top left, background fill, focus
   (hollow cursor without it), screenshot to PNG. It takes the focus on a
@@ -152,7 +178,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   the window edge or the sidebar handle resizes at most once per frame.
   The pixels left at the right and bottom show the background. The
   renderer clears its row cache when the grid changes. The view's natural
-  size is 100×30 cells; the window's default size fits it.
+  size is 100×30 cells; the window's default size fits it
+  (`view::natural_size`, measured before any view exists). A new terminal
+  starts at the grid that fits the pane (`view::grid_for`).
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
   the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
@@ -193,7 +221,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   bus name `net.senko.Sat.Automation`. The introspection XML in
   `automation.rs` is the full method list (input, screen text, waits,
   screenshots, geometry and resize, scrolling, pointer, clipboards, font
-  size, frame statistics). Without the flag, the interface does not exist.
+  size, frame statistics, projects and shells, sidebar rows, widget
+  activation by name). Without the flag, the interface does not exist.
 
 ## External components
 
@@ -210,12 +239,11 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 
 ## Planned (M2)
 
-The model and the saved state are done (see `sat-core`). The GUI parts
-follow from the M2 survey ([m2-survey.md](m2-survey.md)); each one gets an
-ADR when it is implemented.
+The model, the saved state, the sidebar and the shell views are done (see
+`sat-core` and `sat`, ADR 0014). The rest follows from the M2 survey
+([m2-survey.md](m2-survey.md)); each part gets an ADR when it is
+implemented.
 
-- **Sidebar.** One flat `GtkListBox`: a header row per project, then its
-  shell rows, in the order of `Model::rows()`. Drag and drop turns into
-  `plan_drop` and `Model::apply`.
-- **Shell views.** One `GtkStack` with a terminal view per shell; a hidden
-  view does not draw. The GUI keeps a map from model IDs to widgets.
+- **Drag and drop.** Turns into `plan_drop` and `Model::apply`; the
+  sidebar's sort function shows the new order.
+- **Shell keys, close and confirmations; the project edit dialog.**
