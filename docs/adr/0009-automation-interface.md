@@ -111,3 +111,9 @@ Both exist only with `--automation`, like the other methods.
   `clipboard` or `primary` (empty when it holds no text).
   `SetClipboardText(s which, s text)`: sets it (at most 64 MiB,
   `LimitsExceeded`). A bad `which`: `InvalidArgs`.
+
+## Addendum: font size (2026-12-08)
+
+- `FontSize(t id) -> d`: the font size of the terminal's view in points.
+- `SendKeys` sends the font size keys through `input::intercept` like
+  the keyboard. Keypad keyvals are sent as with Num lock on (no Shift).

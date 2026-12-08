@@ -63,3 +63,12 @@ exact modifiers match (Shift+PgUp, not Ctrl+Shift+PgUp).
 `input::intercept` also takes Ctrl+Shift+C (copy) and Ctrl+Shift+V
 (paste), with exactly the modifiers Ctrl and Shift; both are always
 consumed. Plain Ctrl+C still goes to the program (ADR 0011).
+
+## Addendum: font size keys (2026-12-08)
+
+`Shortcut::FontSize` (larger, smaller, reset). Exact modifier sets: Ctrl
+alone with `=`, `+` or KP_Add (larger), `-` or KP_Subtract (smaller), `0`
+or KP_0 (reset); Ctrl+Shift only with `+` or KP_Add (Shift+`=` gives `+`
+on a US layout; Ctrl+Shift with `=`, `-`, `_` or `0` does not match,
+because on a German layout Shift+0 gives `=`). Alt, Super and Meta never
+match. The keys are taken in the alternate screen too.

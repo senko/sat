@@ -620,6 +620,14 @@ impl Sat {
             .expect("ViewGeometry replies (uuuu)")
     }
 
+    /// `FontSize(id)`: the font size in points.
+    pub(crate) fn font_size(&self, id: u64) -> f64 {
+        let reply = self
+            .call("FontSize", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .expect("FontSize");
+        reply.get::<(f64,)>().expect("FontSize replies (d)").0
+    }
+
     /// `Scroll(id, dy)`: a scroll of `dy` wheel steps (positive: down).
     pub(crate) fn scroll(&self, id: u64, dy: f64) {
         self.try_scroll(id, dy).expect("Scroll");

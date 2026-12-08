@@ -64,6 +64,20 @@ pub(crate) enum Shortcut {
     Copy,
     /// Paste the text of the CLIPBOARD (Ctrl+Shift+V). Always taken.
     Paste,
+    /// Change the font size of this terminal (Ctrl+= and so on). Always
+    /// taken, also in the alternate screen.
+    FontSize(FontSizeChange),
+}
+
+/// How a font size shortcut changes the size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FontSizeChange {
+    /// One point larger (Ctrl+=, Ctrl++, keypad +).
+    Larger,
+    /// One point smaller (Ctrl+-, keypad -).
+    Smaller,
+    /// Back to the configured size (Ctrl+0, keypad 0).
+    Reset,
 }
 
 /// Keys that sat handles itself, before the encoder. Returns the shortcut
@@ -72,8 +86,14 @@ pub(crate) enum Shortcut {
 /// 2026-12-07; plain `PageUp` and `PageDown` always go to the program);
 /// Ctrl+Shift+C copies and Ctrl+Shift+V pastes (roadmap item 7, ADR 0011).
 /// The modifiers must be exactly those; Caps lock and Num lock do not
-/// count. Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 (zoom) arrive with roadmap
-/// item 9 and go here.
+/// count.
+///
+/// Font size (roadmap item 9): with Ctrl alone, `=`, `+` and keypad `+`
+/// make the text larger, `-` and keypad `-` smaller, `0` and keypad `0`
+/// reset it. With Ctrl+Shift only `+` and keypad `+` make it larger (the
+/// keyval of Shift+`=` on a US layout is `plus`). Shift with any other
+/// key of this group does not match: on other layouts Shift+0 is `=`, and
+/// Ctrl+Shift+`-` or `0` are not zoom keys. Alt and Super never match.
 pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Shortcut> {
     use gdk::ModifierType as M;
     let held =
@@ -85,12 +105,25 @@ pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Sh
             _ => None,
         };
     }
+    if held == M::CONTROL_MASK {
+        return match keyval {
+            gdk::Key::equal | gdk::Key::plus | gdk::Key::KP_Add => {
+                Some(Shortcut::FontSize(FontSizeChange::Larger))
+            }
+            gdk::Key::minus | gdk::Key::KP_Subtract => {
+                Some(Shortcut::FontSize(FontSizeChange::Smaller))
+            }
+            gdk::Key::_0 | gdk::Key::KP_0 => Some(Shortcut::FontSize(FontSizeChange::Reset)),
+            _ => None,
+        };
+    }
     if held == M::SHIFT_MASK | M::CONTROL_MASK {
         // With Shift held the keyval is the upper-case letter; an
         // accelerator string gives the lower-case one.
         return match keyval {
             gdk::Key::C | gdk::Key::c => Some(Shortcut::Copy),
             gdk::Key::V | gdk::Key::v => Some(Shortcut::Paste),
+            gdk::Key::plus | gdk::Key::KP_Add => Some(Shortcut::FontSize(FontSizeChange::Larger)),
             _ => None,
         };
     }
@@ -317,15 +350,22 @@ fn modifier_of(key: Key) -> Mods {
     }
 }
 
-/// The keycode, layout group and extra modifiers (Shift when the keyval
-/// sits on the second level) that type `keyval` on this display, if any.
+/// Whether `keyval` is a keypad key (`KP_0`, `KP_Add`, ...).
+fn is_keypad(keyval: gdk::Key) -> bool {
+    keyval.name().is_some_and(|n| n.starts_with("KP_"))
+}
+
+/// The keycode, layout group and extra modifiers that type `keyval` on
+/// this display, if any: Shift when the keyval sits on the second level,
+/// except for keypad keys, which a real keyboard types with Num lock and
+/// no Shift (GDK 4 has no Num lock mask).
 fn find_keycode(display: &gdk::Display, keyval: gdk::Key) -> Option<(u32, i32, gdk::ModifierType)> {
     let keys = display.map_keyval(keyval)?;
     let best = keys
         .iter()
         .filter(|k| k.level() <= 1 && k.keycode() >= EVDEV_OFFSET)
         .min_by_key(|k| (k.level(), k.group()))?;
-    let extra = if best.level() == 1 {
+    let extra = if best.level() == 1 && !is_keypad(keyval) {
         gdk::ModifierType::SHIFT_MASK
     } else {
         gdk::ModifierType::empty()
@@ -355,9 +395,14 @@ pub(crate) fn from_accelerator(
     let state = state | extra;
     // The keyval that the keyboard would report with these modifiers (for
     // example `A` for Shift+a).
-    let keyval = display
-        .translate_key(keycode, state, group)
-        .map_or(keyval, |(k, _, _, _)| k);
+    let keyval = if is_keypad(keyval) {
+        // Typed with Num lock: translating without it gives `KP_Insert`.
+        keyval
+    } else {
+        display
+            .translate_key(keycode, state, group)
+            .map_or(keyval, |(k, _, _, _)| k)
+    };
     let keys: Vec<Input> = [Action::Press, Action::Release]
         .into_iter()
         .map(|action| Input::Key(key_event(display, keyval, keycode, state, group, action)))
@@ -479,6 +524,58 @@ mod tests {
         );
         assert_eq!(intercept(gdk::Key::Home, M::SHIFT_MASK), None);
         assert_eq!(intercept(gdk::Key::c, M::CONTROL_MASK), None);
+    }
+
+    #[test]
+    fn font_size_keys() {
+        use FontSizeChange::{Larger, Reset, Smaller};
+        use gdk::ModifierType as M;
+        let ctrl = M::CONTROL_MASK;
+        let fs = |k, m| intercept(k, m);
+        for k in [gdk::Key::equal, gdk::Key::plus, gdk::Key::KP_Add] {
+            assert_eq!(fs(k, ctrl), Some(Shortcut::FontSize(Larger)));
+            // Caps lock, Num lock (Mod2) and buttons do not count.
+            assert_eq!(
+                fs(k, ctrl | M::LOCK_MASK | M::BUTTON1_MASK),
+                Some(Shortcut::FontSize(Larger))
+            );
+        }
+        for k in [gdk::Key::minus, gdk::Key::KP_Subtract] {
+            assert_eq!(fs(k, ctrl), Some(Shortcut::FontSize(Smaller)));
+        }
+        for k in [gdk::Key::_0, gdk::Key::KP_0] {
+            assert_eq!(fs(k, ctrl), Some(Shortcut::FontSize(Reset)));
+        }
+        // Ctrl+Shift: only the plus keys.
+        let both = ctrl | M::SHIFT_MASK;
+        assert_eq!(fs(gdk::Key::plus, both), Some(Shortcut::FontSize(Larger)));
+        assert_eq!(fs(gdk::Key::KP_Add, both), Some(Shortcut::FontSize(Larger)));
+        for k in [
+            gdk::Key::equal,
+            gdk::Key::minus,
+            gdk::Key::underscore,
+            gdk::Key::_0,
+            gdk::Key::parenright,
+            gdk::Key::KP_Subtract,
+            gdk::Key::KP_0,
+        ] {
+            assert_eq!(fs(k, both), None, "{k:?}");
+        }
+        // No Ctrl, or other modifiers: the program gets the key.
+        for m in [
+            M::empty(),
+            M::SHIFT_MASK,
+            M::ALT_MASK,
+            ctrl | M::ALT_MASK,
+            ctrl | M::SUPER_MASK,
+            ctrl | M::META_MASK,
+            both | M::ALT_MASK,
+        ] {
+            assert_eq!(fs(gdk::Key::plus, m), None, "{m:?}");
+            assert_eq!(fs(gdk::Key::equal, m), None, "{m:?}");
+            assert_eq!(fs(gdk::Key::minus, m), None, "{m:?}");
+            assert_eq!(fs(gdk::Key::_0, m), None, "{m:?}");
+        }
     }
 
     #[test]

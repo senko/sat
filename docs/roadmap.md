@@ -77,8 +77,8 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 8. (done) Config file. The GUI test harness then writes an explicit config
    (font, colors), so that the goldens no longer depend on the GNOME
    schema default "Monospace 11".
-9. Font size keys.
-10. `just install`: the release binary in `~/.local/bin` and a desktop
+9. (done) Font size keys.
+10. (done) `just install`: the release binary in `~/.local/bin` and a desktop
     file, so that the owner starts sat from GNOME, not from `cargo`.
 11. Exit test (including the throughput measurement and the random-stream
     test), maintenance pass.
@@ -174,7 +174,13 @@ needs attention (bell or notification; stays until the tab is shown).
 - Search in the scrollback.
 - Moving shells between projects (product requirement 5).
 - Kitty graphics (images) in the renderer.
-- An application icon.
+- An application icon (the desktop file uses the generic
+  `utilities-terminal` icon).
+- Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys
+  with Num lock off (KP_Insert and similar).
+- Selection: clear it when the user types and when output changes the
+  selected cells (owner decision 2026-12-08; next, before the exit
+  test).
 - T4 (full-screen programs): mouse reporting, cursor shapes.
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).

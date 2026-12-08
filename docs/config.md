@@ -38,7 +38,7 @@ key = "value in quotes"
 | Key | Value | Default |
 |-----|-------|---------|
 | `font-family` | A font family name, for example `DejaVu Sans Mono`. A Pango family list (`A, B`) also works. | The family of GNOME's monospace font (`org.gnome.desktop.interface monospace-font-name`); `Monospace` without GNOME. |
-| `font-size` | Points: a number from 1 to 200, fractions allowed (`10.5`; Rust's number syntax, so `12.`, `+12` and `1.2e1` work too). | The size of GNOME's monospace font; 11 without GNOME. |
+| `font-size` | The start size of every terminal and what Ctrl+0 returns to (Ctrl+= and Ctrl+- change one terminal until it closes; not saved). Points: a number from 1 to 200, fractions allowed (`10.5`; Rust's number syntax, so `12.`, `+12` and `1.2e1` work too). | The size of GNOME's monospace font; 11 without GNOME. |
 | `background` | Color `#rrggbb` or `rrggbb` (hex digits, either case). | `#282c34` |
 | `foreground` | Color, as `background`. | `#ffffff` |
 | `palette` | `N=#rrggbb`: sets entry N (0 to 255) of the 256-color palette. Entries 0 to 15 are the ANSI colors. | The palette of libghostty-vt (the xterm colors). |

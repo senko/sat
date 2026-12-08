@@ -3,6 +3,30 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 features 9 and 10, font size keys and install
+
+- Font size keys (works item 7): Ctrl+= / Ctrl++ / KP_Add larger, Ctrl+-
+  / KP_Subtract smaller, Ctrl+0 / KP_0 back to the configured size; exact
+  modifier sets (ADR 0010 addendum). 1-point steps, 1–200 pt. Only the
+  terminal with focus changes (owner decision); the grid follows the new
+  cell size, the window does not change. `FontSize` in the automation
+  interface. Fixed with it: `SendKeys` sent keypad keys with Shift.
+- `just install` (works item 15): the release binary to
+  `~/.local/bin/sat` (copied under a temporary name and renamed, so that a
+  running sat is not a problem) and `net.senko.Sat.desktop` (file name =
+  application ID) to the user's applications directory; `just uninstall`.
+  `just desktop-check` validates the template in `just check`. Tested
+  with a temporary `HOME`. Review (clean context): no bugs; font size tests green in
+  3 runs and 4 parallel runs. Fixed from it: `%` in the install path is
+  rejected (it starts a field code in `Exec`); the desktop file is
+  rendered and validated before anything is copied, so a path that it
+  cannot hold leaves no binary without a launcher.
+- Owner feedback after trying sat: the selection should clear when the
+  user types and when output changes the selected cells (recorded in the
+  ground rules; implemented next). Pasted text shown inverted in bash is
+  readline's active region (bash 5.1+), not sat; `set
+  enable-active-region off` in `~/.inputrc` turns it off.
+
 ## 2026-12-08: M1 feature 8, config file
 
 - New crate `sat-core` (no GTK, no new dependency) with the config parser

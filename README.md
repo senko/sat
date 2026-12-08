@@ -18,10 +18,14 @@ and Rust (with rustup; the version is pinned in `rust-toolchain.toml`) and
 `cargo-deny` for `just check`.
 
 ```sh
-just deps    # download Zig 0.17.1 and libghostty-vt 1.0.2 once (~/.cache/sat)
-just run     # build and run
-just check   # format, lints, license checks, tests
+just deps       # download Zig 0.17.1 and libghostty-vt 1.0.2 once (~/.cache/sat)
+just run        # build and run
+just check      # format, lints, license checks, tests
+just install    # install to ~/.local/bin/sat with a desktop file (GNOME overview)
+just uninstall  # remove what `just install` installed
 ```
+
+Configuration: `~/.config/sat/config`, see [docs/config.md](docs/config.md).
 
 ## Documentation
 

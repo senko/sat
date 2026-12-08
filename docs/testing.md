@@ -137,6 +137,14 @@ line length (line mode hands a partial last line to the reader only at
 end of file). Bash turns on bracketed paste at its prompt, so tests that
 paste into a command wait until the command runs. Golden: `selection`.
 
+## Font size tests
+
+`crates/sat/tests/fontsize.rs`: the font size keys change `FontSize`, the
+cell size, `GridSize` and `tput cols`/`tput lines`, not the window size;
+other modifier sets do not zoom; bounds hold; the keys do not reach the
+program; zoom works in the alternate screen. `just desktop-check` (part
+of `just check`) validates the desktop file with `desktop-file-validate`.
+
 ## Keyboard tests
 
 `crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a

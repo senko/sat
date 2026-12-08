@@ -125,7 +125,14 @@ without a display (ground rules, requirement 14).
   resolution, run merging), `text` (Pango glyph runs on the grid),
   `boxdraw` (U+2500–U+259F in code), `mod` (row node cache per row ID,
   decorations, cursor).
-- `font.rs`: the terminal font (GNOME monospace font, else Monospace 11).
+- `font.rs`: the terminal font: the GNOME monospace font, with
+  `font-family` and `font-size` from the config; `next_size` for the font
+  size keys (1-point steps, 1–200 pt). Each view keeps its own size
+  override (product: font size per terminal); Ctrl+0 returns to the
+  configured size.
+- `data/net.senko.Sat.desktop.in` and `tools/render-desktop.sh`: the
+  desktop file for `just install` (the file name equals the application
+  ID, so GNOME matches the window to the launcher).
 - `automation.rs`: the D-Bus interface of ADR 0009.
 
 ## External components

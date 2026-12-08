@@ -33,6 +33,11 @@
 //! alternate screen (alternate scroll, mode 1007). Shift+PageUp and
 //! Shift+PageDown ([`input::intercept`]) scroll one page in the primary
 //! screen. Input to the shell scrolls to the bottom (in `sat_term::Session`).
+//!
+//! Font size: Ctrl+= and the other keys of [`input::intercept`] change the
+//! size of this view's font ([`font::next_size`]); other terminals keep
+//! theirs. The change queues a resize, which measures the new cells and
+//! fits the grid.
 
 mod pointer;
 
@@ -43,7 +48,8 @@ use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 
 use crate::{
     clipboard::Kind,
-    input::{self, Input, Shortcut},
+    font,
+    input::{self, FontSizeChange, Input, Shortcut},
     render::CellMetrics,
     terminal::Terminal,
 };
@@ -118,7 +124,11 @@ mod imp {
     pub(crate) struct TerminalView {
         pub(super) terminal: OnceCell<Terminal>,
         pub(super) renderer: RefCell<Renderer>,
+        /// The configured font (the base for the font size shortcuts).
         pub(super) font: OnceCell<pango::FontDescription>,
+        /// The size in points after a font size shortcut; `None`: the
+        /// configured size.
+        pub(super) size_pt: Cell<Option<f32>>,
         /// The input method of the keyboard.
         pub(super) im: gtk::IMMulticontext,
         /// The text that the input method is composing.
@@ -167,7 +177,7 @@ mod imp {
             let Ok(mut renderer) = self.renderer.try_borrow_mut() else {
                 return (0, 0, -1, -1);
             };
-            let metrics = renderer.metrics(&obj.pango_context(), self.font(), obj.scale());
+            let metrics = renderer.metrics(&obj.pango_context(), &self.font(), obj.scale());
             let (w, h) = metrics.grid_size(DEFAULT_GRID.0, DEFAULT_GRID.1);
             let (one_w, one_h) = metrics.grid_size(1, 1);
             match orientation {
@@ -218,9 +228,10 @@ mod imp {
             };
             let pango = obj.pango_context();
             let preedit = self.preedit.borrow();
+            let font = self.font();
             let params = DrawParams {
                 pango: &pango,
-                font: self.font(),
+                font: &font,
                 scale: obj.scale(),
                 focused: obj.has_focus(),
                 width,
@@ -242,8 +253,24 @@ mod imp {
     }
 
     impl TerminalView {
-        pub(super) fn font(&self) -> &pango::FontDescription {
-            self.font.get_or_init(font::terminal_font)
+        /// The configured size in points.
+        pub(super) fn base_size_pt(&self) -> f32 {
+            let base = self.font.get_or_init(font::terminal_font);
+            base.size() as f32 / pango::SCALE as f32
+        }
+
+        /// The size in points that the view uses now.
+        pub(super) fn size_pt(&self) -> f32 {
+            self.size_pt.get().unwrap_or_else(|| self.base_size_pt())
+        }
+
+        /// The font at the current size.
+        pub(super) fn font(&self) -> pango::FontDescription {
+            let mut font = self.font.get_or_init(font::terminal_font).clone();
+            if let Some(size) = self.size_pt.get() {
+                font.set_size((size * pango::SCALE as f32).round() as i32);
+            }
+            font
         }
     }
 }
@@ -313,7 +340,7 @@ impl TerminalView {
     fn metrics(&self) -> Option<CellMetrics> {
         let imp = self.imp();
         let mut renderer = imp.renderer.try_borrow_mut().ok()?;
-        Some(renderer.metrics(&self.pango_context(), imp.font(), self.scale()))
+        Some(renderer.metrics(&self.pango_context(), &imp.font(), self.scale()))
     }
 
     /// The grid size in columns and rows. For the automation interface.
@@ -511,7 +538,31 @@ impl TerminalView {
                 self.paste_from(Kind::Clipboard);
                 true
             }
+            Shortcut::FontSize(change) => {
+                self.change_font_size(change);
+                true
+            }
         }
+    }
+
+    /// Applies a font size shortcut to this view. The next layout pass
+    /// measures the new cells ([`CellMetrics`]), empties the row cache and
+    /// resizes the grid to the view's size; the window size stays.
+    fn change_font_size(&self, change: FontSizeChange) {
+        let imp = self.imp();
+        let size = font::next_size(imp.size_pt(), change, imp.base_size_pt());
+        if (size - imp.size_pt()).abs() < f32::EPSILON {
+            return;
+        }
+        log::debug!("font size {size} pt");
+        imp.size_pt.set(Some(size));
+        self.queue_resize();
+        self.queue_draw();
+    }
+
+    /// The font size in points. For the automation interface.
+    pub(crate) fn font_size(&self) -> f64 {
+        f64::from(self.imp().size_pt())
     }
 
     /// Converts a scroll delta in surface pixels to wheel steps.

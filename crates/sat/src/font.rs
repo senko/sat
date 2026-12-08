@@ -18,6 +18,25 @@ const DEFAULT_SIZE_PT: i32 = 11;
 const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
 const MONOSPACE_KEY: &str = "monospace-font-name";
 
+/// The size range of a terminal font in points: the range that the config
+/// accepts. The font size shortcuts stay inside it.
+pub(crate) const SIZE_RANGE_PT: std::ops::RangeInclusive<f32> = 1.0..=200.0;
+
+/// The step of the font size shortcuts, in points.
+const SIZE_STEP_PT: f32 = 1.0;
+
+/// The size after a font size shortcut: one step from `current`, kept in
+/// [`SIZE_RANGE_PT`]; `Reset` gives `base`.
+pub(crate) fn next_size(current: f32, change: crate::input::FontSizeChange, base: f32) -> f32 {
+    use crate::input::FontSizeChange::{Larger, Reset, Smaller};
+    let size = match change {
+        Larger => current + SIZE_STEP_PT,
+        Smaller => current - SIZE_STEP_PT,
+        Reset => base,
+    };
+    size.clamp(*SIZE_RANGE_PT.start(), *SIZE_RANGE_PT.end())
+}
+
 /// The font that terminals use.
 pub(crate) fn terminal_font() -> pango::FontDescription {
     let name = gnome_monospace_font();
@@ -101,6 +120,18 @@ mod tests {
         assert_eq!(d.size(), 9 * pango::SCALE + pango::SCALE / 2);
         let d = with_overrides(base(), None, None);
         assert_eq!(d.size(), 13 * pango::SCALE);
+    }
+
+    #[test]
+    fn size_steps_stay_in_range() {
+        use crate::input::FontSizeChange::{Larger, Reset, Smaller};
+        assert_eq!(next_size(11.0, Larger, 11.0), 12.0);
+        assert_eq!(next_size(11.0, Smaller, 11.0), 10.0);
+        assert_eq!(next_size(9.5, Larger, 11.0), 10.5);
+        assert_eq!(next_size(30.0, Reset, 11.0), 11.0);
+        assert_eq!(next_size(1.0, Smaller, 11.0), 1.0);
+        assert_eq!(next_size(1.5, Smaller, 11.0), 1.0);
+        assert_eq!(next_size(200.0, Larger, 11.0), 200.0);
     }
 
     #[test]

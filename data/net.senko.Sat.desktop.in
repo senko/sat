@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=sat
+Comment=Terminal with a sidebar of shells grouped in projects
+# The installer replaces the placeholder below with the absolute path of the binary.
+Exec=@BIN@
+Icon=utilities-terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+StartupNotify=true
+# The file name must equal the application ID (net.senko.Sat) so that
+# GNOME on Wayland matches the window to this launcher. X11 matches by
+# the window class.
+StartupWMClass=net.senko.Sat

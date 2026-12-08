@@ -106,3 +106,9 @@ repository. Read them before you start work. The product requirements
 - Throughput limits for the 100 MB corpus: at most 3.0 s and no frame gap
   over 150 ms under Xvfb (automated); at most 2.0 s and Ctrl+C within
   0.5 s on the owner's desktop (owner check).
+- Font size keys change only the terminal that has focus; the font size
+  in the config file stays the default for new terminals, and Ctrl+0
+  returns to it.
+- A selection is cleared when the user types (input to the program) and
+  when output changes the selected cells. It stays after a copy and when
+  output goes elsewhere.
