@@ -10,6 +10,12 @@
 //! pipes, process IDs (pidfd) and D-Bus signals. A guard stops the
 //! processes (SIGTERM, then SIGKILL) when it is dropped, also when the test
 //! panics.
+//!
+//! sat gets a fixed font set: `FONTCONFIG_FILE` points to `fonts/fonts.conf`
+//! (see [`FONT_FILES`]), with the font cache in the test's directory.
+//! Golden screenshots are compared in [`golden`].
+
+pub(crate) mod golden;
 
 use std::{
     io::{BufRead, BufReader, Read},
@@ -51,11 +57,90 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a stopped process may take to exit after SIGTERM.
 const TERM_DEADLINE: Duration = Duration::from_secs(3);
 
+/// The font files that `fonts/fonts.conf` loads, and their Debian packages.
+const FONT_FILES: [(&str, &str); 7] = [
+    (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "fonts-dejavu-mono",
+    ),
+    (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "fonts-dejavu-mono",
+    ),
+    (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf",
+        "fonts-dejavu-mono",
+    ),
+    (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf",
+        "fonts-dejavu-mono",
+    ),
+    (
+        "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        "fonts-noto-color-emoji",
+    ),
+    (
+        "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+        "fonts-droid-fallback",
+    ),
+    // Included by fonts.conf: scales the bitmap emoji font to the size.
+    (
+        "/usr/share/fontconfig/conf.avail/10-scale-bitmap-fonts.conf",
+        "fontconfig-config",
+    ),
+];
+
+/// The fontconfig file of the GUI tests. Panics, naming the Debian
+/// package, when a font file that it loads is missing.
+fn fontconfig_file() -> PathBuf {
+    for (file, package) in FONT_FILES {
+        assert!(
+            Path::new(file).is_file(),
+            "the GUI tests need {file}: install the Debian package {package}"
+        );
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fonts/fonts.conf")
+}
+
 /// Creates a fresh directory for one test run under `CARGO_TARGET_TMPDIR`.
 /// The longest path that a Unix socket address can hold (`sun_path`,
 /// 108 bytes with the terminating NUL), minus room for the socket names
 /// that the bus and GTK create in the runtime directory.
 const MAX_RUNTIME_DIR_LEN: usize = 80;
+
+/// The runtime directory of the test in `dir`: `dir/r`, or, when that path
+/// is too long for socket addresses (a checkout deep in the file system,
+/// for example an agent's work tree), `sat-test-<test dir name>` in the
+/// user's `$XDG_RUNTIME_DIR`. [`ShortRuntimeDir`] removes the latter.
+fn runtime_dir(dir: &Path) -> PathBuf {
+    let inside = dir.join("r");
+    if inside.as_os_str().len() <= MAX_RUNTIME_DIR_LEN {
+        return inside;
+    }
+    match (std::env::var_os("XDG_RUNTIME_DIR"), dir.file_name()) {
+        (Some(base), Some(name)) => {
+            let mut short = std::ffi::OsString::from("sat-test-");
+            short.push(name);
+            Path::new(&base).join(short)
+        }
+        _ => inside,
+    }
+}
+
+/// A runtime directory outside the test directory; removed on drop.
+struct ShortRuntimeDir(PathBuf);
+
+impl Drop for ShortRuntimeDir {
+    fn drop(&mut self) {
+        // A helper that the private bus started can still write here while
+        // it exits; one retry removes what it wrote.
+        for _ in 0..2 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                break;
+            }
+        }
+    }
+}
 
 /// A fresh directory for one test. The name stays short, because the
 /// runtime directory inside it holds Unix sockets (see
@@ -222,10 +307,20 @@ pub(crate) struct Sat {
     dir: PathBuf,
     display: String,
     address: String,
+    extra_env: Vec<(String, String)>,
+    /// Dropped last, after the processes have stopped.
+    _short_runtime: Option<ShortRuntimeDir>,
 }
 
-/// The sat command with the cleared test environment of `dir`.
-fn sat_command(dir: &Path, display: &str, address: &str, automation: bool) -> Command {
+/// The sat command with the cleared test environment of `dir`, plus
+/// `extra_env`.
+fn sat_command(
+    dir: &Path,
+    display: &str,
+    address: &str,
+    automation: bool,
+    extra_env: &[(&str, &str)],
+) -> Command {
     let home = dir.join("home");
     let mut command = Command::new(env!("CARGO_BIN_EXE_sat"));
     if automation {
@@ -240,16 +335,22 @@ fn sat_command(dir: &Path, display: &str, address: &str, automation: bool) -> Co
         .env("GSETTINGS_BACKEND", "memory")
         .env("GTK_A11Y", "none")
         .env("NO_AT_BRIDGE", "1")
+        // No gvfs and no portals: they would start helper daemons on the
+        // private bus, which write into the runtime directory.
+        .env("GIO_USE_VFS", "local")
+        .env("GDK_DEBUG", "no-portals")
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("XDG_DATA_HOME", home.join(".data"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_STATE_HOME", home.join(".state"))
-        .env("XDG_RUNTIME_DIR", dir.join("r"))
+        .env("XDG_RUNTIME_DIR", runtime_dir(dir))
         .env("SHELL", "/bin/bash")
         .env("PATH", "/usr/bin:/bin")
         .env("LANG", "C.UTF-8")
         .env("PS1", "$ ")
+        .env("FONTCONFIG_FILE", fontconfig_file())
+        .envs(extra_env.iter().copied())
         .stdin(Stdio::null());
     command
 }
@@ -257,7 +358,13 @@ fn sat_command(dir: &Path, display: &str, address: &str, automation: bool) -> Co
 impl Sat {
     /// Starts sat with `--automation` and waits until it is ready.
     pub(crate) fn start(name: &str) -> Self {
-        let (sat, ready) = Self::start_inner(name, true);
+        Self::start_with_env(name, &[])
+    }
+
+    /// Like [`Sat::start`], with more environment variables for sat (for
+    /// example `GDK_SCALE`).
+    pub(crate) fn start_with_env(name: &str, extra_env: &[(&str, &str)]) -> Self {
+        let (sat, ready) = Self::start_inner(name, true, extra_env);
         let rx = ready.expect("automation mode reads stdout");
         wait_line(&rx, READY_LINE, |l| l == READY_LINE);
         sat
@@ -266,17 +373,22 @@ impl Sat {
     /// Starts sat without `--automation`. The caller must stop it by
     /// dropping the value.
     pub(crate) fn start_plain(name: &str) -> Self {
-        Self::start_inner(name, false).0
+        Self::start_inner(name, false, &[]).0
     }
 
-    fn start_inner(name: &str, automation: bool) -> (Self, Option<mpsc::Receiver<String>>) {
+    fn start_inner(
+        name: &str,
+        automation: bool,
+        extra_env: &[(&str, &str)],
+    ) -> (Self, Option<mpsc::Receiver<String>>) {
         let dir = fresh_dir(name);
-        let runtime = dir.join("r");
+        let runtime = runtime_dir(&dir);
         assert!(
             runtime.as_os_str().len() <= MAX_RUNTIME_DIR_LEN,
             "the runtime directory path is too long for Unix sockets: {}",
             runtime.display()
         );
+        let short_runtime = (runtime != dir.join("r")).then(|| ShortRuntimeDir(runtime.clone()));
         std::fs::create_dir_all(&runtime).expect("create the runtime directory");
         std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))
             .expect("set the mode of the runtime directory");
@@ -298,7 +410,7 @@ impl Sat {
             std::fs::create_dir_all(d).expect("create an XDG directory");
         }
         let log = std::fs::File::create(dir.join("sat.log")).expect("create the log file");
-        let mut child = sat_command(&dir, &display, &address, automation)
+        let mut child = sat_command(&dir, &display, &address, automation, extra_env)
             .stdout(Stdio::piped())
             .stderr(log)
             .spawn()
@@ -316,6 +428,11 @@ impl Sat {
                 dir,
                 display,
                 address,
+                extra_env: extra_env
+                    .iter()
+                    .map(|&(k, v)| (k.to_owned(), v.to_owned()))
+                    .collect(),
+                _short_runtime: short_runtime,
             },
             Some(rx),
         )
@@ -326,7 +443,12 @@ impl Sat {
     /// still ran at the deadline (it is stopped then).
     pub(crate) fn run_second_instance(&self, timeout: Duration) -> Option<ExitStatus> {
         let log = std::fs::File::create(self.dir.join("sat-2.log")).expect("create the log file");
-        let child = sat_command(&self.dir, &self.display, &self.address, true)
+        let extra: Vec<(&str, &str)> = self
+            .extra_env
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let child = sat_command(&self.dir, &self.display, &self.address, true, &extra)
             .stdout(Stdio::null())
             .stderr(log)
             .spawn()
@@ -409,6 +531,34 @@ impl Sat {
             self.try_screen_text(id).unwrap_or_default(),
             self.log()
         );
+    }
+
+    /// The directory of this test run (for screenshots).
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// `FeedOutput(id, data)`.
+    pub(crate) fn feed_output(&self, id: u64, data: &[u8]) {
+        self.call(
+            "FeedOutput",
+            Some(&(id, data.to_vec()).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .expect("FeedOutput");
+    }
+
+    /// `Screenshot(id, path)` into the test directory; returns the path.
+    pub(crate) fn screenshot(&self, id: u64, name: &str) -> PathBuf {
+        let path = self.dir.join(format!("{name}.png"));
+        let path_str = path.to_str().expect("the test directory is UTF-8");
+        self.call(
+            "Screenshot",
+            Some(&(id, path_str).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .unwrap_or_else(|e| panic!("Screenshot: {e}\nlog:\n{}", self.log()));
+        path
     }
 
     /// `WindowTitle()`.

@@ -3,6 +3,37 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 3, renderer
+
+- `TerminalView` draws the terminal as ADR 0006 says: Pango glyph runs on
+  the cell grid (wide characters, emoji, combining marks and right-to-left
+  text stay in their cells), colors and attributes (bold, italic, faint,
+  five underline styles, strikethrough, overline, inverse, invisible),
+  cursor shapes, a node cache per row. `sat-term` hands the render state
+  over as plain data (`Frame`).
+- Box drawing: with DejaVu Sans Mono the first goldens showed gaps
+  between rows and smudged double lines, at scale 1 and 2. sat now draws
+  U+2500–U+259F in code; the goldens show no gaps.
+- Measured: full rebuild of a 200×60 screen 2.8 ms (median, release,
+  software rendering), as in the survey; 5.7 ms with a color change on
+  every word.
+- Automation: `Screenshot` and `FeedOutput` (ADR 0009 addendum). Eight
+  golden screenshots (attributes and colors at scale 1 and 2, wide
+  characters, box drawing at scale 1 and 2, three cursor shapes) with a
+  fixed font set from Debian packages; byte-identical over 6 runs.
+- The harness moves the runtime directory to `$XDG_RUNTIME_DIR` when the
+  checkout path is too long for Unix sockets (agent worktrees).
+- The owner confirmed the 8 golden screenshots.
+
+Review (clean context): render tests 3 of 3 runs green. Fixed: a change
+of the default colors (OSC 10, OSC 11, as a theme switch in vim sends)
+did not redraw and left stale rows in the cache; the frame reader now
+reports it and marks every row dirty (new test). Glyph placement uses
+saturating arithmetic. The harness checks the bitmap-scaling config
+file, runs sat without gvfs and portals (their helpers recreated the
+runtime directory after cleanup) and retries the removal.
+`*.new.png` goldens are git-ignored. 109 tests.
+
 ## 2026-12-08: M1 feature 2, shell in the window and automation
 
 - The window runs one shell session (`terminal.rs`) with the I/O of

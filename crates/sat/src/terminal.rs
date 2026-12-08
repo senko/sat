@@ -10,8 +10,10 @@
 //!   `Session::try_wait`.
 //!
 //! The module has no widgets. The owner of a [`Terminal`] passes callbacks
-//! ([`Callbacks`]) for the title and for the end of the shell. M2 creates
-//! one `Terminal` per shell, each with its own ID.
+//! ([`Callbacks`]) for the title and for the end of the shell; the widget
+//! that draws the screen sets a redraw callback ([`Terminal::set_redraw`]),
+//! which runs after output that changed the screen. M2 creates one
+//! `Terminal` per shell, each with its own ID.
 
 use std::{
     cell::RefCell,
@@ -21,7 +23,7 @@ use std::{
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
-use sat_term::{Event, Session, SessionOptions};
+use sat_term::{Event, Screen, Session, SessionOptions};
 
 /// The ID of a shell. IDs are never reused within one run.
 pub(crate) type ShellId = u64;
@@ -106,6 +108,8 @@ struct Shared {
     id: ShellId,
     state: RefCell<State>,
     callbacks: Callbacks,
+    /// Runs after output that changed the screen.
+    redraw: RefCell<Option<Box<dyn Fn()>>>,
 }
 
 /// One running shell. Clones share the shell. When the last clone is
@@ -160,6 +164,7 @@ impl Terminal {
                 exited: false,
             }),
             callbacks,
+            redraw: RefCell::new(None),
         });
 
         let weak = Rc::downgrade(&shared);
@@ -197,6 +202,33 @@ impl Terminal {
     /// The ID of this shell.
     pub(crate) fn id(&self) -> ShellId {
         self.shared.id
+    }
+
+    /// Sets the function that runs after output that changed the screen
+    /// (the widget queues a redraw). Replaces an earlier one.
+    pub(crate) fn set_redraw(&self, redraw: impl Fn() + 'static) {
+        *self.shared.redraw.borrow_mut() = Some(Box::new(redraw));
+    }
+
+    /// The size of the terminal in columns and rows.
+    pub(crate) fn size(&self) -> (u16, u16) {
+        self.shared.state.borrow().session.size()
+    }
+
+    /// Runs `f` with the screen, for the renderer. Returns `None` when the
+    /// state is in use (a call from inside a terminal callback).
+    pub(crate) fn with_screen<R>(&self, f: impl FnOnce(&mut Screen) -> R) -> Option<R> {
+        let mut state = self.shared.state.try_borrow_mut().ok()?;
+        Some(f(state.session.screen_mut()))
+    }
+
+    /// Feeds `bytes` to the screen as if the shell had written them (for
+    /// the automation interface), then handles events, waiters and the
+    /// redraw as after a read.
+    pub(crate) fn feed_output(&self, bytes: &[u8]) {
+        self.shared.state.borrow_mut().session.feed(bytes);
+        update_write_watch(&self.shared);
+        after_output(&self.shared);
     }
 
     /// The plain text of the visible screen.
@@ -312,24 +344,20 @@ fn check_waiters(shared: &Rc<Shared>) {
 
 /// Runs when the PTY is readable (or hung up).
 fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
-    let (events, eof) = {
+    let (bytes, eof) = {
         let mut state = shared.state.borrow_mut();
-        let eof = match state.session.read_available(READ_CHUNK) {
-            Ok(outcome) => outcome.eof,
+        match state.session.read_available(READ_CHUNK) {
+            Ok(outcome) => (outcome.bytes, outcome.eof),
             Err(e) => {
                 log::warn!("shell {}: {e}", shared.id);
-                true
+                (0, true)
             }
-        };
-        (state.session.screen_mut().take_events(), eof)
+        }
     };
     update_write_watch(shared);
-    for event in events {
-        if let Event::TitleChanged(title) = event {
-            (shared.callbacks.title_changed)(&sanitize_title(&title));
-        }
+    if bytes > 0 {
+        after_output(shared);
     }
-    check_waiters(shared);
     if eof {
         // Returning `Break` destroys this source.
         shared.state.borrow_mut().read_watch = None;
@@ -337,6 +365,25 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
         return glib::ControlFlow::Break;
     }
     glib::ControlFlow::Continue
+}
+
+/// Handles what output did to the screen: title events, `WaitForText`
+/// waiters, and a redraw when the screen changed.
+fn after_output(shared: &Rc<Shared>) {
+    let (events, changed) = {
+        let mut state = shared.state.borrow_mut();
+        let screen = state.session.screen_mut();
+        (screen.take_events(), screen.needs_redraw())
+    };
+    for event in events {
+        if let Event::TitleChanged(title) = event {
+            (shared.callbacks.title_changed)(&sanitize_title(&title));
+        }
+    }
+    check_waiters(shared);
+    if changed && let Some(redraw) = shared.redraw.borrow().as_ref() {
+        redraw();
+    }
 }
 
 /// Adds the write watch while input waits for the PTY. The watch removes

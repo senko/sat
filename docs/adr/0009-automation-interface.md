@@ -46,3 +46,20 @@ ADR 0008 decided that GUI tests run on Xvfb with a private D-Bus session.
 - The GUI test harness (`crates/sat/tests/support/`) starts Xvfb, a
   private `dbus-daemon` and sat with a cleared environment for each test.
   The tests need `Xvfb` and `dbus-daemon` installed.
+
+## Addendum: methods for the renderer (2026-12-08)
+
+Methods added for the renderer (M1 feature 3):
+
+- `Screenshot(t id, s path)`: renders the terminal view of shell `id` at
+  device resolution (the surface scale) and writes a PNG to `path`,
+  which must be absolute (`org.freedesktop.DBus.Error.InvalidArgs`
+  otherwise). An existing file at `path` is replaced. The image covers the whole view. Errors (no size yet, no
+  renderer, write failure): `net.senko.Sat.Error.Failed`.
+- `FeedOutput(t id, ay data)`: feeds `data` to the terminal as if the
+  shell had written it (answers to queries go to the shell), then
+  handles title, waiters and redraw as after a read. At most 16 MiB per
+  call (`org.freedesktop.DBus.Error.LimitsExceeded`). For render tests
+  that need exact screen content without a prompt.
+
+Both exist only with `--automation`, like the other methods.

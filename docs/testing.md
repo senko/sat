@@ -26,7 +26,7 @@ development machine.
 | Terminal tests: recorded PTY streams fed into `sat-term`, checked by screen text and events | `crates/sat-term/tests/` | no |
 | Session tests: a real `bash --norc --noprofile` on a PTY, with a fixed environment | `crates/sat-term/tests/` | no |
 | GUI tests: sat under a virtual display with a private D-Bus session, driven through the automation interface | `crates/sat/tests/` (from M1) | virtual |
-| Golden screenshots: rendered with GTK's software renderer, compared with tolerance | `crates/sat/tests/` (from M1) | virtual |
+| Golden screenshots: rendered with GTK's software renderer, compared with tolerance | `crates/sat/tests/render.rs`, goldens in `crates/sat/tests/golden/` | virtual |
 
 Rules:
 
@@ -92,6 +92,43 @@ exit; no sleeps. The tests need `Xvfb` and `dbus-daemon`.
 
 Debian's `/etc/bash.bashrc` sets its own `PS1`, so tests do not depend on
 the prompt text beyond `$`.
+
+In a checkout with a long path (an agent's worktree), the runtime
+directory with the bus socket moves to `$XDG_RUNTIME_DIR/sat-test-*`,
+because Unix socket paths are limited to 108 bytes; the guard removes it. sat runs with `GIO_USE_VFS=local` and
+`GDK_DEBUG=no-portals` in the tests, so that the private bus starts no
+gvfs or portal helpers.
+
+## Golden screenshots
+
+`crates/sat/tests/render.rs` clears the screen, feeds escape sequences
+with `FeedOutput`, takes a `Screenshot` and compares it with
+`crates/sat/tests/golden/<name>.png`: a pixel differs when a channel
+differs by more than 24 of 255; any differing pixel fails the test and
+leaves `<name>.actual.png` in the test directory. A missing golden
+writes `<name>.new.png` next to the goldens and fails: the owner
+confirms new goldens, then the file is renamed to `<name>.png`.
+`SAT_UPDATE_GOLDENS=1` rewrites all goldens (after an intended change;
+the owner confirms the new images). Cases: text attributes and colors
+(scale 1 and 2), wide characters and emoji, box drawing (scale 1 and 2),
+cursor shapes.
+
+Fonts: the harness sets `FONTCONFIG_FILE` to
+`crates/sat/tests/fonts/fonts.conf`, which loads only DejaVu Sans Mono
+(4 styles, package `fonts-dejavu-mono`), Noto Color Emoji
+(`fonts-noto-color-emoji`) and Droid Sans Fallback
+(`fonts-droid-fallback`), maps every family to DejaVu Sans Mono, fixes
+antialiasing and hinting, and keeps its cache in the test's
+`XDG_CACHE_HOME`. It includes fontconfig's bitmap scaling rule
+(`fontconfig-config`) for the emoji font. A missing font file fails the
+test with the package name. GSettings run in memory, so the font is the
+schema default "Monospace 11". Until the config file (M1 item 8) gives the
+tests an explicit font, the goldens depend on that schema default.
+
+Renderer timing (not part of `just check`):
+`FONTCONFIG_FILE=$PWD/crates/sat/tests/fonts/fonts.conf GDK_BACKEND=x11
+xvfb-run -a dbus-run-session -- cargo test --release -p sat --bin sat
+snapshot_time -- --ignored --nocapture`.
 
 ## Session tests
 

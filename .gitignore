@@ -4,3 +4,4 @@
 /out
 /.claude/worktrees/
 /.claude/settings.local.json
+/crates/sat/tests/golden/*.new.png

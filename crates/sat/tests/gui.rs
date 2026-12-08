@@ -2,6 +2,10 @@
 //! driven through the automation interface (ADR 0005, ADR 0009). See
 //! `support/mod.rs` for the harness.
 
+#[allow(
+    dead_code,
+    reason = "the harness is shared by several test binaries; each uses a part"
+)]
 mod support;
 
 use std::time::Duration;

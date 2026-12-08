@@ -59,3 +59,25 @@ branch `spike/m1-renderer` (not merged).
   decision 2026-12-08); its frame time is an owner check.
 - If a later measurement shows `snapshot()` as the limit, a shaping cache
   per (text, font variant) is the next step, before any custom renderer.
+
+## Addendum: implementation (2026-12-08)
+
+- Data: `sat-term` turns the render state into plain data
+  (`sat_term::Frame`); the `sat` crate does not use the libghostty-vt
+  API. Default colors #ffffff on #282c34 (Ghostty's), palette from
+  libghostty-vt.
+- Glyph placement: per item, the glyphs of each cell (or of a ligature
+  that spans cells) form a group, centered in its columns; each glyph
+  gets an absolute x offset and width 0, so that right-to-left items and
+  combining marks stay in their cells. One text node per item and color
+  run.
+- Box drawing: the golden screenshots with DejaVu Sans Mono showed gaps
+  between rows (stacked full blocks, vertical lines) and smudged
+  double-line joints at scale 1 and 2. sat draws U+2500-U+259F in code
+  (rectangles; arcs and diagonals as stroked paths). Braille stays with
+  the font for now.
+- Measured (release, Xvfb, 200x60, all rows dirty, survey corpus mix):
+  `snapshot()` median 2.8 ms, p95 3.3 ms. With a color change on every
+  word: 5.7 ms.
+- Screenshots draw the widget's `snapshot()` directly (a
+  `WidgetPaintable` gave an empty node before the window was mapped).

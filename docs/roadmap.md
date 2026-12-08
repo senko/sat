@@ -63,7 +63,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
    text, wait for text, window title, quit. Window title from the
    terminal title; the window closes when the shell exits. The terminal
    pane stays a placeholder until item 3.
-3. **hard** Terminal widget and renderer: font, cell size, colors, text
+3. (done) **hard** Terminal widget and renderer: font, cell size, colors, text
    attributes, wide characters, emoji, box drawing, cursor; dirty-row
    redraw; screenshot method in the automation API; golden screenshots
    with a fixed font set (own fontconfig file) and an explicit sat
@@ -74,7 +74,9 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 6. Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
    input.
 7. Selection and clipboard.
-8. Config file.
+8. Config file. The GUI test harness then writes an explicit config
+   (font, colors), so that the goldens no longer depend on the GNOME
+   schema default "Monospace 11".
 9. Font size keys.
 10. `just install`: the release binary in `~/.local/bin` and a desktop
     file, so that the owner starts sat from GNOME, not from `cargo`.
@@ -179,6 +181,16 @@ needs attention (bell or notification; stays until the tab is shown).
   scheme query, kitty graphics.
 - When the shell cannot start, the window shows no message (M1 has the
   error only in the log).
+- Renderer: scale emoji and other wide fallback glyphs to the cell height
+  (Noto Color Emoji is a little taller than the cell); a shaping cache for
+  frames with many style runs (5.7 ms full rebuild with a color change on
+  every word); shades as patterns and braille in code.
+- Automation: a method to set or drop the widget focus (golden of the
+  hollow cursor).
+- Test fonts: a Hangul font if Korean text becomes part of a target
+  (Droid Sans Fallback has none).
+- Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
+  no change of the background for it.
 - Automation: a signal when a shell exits; a mutable list of shells and
   create/close methods (M2).
 - The shell inherits sat's environment as is (including `GDK_*` and

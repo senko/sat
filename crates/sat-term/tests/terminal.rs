@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sat_term::Screen;
+use sat_term::{Frame, Screen};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -52,11 +52,18 @@ fn replay_ls_color_keeps_the_text_at_another_size() {
 fn feed_and_check(bytes: &[u8], what: &str) {
     for chunk in [bytes.len().max(1), 4093, 7] {
         let mut screen = Screen::new(80, 24).expect("screen");
+        let mut frame = Frame::default();
         for piece in bytes.chunks(chunk) {
             screen.feed(piece);
-            // Drain as the GUI does, so that queues stay small.
+            // Drain and draw as the GUI does, so that queues stay small and
+            // the frame reader sees every state.
             let _ = screen.take_events();
             let _ = screen.take_replies();
+            if screen.needs_redraw() {
+                screen
+                    .read_frame(&mut frame, |_, _| true)
+                    .unwrap_or_else(|e| panic!("{what}: read_frame: {e}"));
+            }
         }
         screen
             .plain_text()
@@ -213,10 +220,16 @@ fn random_streams_do_not_panic() {
     for seed in 1..=streams as u64 {
         let stream = random_stream(seed, bytes);
         let mut screen = Screen::new(80, 24).expect("screen");
+        let mut frame = Frame::default();
         for (i, piece) in stream.chunks(8191).enumerate() {
             screen.feed(piece);
             let _ = screen.take_events();
             let _ = screen.take_replies();
+            if screen.needs_redraw() {
+                screen
+                    .read_frame(&mut frame, |_, dirty| dirty)
+                    .unwrap_or_else(|e| panic!("seed {seed}: read_frame: {e}"));
+            }
             // Change the size now and then, as a window does.
             if i % 16 == 7 {
                 let cols = 1 + (seed as u16 * 7 + i as u16) % 200;

@@ -1,13 +1,17 @@
 //! sat: a GNOME terminal with tabs grouped in projects, built on
 //! libghostty-vt.
 //!
-//! For now the window shows the layout (a resizable sidebar and a
-//! placeholder terminal pane) and runs one shell session, without a
-//! renderer. With `--automation`, sat exports the D-Bus automation
-//! interface. docs/architecture.md describes the planned structure.
+//! For now the window shows the layout (a resizable sidebar placeholder
+//! and the terminal pane) and runs one shell session in a
+//! [`view::TerminalView`]. With `--automation`, sat exports the D-Bus
+//! automation interface. docs/architecture.md describes the planned
+//! structure.
 
 mod automation;
+mod font;
+mod render;
 mod terminal;
+mod view;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,6 +19,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use terminal::{Callbacks, DEFAULT_TITLE, Terminal};
+use view::TerminalView;
 
 /// The application ID: D-Bus name, desktop file name and icon name.
 const APP_ID: &str = "net.senko.Sat";
@@ -73,7 +78,7 @@ fn activate(app: &adw::Application, automation: bool) {
         window.present();
         return;
     }
-    let window = build_window(app);
+    let (window, paned) = build_window(app);
     let weak = window.downgrade();
     let title_window = window.downgrade();
     let callbacks = Callbacks {
@@ -100,9 +105,12 @@ fn activate(app: &adw::Application, automation: bool) {
             return;
         }
     };
+    let view = TerminalView::new(&shell);
+    paned.set_end_child(Some(&view));
+    view.grab_focus();
     if automation {
         let target = automation::Target {
-            shells: vec![shell.clone()],
+            shells: vec![view.clone()],
             window: window.clone().upcast(),
             app: app.clone().upcast(),
         };
@@ -119,21 +127,17 @@ fn activate(app: &adw::Application, automation: bool) {
     });
 }
 
-/// Creates and shows the main window.
-fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
+/// Creates and shows the main window. Returns it and the paned whose end
+/// child is the terminal pane.
+fn build_window(app: &adw::Application) -> (adw::ApplicationWindow, gtk::Paned) {
     let sidebar = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&gtk::Label::new(Some("Projects")))
-        .build();
-    let terminal_pane = adw::StatusPage::builder()
-        .title("No shell")
-        .description("Terminals come with milestone 1.")
         .build();
 
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
         .start_child(&sidebar)
-        .end_child(&terminal_pane)
         .position(SIDEBAR_WIDTH)
         .resize_start_child(false)
         .shrink_start_child(false)
@@ -151,5 +155,5 @@ fn build_window(app: &adw::Application) -> adw::ApplicationWindow {
         .content(&content)
         .build();
     window.present();
-    window
+    (window, paned)
 }

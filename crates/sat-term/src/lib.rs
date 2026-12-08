@@ -10,11 +10,13 @@
 //! ([`shell`], [`terminfo`], [`env`]) and the fixture recorder `sat-record`.
 
 pub mod env;
+pub mod frame;
 pub mod screen;
 pub mod session;
 pub mod shell;
 pub mod terminfo;
 
+pub use frame::Frame;
 pub use screen::{Event, Progress, Screen};
 pub use session::{Poll, ReadOutcome, Session, SessionOptions};
 

@@ -25,7 +25,10 @@ use libghostty_vt::{
     report::SizeReportSize,
 };
 
-use crate::Error;
+use crate::{
+    Error,
+    frame::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, RowKey},
+};
 
 /// The most events that the screen keeps between two calls of
 /// [`Screen::take_events`]. A program that floods the terminal with bells
@@ -196,13 +199,17 @@ impl OnSize for Handler {
 /// The terminal state of one shell: screen, cursor and scrollback.
 pub struct Screen {
     terminal: Terminal<'static>,
+    /// The render state that [`Screen::read_frame`] reads.
+    reader: Reader,
 }
 
 impl Screen {
     /// Creates an empty screen with `cols` columns and `rows` rows.
     ///
-    /// Grapheme clustering (mode 2027) is on (ADR 0006). The cell size is
-    /// unknown until [`Screen::resize`] sets it.
+    /// Grapheme clustering (mode 2027) is on (ADR 0006). The default
+    /// colors are [`DEFAULT_FOREGROUND`] and [`DEFAULT_BACKGROUND`] with
+    /// libghostty-vt's default palette. The cell size is unknown until
+    /// [`Screen::resize`] sets it.
     pub fn new(cols: u16, rows: u16) -> Result<Self, Error> {
         let mut terminal = Terminal::new(cols, rows)?;
         let handler = Handler {
@@ -221,7 +228,13 @@ impl Screen {
             .with_on_xtversion()?
             .with_on_size()?;
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
-        Ok(Self { terminal })
+        terminal
+            .set_default_fg_color(Some(DEFAULT_FOREGROUND.into()))?
+            .set_default_bg_color(Some(DEFAULT_BACKGROUND.into()))?;
+        Ok(Self {
+            terminal,
+            reader: Reader::new()?,
+        })
     }
 
     /// Processes output of the child process (text and control sequences).
@@ -272,6 +285,29 @@ impl Screen {
             .effect_handler_mut::<Handler>()
             .map(|h| std::mem::take(&mut h.replies))
             .unwrap_or_default()
+    }
+
+    /// Tells whether the screen looks different from the last frame that
+    /// [`Screen::read_frame`] produced (text, attributes, colors or cursor).
+    /// Call it after feeding output, to decide whether to redraw. An error
+    /// counts as a change.
+    pub fn needs_redraw(&mut self) -> bool {
+        self.reader.changed(&self.terminal).unwrap_or(true)
+    }
+
+    /// Fills `frame` with the visible screen, and marks the screen as
+    /// drawn.
+    ///
+    /// For each row, `want(key, dirty)` decides whether the row's cells are
+    /// read: a renderer that caches rows by [`RowKey`] asks only for dirty
+    /// rows and rows that it does not have. The cells of the cursor row are
+    /// always read. On an error, `frame` may hold a partial frame.
+    pub fn read_frame(
+        &mut self,
+        frame: &mut Frame,
+        want: impl FnMut(RowKey, bool) -> bool,
+    ) -> Result<(), Error> {
+        self.reader.read(&self.terminal, frame, want)
     }
 
     /// Returns the text of the screen, without styles and without

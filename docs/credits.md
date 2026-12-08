@@ -13,3 +13,7 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | Ghostty's config file syntax (`key = value`) and default keybindings | The format of sat's config file; keybinding conventions. |
 | Ghostty's documentation and behaviour (1.2.3) | Drawing box-drawing characters in code when the font leaves gaps; grapheme clustering on by default (`grapheme-width-method`). No code read. The Ghostty binary served as the throughput comparison in the M1 survey. |
 | [pty-process](https://crates.io/crates/pty-process) 0.5.4 source | Checked how it makes the child a session leader with a controlling terminal (ADR 0007). It is also a dependency. |
+| Ghostty's documentation and defaults | Box-drawing and block characters drawn in code (the decision of ADR 0006 after the goldens showed gaps); default colors #ffffff on #282c34 and faint opacity 0.5. No code read. |
+| [kitty: underline styles](https://sw.kovidgoyal.net/kitty/underlines/) | SGR 4:x underline styles and SGR 58 underline color. |
+| Unicode charts U+2500 (Box Drawing) and U+2580 (Block Elements) | The shapes of the characters that sat draws in code. |
+| fontconfig's `10-scale-bitmap-fonts.conf` | Included by reference in the test font configuration (bitmap emoji scaling). |

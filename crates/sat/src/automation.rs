@@ -10,7 +10,7 @@
 //! After the name is owned and the object is exported, sat prints one line,
 //! [`READY_LINE`], to stdout, so that a test harness knows it can call.
 
-use std::{io::Write, rc::Rc, time::Duration};
+use std::{io::Write, path::Path, rc::Rc, time::Duration};
 
 use gtk::{
     gio::{self, prelude::*},
@@ -18,7 +18,10 @@ use gtk::{
     prelude::*,
 };
 
-use crate::terminal::{ShellId, Terminal};
+use crate::{
+    terminal::{ShellId, Terminal},
+    view::TerminalView,
+};
 
 /// The bus name, the interface name and the object path (with `/`).
 pub(crate) const BUS_NAME: &str = "net.senko.Sat.Automation";
@@ -35,6 +38,9 @@ const ERR_FAILED: &str = "net.senko.Sat.Error.Failed";
 
 /// The longest `WaitForText` timeout that sat accepts (10 minutes).
 const MAX_WAIT_MS: u32 = 600_000;
+
+/// The most bytes that one `FeedOutput` call takes (16 MiB).
+const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
 
 const INTROSPECTION_XML: &str = r#"
 <node>
@@ -56,6 +62,14 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="timeout_ms" type="u"/>
       <arg direction="out" name="found" type="b"/>
     </method>
+    <method name="Screenshot">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="path" type="s"/>
+    </method>
+    <method name="FeedOutput">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="data" type="ay"/>
+    </method>
     <method name="WindowTitle">
       <arg direction="out" name="title" type="s"/>
     </method>
@@ -66,8 +80,8 @@ const INTROSPECTION_XML: &str = r#"
 
 /// What the methods act on.
 pub(crate) struct Target {
-    /// The shells, in order of creation.
-    pub(crate) shells: Vec<Terminal>,
+    /// The views of the shells, in order of creation.
+    pub(crate) shells: Vec<TerminalView>,
     /// The main window.
     pub(crate) window: gtk::Window,
     /// The application, for `Quit`.
@@ -130,7 +144,12 @@ fn handle_call(
     };
     match method {
         "Shells" => {
-            let ids: Vec<u64> = target.shells.iter().map(Terminal::id).collect();
+            let ids: Vec<u64> = target
+                .shells
+                .iter()
+                .filter_map(TerminalView::terminal)
+                .map(Terminal::id)
+                .collect();
             invocation.return_value(Some(&(ids,).to_variant()));
         }
         "ScreenText" => match params.get::<(u64,)>() {
@@ -162,6 +181,32 @@ fn handle_call(
             }
             None => bad_args(invocation),
         },
+        "Screenshot" => match params.get::<(u64, String)>() {
+            Some((_, path)) if !Path::new(&path).is_absolute() => invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.InvalidArgs",
+                "the screenshot path must be absolute",
+            ),
+            Some((id, path)) => with_view(target, id, invocation, |view, invocation| {
+                match view.screenshot(Path::new(&path)) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                }
+            }),
+            None => bad_args(invocation),
+        },
+        "FeedOutput" => match params.get::<(u64, Vec<u8>)>() {
+            Some((id, data)) if data.len() <= MAX_FEED_BYTES => {
+                with_shell(target, id, invocation, |shell, invocation| {
+                    shell.feed_output(&data);
+                    invocation.return_value(None);
+                });
+            }
+            Some(_) => invocation.return_dbus_error(
+                "org.freedesktop.DBus.Error.LimitsExceeded",
+                "FeedOutput takes at most 16 MiB per call",
+            ),
+            None => bad_args(invocation),
+        },
         "WindowTitle" => {
             let title = target.window.title().map(String::from).unwrap_or_default();
             invocation.return_value(Some(&(title,).to_variant()));
@@ -175,6 +220,23 @@ fn handle_call(
     }
 }
 
+/// Runs `f` with the view of shell `id`, or answers with an error.
+fn with_view(
+    target: &Target,
+    id: ShellId,
+    invocation: gio::DBusMethodInvocation,
+    f: impl FnOnce(&TerminalView, gio::DBusMethodInvocation),
+) {
+    let view = target
+        .shells
+        .iter()
+        .find(|v| v.terminal().is_some_and(|t| t.id() == id));
+    match view {
+        Some(view) => f(view, invocation),
+        None => invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}")),
+    }
+}
+
 /// Runs `f` with the shell `id`, or answers with an error.
 fn with_shell(
     target: &Target,
@@ -182,8 +244,12 @@ fn with_shell(
     invocation: gio::DBusMethodInvocation,
     f: impl FnOnce(&Terminal, gio::DBusMethodInvocation),
 ) {
-    match target.shells.iter().find(|s| s.id() == id) {
-        Some(shell) => f(shell, invocation),
-        None => invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}")),
-    }
+    with_view(target, id, invocation, |view, invocation| {
+        match view.terminal() {
+            Some(shell) => f(shell, invocation),
+            None => {
+                invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+            }
+        }
+    });
 }

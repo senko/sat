@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events; the fixture recorder `sat-record`. | `Screen`, `Session`, helpers (M1 feature 1). |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window layout, one shell session without a renderer, automation interface (M1 feature 2). |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window, one shell session, terminal widget and renderer, automation interface (M1 features 2–3). |
 | `sat-core` | no | Planned (M1/M2): config file, projects and shells model, saved state. | Not created yet. |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -51,17 +51,35 @@ without a display (ground rules, requirement 14).
   `xterm-ghostty` exist), `env` (the child environment, ADR 0007).
 - `sat-record` (binary) records the PTY output of a non-interactive
   command into `fixtures/pty/`.
+- `frame` (`Screen::read_frame`, `Screen::needs_redraw`): the render
+  state as plain data for the renderer: default colors, cursor, and per
+  row its identity (`RowKey`), dirty flag and cells (text, column, width,
+  resolved colors and attributes). Cells are read only for the rows that
+  the caller asks for and for the cursor row. `Screen` sets the default
+  colors (#ffffff on #282c34) and keeps libghostty-vt's palette. The `sat`
+  crate does not use the libghostty-vt API.
+- `Session::feed`: output as if the child wrote it (automation).
 
 ## sat
 
-- `main.rs`: the application, the `--automation` flag, the window.
+- `main.rs`: the application, the `--automation` flag, the window with
+  one `TerminalView`.
 - `terminal.rs`: `Terminal`, one per shell, with a `ShellId`. It owns a
   `sat_term::Session` and its GLib watches: the PTY read watch at
   `DEFAULT_IDLE`, a write watch while input is pending, and the child
   watch that reaps the shell. After each read it drains the screen events
   (the title goes through `sanitize_title`) and answers `WaitForText`
   waiters. EOF or the child watch ends the shell once (`exited` callback;
-  in M1 the window closes).
+  in M1 the window closes). A redraw callback runs after output that
+  changed the screen (`Screen::needs_redraw`).
+- `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
+  terminal (ADR 0006): grid at the top left, background fill, focus
+  (hollow cursor without it), screenshot to PNG.
+- `render/`: the renderer: `model` (cell metrics in device pixels, color
+  resolution, run merging), `text` (Pango glyph runs on the grid),
+  `boxdraw` (U+2500–U+259F in code), `mod` (row node cache per row ID,
+  decorations, cursor).
+- `font.rs`: the terminal font (GNOME monospace font, else Monospace 11).
 - `automation.rs`: the D-Bus interface of ADR 0009.
 
 ## External components
@@ -91,9 +109,10 @@ it is implemented.
   bounded read; the `sat` crate owns the GLib watches.
 - **Renderer** ([ADR 0006](adr/0006-renderer.md)). A `GtkWidget`
   subclass builds render nodes in `snapshot()`: background rectangles,
-  text as Pango glyph runs placed on the cell grid, cursor. One cached
-  node per row, keyed by the libghostty-vt row ID, reused when the row is
-  not dirty.
+  text as Pango glyph runs placed on the cell grid, cursor; box drawing
+  and block elements drawn in code. One cached node per row, keyed by the
+  libghostty-vt row ID, reused when the row is not dirty. Implemented
+  (M1 feature 3).
 - **Model.** Projects and shells have stable IDs. A shell refers to its
   project by ID, and order is a position within the parent. Moving a shell
   to another project is then a change of two fields, not a new structure

@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 sat-term.workspace = true
 adw.workspace = true
+anyhow.workspace = true
 env_logger.workspace = true
 glib-unix.workspace = true
 gtk.workspace = true

@@ -272,19 +272,33 @@ impl Session {
                 Err(e) => return Err(io_err("read from the PTY", e)),
             }
         }
-        let replies = self.screen.take_replies();
-        if !replies.is_empty() && !self.eof {
-            self.queue(&replies);
-            // The bytes above are in the screen already: report them even
-            // when the answers cannot be written.
-            if let Err(e) = self.flush() {
-                log::warn!("cannot answer a terminal query: {e}");
-            }
-        }
+        self.answer_queries();
         Ok(ReadOutcome {
             bytes: total,
             eof: self.eof,
         })
+    }
+
+    /// Feeds `bytes` to the screen as if the child had written them, and
+    /// writes the answers of the terminal to the PTY. For tests and the
+    /// automation interface.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.screen.feed(bytes);
+        self.answer_queries();
+    }
+
+    /// Writes the answers that the screen collected (DSR, DA and similar)
+    /// to the PTY.
+    fn answer_queries(&mut self) {
+        let replies = self.screen.take_replies();
+        if !replies.is_empty() && !self.eof {
+            self.queue(&replies);
+            // The bytes are in the screen already: go on even when the
+            // answers cannot be written.
+            if let Err(e) = self.flush() {
+                log::warn!("cannot answer a terminal query: {e}");
+            }
+        }
     }
 
     /// Queues input for the child (keys, paste) and tries to write it
