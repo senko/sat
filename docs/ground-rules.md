@@ -141,3 +141,16 @@ repository. Read them before you start work. The product requirements
   progress reports, notifications and similar), mapped to a few states.
   sat does not map one program's behaviour (Claude Code) one to one. The
   owner chooses the supported signals and states after the survey.
+- After the survey ([m3-survey.md](m3-survey.md)), the owner chose:
+  - Four states, in this priority order: needs you (bell, notification,
+    a program that reports it is blocked), error, done, working. As in
+    kitty and iTerm2.
+  - Output means working: a shell that printed output in the last few
+    seconds is working. No separate mark for unseen output.
+  - A command that ends in a hidden shell (the shell is back in the
+    foreground) is done, without shell setup (no OSC 133 injection).
+  - sat never shows desktop notifications.
+- The M3 works list is confirmed (docs/roadmap.md).
+- An agent records the Claude Code fixture: it runs the owner's installed
+  Claude Code once with the owner's login, in a scratch directory under
+  `tmp/`, with a few short prompts.

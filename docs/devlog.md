@@ -3,6 +3,31 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M3 survey, plan and works list
+
+Two read-only research agents (Claude Code; other terminals and agent
+CLIs) and a read of the libghostty-vt 1.0.2 headers. Record:
+[m3-survey.md](m3-survey.md).
+
+- libghostty-vt already reports bell, notifications (OSC 9, OSC 777),
+  progress (OSC 9;4), program status (OSC 7501) and shell marks
+  (OSC 133). OSC 7501 (Mitchell Hashimoto's proposal of 2026-10) has the
+  states that the owner asked for; Claude Code, Codex CLI, OpenCode,
+  Crush and Copilot CLI send it once the terminal answers its query,
+  and libghostty-vt answers once sat registers the callback.
+- Claude Code sends no progress in sat (it checks `TERM_PROGRAM`) and
+  its notifications come 6 s or 60 s late, so OSC 7501 is its useful
+  signal.
+- The owner chose four states (needs you, error, done, working), output
+  as working, done for a command that ends in a hidden shell (from the
+  foreground process, no shell setup), and no desktop notifications
+  ever. The backlog item for a GNOME notification is removed.
+- The M3 works list is confirmed. T3 is now "Activity states" in
+  targets.md. An agent records the Claude Code fixture with the owner's
+  login (owner's choice).
+
+Next: M3 feature 1, activity tracking in `sat-term`.
+
 ## 2026-12-08: M2 accepted
 
 - The owner did the owner checks on the desktop: "this works". T2 is

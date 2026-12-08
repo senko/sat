@@ -272,15 +272,90 @@ similar), mapped to a few states. Claude Code is the main use, but sat
 does not map Claude Code's behaviour one to one. The owner chooses the
 supported signals and states after the survey.
 
-Survey: the signals that Claude Code sends while it works and when it
-waits for the user, and which settings and environment variables
-(`TERM`, `TERM_PROGRAM`) change them; the signals that other terminals
-(Ghostty, kitty, WezTerm, iTerm2, Windows Terminal, VTE, Konsole, tmux)
-and other agent CLIs support, and what the terminals show for them; what
-libghostty-vt 1.0.2 reports to sat (bell, title, OSC 9 and OSC 777
-notifications, OSC 9;4 progress, OSC 7501 program status, OSC 133
-semantic prompts). A recording of a real Claude Code session becomes a
-fixture.
+### Survey (done, 2026-12-08)
+
+Record: [m3-survey.md](m3-survey.md); the owner's choices are in the
+ground rules ("Decisions for M3").
+
+- libghostty-vt 1.0.2 reports bell, title, OSC 9 and OSC 777
+  notifications, OSC 9;4 progress, OSC 7501 program status and OSC 133
+  shell marks. It answers the OSC 7501 support query once sat registers
+  the program status callback. It drops kitty's OSC 99.
+- Claude Code (2.1.295 and later) reports working, blocked (waiting for a
+  permission or an answer) and done with OSC 7501 when the terminal
+  answers the query; nothing to configure. It sends no OSC 9;4 in sat
+  (it checks `TERM_PROGRAM` for Ghostty, iTerm2, ConEmu). Its own
+  notifications come late (6 s after a permission prompt, 60 s after the
+  end of a turn). Codex CLI, OpenCode, Crush and Copilot CLI also send
+  OSC 7501; cargo, systemd and dnf5 send OSC 9;4.
+- Programs that notify only when unfocused (Codex CLI, Gemini CLI,
+  OpenCode, Crush) need a focus-out report (DEC mode 1004) in hidden
+  shells.
+
+### Plan (ordered)
+
+1. Activity tracking in `sat-term` (no GTK): register the program status
+   callback (this answers the OSC 7501 query); keep the program status
+   records by the rules of the spec (a report replaces its record, a
+   clear removes a subtree, at most 256 records, working and blocked end
+   when the program exits); the last progress report and its age; the
+   time of the last output; the end of a foreground program (the shell
+   is back in front and stays there for 1 s). One function gives the
+   state of a shell at a given time; tests use a fake clock. Hostile
+   OSC 7501 and OSC 9;4 cases in the hostile-input set.
+2. Row states in `sat`: the state colour on the rows of hidden shells,
+   marks that stay until the shell is shown, timers for the live states,
+   focus-out for hidden shells, an automation method that returns the
+   state of a shell; GUI tests for each works item.
+3. A recording of a real Claude Code session (interactive: a prompt that
+   needs a permission, the answer, the end of the turn) with a recorder
+   that answers the terminal queries as sat does; a fixture test that
+   replays it in a hidden shell and checks the states.
+4. Exit test, maintenance pass.
+
+### Works list (confirmed by the owner, 2026-12-08)
+
+1. The row of a shell that is not visible shows one of four states as a
+   colour, the first that applies:
+   - **Needs you** (orange): a bell; a notification (OSC 9 or OSC 777);
+     a program reports that it is blocked (OSC 7501: it waits for a
+     permission, an answer or a login).
+   - **Error** (red): a program reports an error (OSC 7501) or failed
+     progress (OSC 9;4 state 2).
+   - **Done** (green): a program reports done (OSC 7501); a program that
+     ran in the shell ends and the shell is back at its prompt for 1 s.
+   - **Working** (blue): a program reports working (OSC 7501) or
+     progress (OSC 9;4 states 1, 3 and 4); the shell printed output in
+     the last 5 seconds.
+   Without any of these, the row has no colour. The colours are
+   libadwaita's named colours, so they follow the light and dark style.
+   The look: **owner check**.
+2. A bell, a notification, an error and done stay until the shell is
+   shown; showing it clears them. A blocked or working report, progress
+   and output are live: they end when the program reports another state,
+   removes its progress, sends no progress update for 15 s, prints
+   nothing for 5 s, or exits (the shell is back in front).
+3. The visible shell's row shows no state colour (it is highlighted).
+   Events that happen while a shell is visible leave no mark when the
+   user switches away; a live state (working, blocked) shows as soon as
+   the shell is hidden.
+4. Claude Code in a hidden shell, with no settings: working while it
+   works, needs you while it waits for a permission or an answer, done
+   when the turn ends. A recording of a real session is a fixture and a
+   test checks this sequence. Claude Code on the desktop: **owner
+   check**. Note: Claude Code sends its own notification 60 s after a
+   turn ends, so a done row turns to needs you then (Claude Code's
+   setting `preferredNotifChannel = notifications_disabled` stops that).
+5. Hidden shells get a focus-out report (DEC mode 1004) and the visible
+   shell gets a focus-in report, so that programs that notify only when
+   unfocused (Codex CLI, Gemini CLI) do so in hidden shells.
+6. sat shows no desktop notifications (owner decision); notifications
+   only colour the row.
+7. Hostile OSC 7501 and OSC 9;4 sequences (bad fields, long text, many
+   records) cause no panic and do not affect other shells; the
+   hostile-input set passes.
+8. The M1 and M2 works lists still hold, including the throughput and
+   hidden-flood limits.
 
 ## Backlog
 
@@ -288,8 +363,6 @@ fixture.
   (product requirement 10; the owner decides which).
 - `theme = <name>` that reads Ghostty's theme files
   (`/usr/share/ghostty/themes`).
-- A GNOME notification when a hidden shell needs attention and the window
-  does not have focus.
 - Links: OSC 8 hyperlinks and Ctrl+click on URLs.
 - Reload the config file without a restart.
 - Config: color names and `#rgb`; cursor blinking; a notice in the UI for
@@ -311,8 +384,7 @@ fixture.
   name; the last rename wins). Revisit if sat gets several windows or
   instances.
 - GUI: turn the OSC 7 URI into a path (percent-decoding, host check); remove
-  bidi and invisible control characters from titles and notifications
-  before showing them.
+  bidi and invisible control characters from titles before showing them.
 - `Session` has no kill helper: a child that ignores SIGHUP stays a zombie
   until sat exits, unless the GUI's child watch reaps it.
 - Effects not registered yet: color scheme query, kitty graphics.
