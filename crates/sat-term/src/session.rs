@@ -336,6 +336,11 @@ impl Session {
             return Err(Error::InputBufferFull);
         }
         self.screen.scroll_to_bottom();
+        // The user typed: the selection goes away (the one place for keys
+        // and committed text; pastes do the same in `paste`).
+        if !data.is_empty() {
+            self.screen.clear_selection();
+        }
         self.queue(data);
         self.flush()
     }
@@ -387,6 +392,7 @@ impl Session {
             return Err(Error::InputBufferFull);
         }
         self.screen.scroll_to_bottom();
+        self.screen.clear_selection();
         self.deferred.extend(encoded);
         self.flush()
     }

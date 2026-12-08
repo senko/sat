@@ -51,3 +51,41 @@ with OSC 52.
   while dragging past the edge, Shift+click and rectangle selection.
 - Real mouse input, the double and triple click timing, and PRIMARY and
   CLIPBOARD between applications are owner checks.
+
+## Addendum (2026-12-08): when the selection clears
+
+Owner decision (ground rules): the selection clears when the user types
+and when output changes the selected cells. It stays after a copy and
+when output goes to other cells.
+
+- **Typing:** `Session::write_input` (keys and committed input-method
+  text that send bytes) and `Session::paste` (Ctrl+Shift+V, the middle
+  button; not an empty paste) clear the selection. Modifier keys alone,
+  key releases, composing keys, focus reports, replies to terminal
+  queries, sat's own shortcuts, copy and scrolling do not reach these
+  functions and keep it.
+- **Output:** libghostty-vt does not clear a selection when its cells are
+  overwritten. `Screen::feed` checks after each write, in two bounded
+  steps. First a gate: only the active area can change, so sat reads the
+  engine's dirty flag of the active rows that the selection covers (at
+  most one screen height). The flag is conservative (it is also set when
+  the cursor leaves a row and when a write stores the same characters),
+  so a dirty row leads to the second step: the selected text is compared
+  with a hash taken when the selection was made. Only text counts; a
+  change of colors alone keeps the selection. A selection of more than
+  500 rows has no hash, and a dirty selected row clears it. When a
+  selection is made, the dirty flags that are still set go to the render
+  state (which keeps them for the next frame), so older output does not
+  clear the new selection.
+- Clearing the highlight does not change PRIMARY or CLIPBOARD.
+- This changes point 1: sat now keeps one value of its own, the hash of
+  the selected text (`Screen::selection_digest`). The selection itself is
+  still libghostty-vt's.
+- Limits: a program that rewrites the same text keeps the selection. A
+  selection of more than 500 rows that reaches the active area clears on
+  the first output that makes one of its rows dirty, even when the text
+  stays the same. A resize or a pruned scrollback can change the selected
+  text without output; the next dirty row then clears the selection.
+- A wheel turn in the alternate screen that sat sends as arrow keys
+  (`less` without mouse reporting) counts as typing and clears the
+  selection. The program redraws the screen anyway.

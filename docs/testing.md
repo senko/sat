@@ -136,6 +136,8 @@ and reads the selection with `SelectionText`; content comes from
 line length (line mode hands a partial last line to the reader only at
 end of file). Bash turns on bracketed paste at its prompt, so tests that
 paste into a command wait until the command runs. Golden: `selection`.
+The selection-clearing tests type, paste and feed output after a drag and
+check `SelectionText`, and that PRIMARY and CLIPBOARD did not change.
 
 ## Font size tests
 

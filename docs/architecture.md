@@ -76,6 +76,11 @@ without a display (ground rules, requirement 14).
   columns. `Screen::encode_paste` encodes pasted text (bracketed with mode
   2004; control bytes become spaces); `Session::paste` queues it in 1 MiB
   chunks. OSC 52 writes become `Event::ClipboardWrite`; reads are denied.
+  The selection clears in three places (ADR 0011 addendum):
+  `Session::write_input` and `Session::paste` (the user typed), and
+  `Screen::feed` when output changed the selected text
+  (`selection_touched_by_output`: dirty flags of the selected active
+  rows, then a hash of the selected text).
 - `input`: `KeyEvent` in libghostty-vt's key model. `Screen::encode_key`
   encodes it with the options of the terminal's current modes;
   `Screen::encode_focus` encodes focus reports (mode 1004);

@@ -418,3 +418,79 @@ fn drop_hangs_up_the_child() {
     let ready = poll(&mut fds, Some(&spec)).expect("poll");
     assert_eq!(ready, 1, "bash did not exit after the PTY was closed");
 }
+
+/// A session with a program that only sleeps (the tests feed its screen
+/// directly) and a selection on the first row.
+fn session_with_selection() -> Session {
+    let mut session = Session::spawn(SessionOptions {
+        program: Some("/bin/sleep".into()),
+        args: vec!["30".into()],
+        cols: 20,
+        rows: 5,
+        cell_px: (10, 20),
+        ..SessionOptions::default()
+    })
+    .expect("start sleep");
+    session.feed(b"hello world\r\nsecond");
+    let at = |x: f64| sat_term::Pointer { x, y: 10.0 };
+    let screen = session.screen_mut();
+    screen
+        .selection_press(at(5.0), Duration::from_secs(1))
+        .expect("press");
+    screen.selection_drag(at(78.0)).expect("drag");
+    screen.selection_release(at(78.0)).expect("release");
+    assert_eq!(
+        screen.selected_text().expect("text").as_deref(),
+        Some("hello wo")
+    );
+    session
+}
+
+fn selected(session: &Session) -> bool {
+    session.screen().has_selection()
+}
+
+#[test]
+fn typing_clears_the_selection() {
+    use sat_term::{Key, KeyEvent};
+    let mut session = session_with_selection();
+    let mut key = KeyEvent::press(Key::A);
+    key.text = Some("a".into());
+    session.send_key(&key).expect("send");
+    assert!(!selected(&session));
+}
+
+#[test]
+fn input_that_the_program_does_not_get_keeps_the_selection() {
+    use sat_term::{Action, Key, KeyEvent};
+    let mut session = session_with_selection();
+    // A modifier key alone (legacy encoding: no bytes), a release, a key of
+    // a composition, a focus report and a reply to a terminal query.
+    session
+        .send_key(&KeyEvent::press(Key::ShiftLeft))
+        .expect("modifier");
+    let mut release = KeyEvent::press(Key::A);
+    release.action = Action::Release;
+    session.send_key(&release).expect("release");
+    let mut composing = KeyEvent::press(Key::A);
+    composing.composing = true;
+    session.send_key(&composing).expect("composing");
+    session.send_focus(true).expect("focus");
+    session.feed(b"\x1b[5n");
+    session.write_input(b"").expect("empty input");
+    assert!(selected(&session));
+}
+
+#[test]
+fn committed_text_and_paste_clear_the_selection() {
+    let mut session = session_with_selection();
+    session.write_input("é".as_bytes()).expect("text");
+    assert!(!selected(&session));
+    let mut session = session_with_selection();
+    session.paste("pasted").expect("paste");
+    assert!(!selected(&session));
+    // A paste of nothing does not count as typing.
+    let mut session = session_with_selection();
+    session.paste("").expect("empty paste");
+    assert!(selected(&session));
+}

@@ -17,15 +17,21 @@
 //! The selected text ([`Screen::selected_text`]) is plain text; soft-wrapped
 //! rows are joined, and trailing blanks of each line are trimmed.
 
-use std::time::Duration;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    time::Duration,
+};
 
 use libghostty_vt::{
     fmt::{Format, Formatter},
-    point::{Coordinate, Point},
+    point::{Coordinate, Point, Space},
     selection::gesture::{DragEvent, Geometry, PressEvent, ReleaseEvent},
 };
 
 use crate::{Error, Screen};
+
+/// The longest selection, in rows, whose text is compared after output.
+const DIGEST_MAX_ROWS: u32 = 500;
 
 /// The longest time between two clicks that count as a double or triple
 /// click.
@@ -100,6 +106,7 @@ impl Screen {
             .set_repeat_interval(REPEAT_INTERVAL)?;
         let selection = event.apply(&mut self.gesture, &self.terminal, grid_ref)?;
         self.terminal.set_selection(selection)?;
+        self.selection_changed();
         Ok(())
     }
 
@@ -117,6 +124,7 @@ impl Screen {
         let selection = event.apply(&mut self.gesture, &self.terminal, grid_ref, at.geometry)?;
         if let Some(selection) = selection {
             self.terminal.set_selection(Some(selection))?;
+            self.selection_changed();
         }
         Ok(())
     }
@@ -134,9 +142,94 @@ impl Screen {
     /// Removes the selection and cancels a click sequence in progress.
     pub fn clear_selection(&mut self) {
         self.gesture.reset(&self.terminal);
+        self.selection_digest = None;
         if let Err(e) = self.terminal.set_selection(None) {
             log::debug!("cannot clear the selection: {e}");
         }
+    }
+
+    /// Tells whether the output that [`Screen::feed`] just processed changed
+    /// the selected text.
+    ///
+    /// Two steps, both bounded however long the selection is:
+    ///
+    /// 1. Gate. Only the active area can change (scrollback rows are
+    ///    read-only for the engine), so the check reads the engine's dirty
+    ///    flag of the active rows that the selection covers: at most one
+    ///    screen height of rows. No dirty row, no change. The flag is
+    ///    conservative: libghostty-vt also sets it when the cursor leaves a
+    ///    row and when a write stores the same characters. The render
+    ///    state consumes the flags, so this runs after every feed, and
+    ///    [`Screen::selection_changed`] consumes stale ones when a
+    ///    selection starts.
+    /// 2. Compare. With a dirty row, the selected text is compared with the
+    ///    digest that was taken when the selection was made. A selection of
+    ///    more than [`DIGEST_MAX_ROWS`] rows has no digest (formatting it
+    ///    at every dirty feed would cost too much); then a dirty row counts
+    ///    as a change. Only the text counts: a change of colors alone does
+    ///    not.
+    pub(crate) fn selection_touched_by_output(&self) -> bool {
+        let Ok(Some(selection)) = self.terminal.selection() else {
+            return false;
+        };
+        let active = |end: libghostty_vt::grid_ref::GridRef<'_>| {
+            self.terminal
+                .point_from_grid_ref(end, Space::Active)
+                .ok()
+                .flatten()
+        };
+        let rows = u32::from(self.rows());
+        // An end in the scrollback lies above the active area.
+        let (top, bottom) = match (active(selection.start()), active(selection.end())) {
+            (Some(a), Some(b)) => (a.y.min(b.y), a.y.max(b.y)),
+            (Some(a), None) | (None, Some(a)) => (0, a.y),
+            (None, None) => return false,
+        };
+        let dirty = (top..=bottom.min(rows.saturating_sub(1))).any(|y| {
+            self.terminal
+                .grid_ref(Point::Active(Coordinate { x: 0, y }))
+                .and_then(|r| r.row())
+                .and_then(libghostty_vt::screen::Row::is_dirty)
+                // When the flag cannot be read, assume the worst.
+                .unwrap_or(true)
+        });
+        if !dirty {
+            return false;
+        }
+        match (self.selection_digest, self.digest_of_selection()) {
+            (Some(before), Some(now)) => before != now,
+            _ => true,
+        }
+    }
+
+    /// A digest of the selected text; `None` for a selection of more than
+    /// [`DIGEST_MAX_ROWS`] rows or when the text cannot be read.
+    fn digest_of_selection(&self) -> Option<u64> {
+        let selection = self.terminal.selection().ok()??;
+        let screen_y = |end: libghostty_vt::grid_ref::GridRef<'_>| {
+            self.terminal
+                .point_from_grid_ref(end, Space::Screen)
+                .ok()
+                .flatten()
+                .map(|c| c.y)
+        };
+        let (a, b) = (screen_y(selection.start())?, screen_y(selection.end())?);
+        if a.abs_diff(b) >= DIGEST_MAX_ROWS {
+            return None;
+        }
+        let text = self.selected_text().ok()??;
+        let mut hasher = DefaultHasher::new();
+        text.hash(&mut hasher);
+        Some(hasher.finish())
+    }
+
+    /// Called after the selection was set: takes the digest of its text and
+    /// hands the engine's dirty flags that are still set (they belong to
+    /// output that came before) to the render state, which keeps them for
+    /// the next frame.
+    fn selection_changed(&mut self) {
+        self.consume_dirty();
+        self.selection_digest = self.digest_of_selection();
     }
 
     /// True while a selection exists.
@@ -164,6 +257,8 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
     use crate::frame::Frame;
 
@@ -296,6 +391,186 @@ mod tests {
             screen.selected_text().unwrap().as_deref(),
             Some("0123456789abcdefghij")
         );
+    }
+
+    /// Selects the first row from column 2 to 7 ("llo wo").
+    fn select_llo_wo(screen: &mut Screen) {
+        drag(screen, at(2, 0, 0.2), at(7, 0, 0.8));
+        assert_eq!(screen.selected_text().unwrap().as_deref(), Some("llo wo"));
+    }
+
+    #[test]
+    fn output_on_other_rows_keeps_the_selection() {
+        let mut screen = screen();
+        screen.feed(b"hello world\r\nsecond line");
+        select_llo_wo(&mut screen);
+        screen.feed(b"\x1b[4;1Hbelow\x1b[2;1Hsecond");
+        assert_eq!(screen.selected_text().unwrap().as_deref(), Some("llo wo"));
+    }
+
+    #[test]
+    fn output_that_overwrites_a_selected_cell_clears_the_selection() {
+        let mut screen = screen();
+        screen.feed(b"hello world");
+        select_llo_wo(&mut screen);
+        screen.feed(b"\x1b[1;4HX");
+        assert!(!screen.has_selection());
+        assert_eq!(screen.selected_text().unwrap(), None);
+    }
+
+    #[test]
+    fn erasing_selected_cells_clears_the_selection() {
+        let mut screen = screen();
+        screen.feed(b"hello world");
+        select_llo_wo(&mut screen);
+        screen.feed(b"\x1b[1;1H\x1b[K");
+        assert!(!screen.has_selection());
+    }
+
+    #[test]
+    fn dirty_flags_from_before_the_selection_do_not_clear_it() {
+        let mut screen = screen();
+        // Written, never drawn: the row is dirty when the selection starts.
+        screen.feed(b"hello world");
+        select_llo_wo(&mut screen);
+        screen.feed(b"\x1b[3;1Hother");
+        assert!(screen.has_selection());
+    }
+
+    #[test]
+    fn scrolling_keeps_the_selection() {
+        let mut screen = screen();
+        screen.feed(b"keep this\r\nline 2\r\nline 3\r\nline 4\r\nline 5");
+        drag(&mut screen, at(0, 0, 0.2), at(8, 0, 0.8));
+        // Output scrolls the selected row into the scrollback.
+        for _ in 0..3 {
+            screen.feed(b"\r\nmore");
+            assert_eq!(
+                screen.selected_text().unwrap().as_deref(),
+                Some("keep this")
+            );
+        }
+        // Scrolling the viewport changes no cells.
+        screen.scroll_to_top();
+        screen.scroll_to_bottom();
+        screen.scroll_rows(-1);
+        assert!(screen.has_selection());
+    }
+
+    #[test]
+    fn a_selection_in_the_scrollback_survives_output_at_the_bottom() {
+        let mut screen = screen();
+        for i in 0..30 {
+            screen.feed(format!("row {i}\r\n").as_bytes());
+        }
+        screen.scroll_to_top();
+        drag(&mut screen, at(0, 0, 0.2), at(4, 1, 0.8));
+        let text = screen.selected_text().unwrap();
+        assert_eq!(text.as_deref(), Some("row 0\nrow 1"));
+        screen.feed(b"more\r\nmore\x1b[1;1Hover the top of the screen");
+        assert!(screen.has_selection());
+    }
+
+    #[test]
+    fn a_selection_that_reaches_into_the_screen_is_cleared_by_output_there() {
+        let mut screen = screen();
+        for i in 0..8 {
+            screen.feed(format!("row {i}\r\n").as_bytes());
+        }
+        screen.scroll_to_top();
+        drag(&mut screen, at(0, 0, 0.2), at(4, 4, 0.8));
+        screen.scroll_to_bottom();
+        screen.feed(b"\x1b[1;1Hx");
+        assert!(!screen.has_selection());
+    }
+
+    #[test]
+    fn output_on_a_selected_row_outside_the_selected_cells_keeps_the_selection() {
+        let mut screen = screen();
+        screen.feed(b"hello world");
+        select_llo_wo(&mut screen);
+        // Same characters again, and text after the selected cells; the
+        // cursor moves away from the row.
+        screen.feed(b"\x1b[1;3Hllo wo\x1b[1;12H!\x1b[4;1H");
+        assert_eq!(screen.selected_text().unwrap().as_deref(), Some("llo wo"));
+    }
+
+    #[test]
+    fn output_that_scrolls_a_long_selection_without_changing_it_keeps_it() {
+        let mut screen = Screen::new(80, 24).unwrap();
+        screen.resize(80, 24, 10, 20).unwrap();
+        let mut text = String::new();
+        for i in 0..300 {
+            let _ = write!(text, "line {i}\r\n");
+        }
+        screen.feed(text.as_bytes());
+        // From line 100 (in the scrollback) to row 20 of the screen: about
+        // 200 rows, so the selection has a digest.
+        screen.scroll_to_top();
+        screen.scroll_rows(100);
+        screen.selection_press(at(0, 0, 0.2), at_time(0)).unwrap();
+        screen.scroll_to_bottom();
+        screen.selection_drag(at(79, 20, 0.8)).unwrap();
+        assert!(screen.selection_digest.is_some());
+        let before = screen.selected_text().unwrap();
+        // The cursor visits a selected row (which makes it dirty), then
+        // output on the last row scrolls the selection up.
+        for _ in 0..5 {
+            screen.feed(b"\x1b[5;1H\x1b[24;1Hmore\r\n");
+            assert_eq!(screen.selected_text().unwrap(), before);
+        }
+    }
+
+    /// A screen with `lines` lines of scrollback and a selection from the
+    /// first line to the last row of the screen (`to_screen`) or to a row
+    /// that is 600 lines down in the scrollback.
+    fn huge_selection(lines: usize, to_screen: bool) -> Screen {
+        let mut screen = Screen::new(80, 24).unwrap();
+        screen.resize(80, 24, 10, 20).unwrap();
+        for chunk in 0..lines / 1000 {
+            let mut text = String::new();
+            for i in 0..1000 {
+                let _ = write!(text, "line {}\r\n", chunk * 1000 + i);
+            }
+            screen.feed(text.as_bytes());
+        }
+        screen.scroll_to_top();
+        screen.selection_press(at(0, 0, 0.2), at_time(0)).unwrap();
+        if to_screen {
+            screen.scroll_to_bottom();
+        } else {
+            screen.scroll_rows(600);
+        }
+        screen
+            .selection_drag(Pointer { x: 790.0, y: 470.0 })
+            .unwrap();
+        screen
+    }
+
+    #[test]
+    fn a_huge_selection_has_no_digest_and_a_dirty_row_clears_it() {
+        let mut screen = huge_selection(3000, true);
+        assert!(screen.has_selection());
+        assert_eq!(screen.selection_digest, None);
+        // Output that scrolls, and output that touches no selected row (the
+        // selection ends at the last row, so any write is on one).
+        screen.feed(b"x\r\nx\r\n");
+        assert!(!screen.has_selection());
+    }
+
+    #[test]
+    fn a_huge_selection_in_the_scrollback_costs_little_per_feed() {
+        let mut screen = huge_selection(100_000, false);
+        assert!(screen.has_selection());
+        // The check looks at the active area only. The output also prunes
+        // the scrollback, which shortens the selection but does not clear it.
+        let start = std::time::Instant::now();
+        for _ in 0..20_000 {
+            screen.feed(b"x\r\n");
+        }
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(5), "{took:?}");
+        assert!(screen.has_selection());
     }
 
     #[test]

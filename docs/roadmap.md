@@ -178,9 +178,6 @@ needs attention (bell or notification; stays until the tab is shown).
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys
   with Num lock off (KP_Insert and similar).
-- Selection: clear it when the user types and when output changes the
-  selected cells (owner decision 2026-12-08; next, before the exit
-  test).
 - T4 (full-screen programs): mouse reporting, cursor shapes.
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
@@ -191,8 +188,10 @@ needs attention (bell or notification; stays until the tab is shown).
   until sat exits, unless the GUI's child watch reaps it.
 - Effects not registered yet: color scheme query, kitty graphics.
 - Selection: autoscroll while dragging past the top or bottom edge;
-  Shift+click to extend; rectangle selection; whether typing clears the
-  selection; a setting for OSC 52 (ask, deny writes); a timeout for the
+  Shift+click to extend; rectangle selection; whether output that changes
+  only the colors of selected cells should clear the selection (now it
+  stays); a
+  setting for OSC 52 (ask, deny writes); a timeout for the
   clipboard read; a paste over 64 MiB is refused with only a log line
   (show it in the UI).
 - When the shell cannot start, the window shows no message (M1 has the

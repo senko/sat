@@ -355,6 +355,85 @@ fn osc_52_read_gets_no_clipboard_content() {
     assert_eq!(sat.clipboard_text("clipboard"), secret);
 }
 
+/// Selects "world" on the first row of `TEXT`.
+fn select_world(sat: &Sat) {
+    sat.mouse_drag(SHELL, (6, 0), (10, 0));
+    assert_eq!(sat.selection_text(SHELL), "world");
+}
+
+#[test]
+fn typing_clears_the_selection_but_not_the_primary_selection() {
+    let sat = show("c-type-clears", TEXT);
+    select_world(&sat);
+    sat.send_keys(SHELL, &["a"]);
+    assert_eq!(sat.selection_text(SHELL), "");
+    // The highlight went; PRIMARY and CLIPBOARD are as they were.
+    assert_eq!(sat.clipboard_text("primary"), "world");
+    assert_eq!(sat.clipboard_text("clipboard"), "");
+    // Committed text counts as typing too.
+    select_world(&sat);
+    sat.send_text(SHELL, "b");
+    assert_eq!(sat.selection_text(SHELL), "");
+}
+
+#[test]
+fn keys_that_send_nothing_and_shortcuts_keep_the_selection() {
+    let sat = show("c-keep-keys", TEXT);
+    select_world(&sat);
+    // A modifier alone, the copy shortcut, scrolling and font size keys.
+    sat.send_keys(SHELL, &["Shift_L"]);
+    assert_eq!(sat.selection_text(SHELL), "world");
+    sat.send_keys(SHELL, &["<Control><Shift>c"]);
+    assert_eq!(sat.selection_text(SHELL), "world");
+    assert_eq!(sat.clipboard_text("clipboard"), "world");
+    sat.send_keys(SHELL, &["<Shift>Page_Up"]);
+    assert_eq!(sat.selection_text(SHELL), "world");
+    sat.send_keys(SHELL, &["<Control>plus"]);
+    sat.send_keys(SHELL, &["<Control>0"]);
+    assert_eq!(sat.selection_text(SHELL), "world");
+}
+
+#[test]
+fn output_elsewhere_keeps_the_selection() {
+    let sat = show("c-keep-output", TEXT);
+    select_world(&sat);
+    // Another row, and the cursor moves around.
+    sat.feed_output(SHELL, b"\x1b[10;1Hbelow\x1b[4;1H");
+    assert_eq!(sat.selection_text(SHELL), "world");
+    // The same row, outside the selected cells.
+    sat.feed_output(SHELL, b"\x1b[1;1HHELLO\x1b[1;40Hend");
+    assert_eq!(sat.selection_text(SHELL), "world");
+}
+
+#[test]
+fn output_that_overwrites_selected_cells_clears_the_selection() {
+    let sat = show("c-output-clears", TEXT);
+    select_world(&sat);
+    sat.feed_output(SHELL, b"\x1b[1;9HXY");
+    assert_eq!(sat.selection_text(SHELL), "");
+    assert_eq!(sat.clipboard_text("primary"), "world");
+}
+
+#[test]
+fn a_paste_clears_the_selection() {
+    let sat = start_cat("c-paste-clears");
+    sat.feed_output(SHELL, format!("{CLEAR}sel-text\r\n").as_bytes());
+    sat.mouse_drag(SHELL, (0, 0), (7, 0));
+    assert_eq!(sat.selection_text(SHELL), "sel-text");
+    sat.set_clipboard_text("clipboard", "from-clipboard");
+    sat.send_keys(SHELL, &["<Control><Shift>v"]);
+    // The paste is asynchronous: wait for what `cat` printed.
+    sat.expect_text(SHELL, "from-clipboard", WAIT);
+    assert_eq!(sat.selection_text(SHELL), "");
+    // The middle button too.
+    sat.feed_output(SHELL, format!("{CLEAR}sel-text\r\n").as_bytes());
+    sat.mouse_drag(SHELL, (0, 0), (7, 0));
+    assert_eq!(sat.selection_text(SHELL), "sel-text");
+    sat.mouse_click(SHELL, 0, 5, 2, 1);
+    sat.expect_text(SHELL, "sel-text\nsel-text", WAIT);
+    assert_eq!(sat.selection_text(SHELL), "");
+}
+
 #[test]
 fn golden_selection() {
     let sat = Sat::start("c-golden");

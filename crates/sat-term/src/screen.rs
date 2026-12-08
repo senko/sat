@@ -372,6 +372,9 @@ pub struct Screen {
     reader: Reader,
     /// The state of the selection gesture (clicks, drags).
     pub(crate) gesture: Gesture<'static>,
+    /// The digest of the selected text when the selection was made (see
+    /// [`Screen::selection_touched_by_output`]).
+    pub(crate) selection_digest: Option<u64>,
 }
 
 impl Screen {
@@ -432,12 +435,25 @@ impl Screen {
             encoder: libghostty_vt::key::Encoder::new()?,
             reader: Reader::new()?,
             gesture: Gesture::new()?,
+            selection_digest: None,
         })
     }
 
     /// Processes output of the child process (text and control sequences).
+    ///
+    /// A selection whose cells the output wrote to is cleared
+    /// ([`Screen::selection_touched_by_output`]).
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        if self.selection_touched_by_output() {
+            self.clear_selection();
+        }
+    }
+
+    /// Moves the engine's dirty flags to the render state (which keeps them
+    /// for the next frame).
+    pub(crate) fn consume_dirty(&mut self) {
+        let _ = self.reader.changed(&self.terminal);
     }
 
     /// Changes the size in cells and the size of one cell in pixels

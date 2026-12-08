@@ -3,6 +3,31 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1, selection clearing
+
+- Owner decision after trying sat: the selection clears when the user
+  types (keys that send bytes, input-method text, pastes) and when output
+  changes the selected text. Copy, scrolling, modifier keys, sat's
+  shortcuts and output in other cells keep it. PRIMARY and CLIPBOARD do
+  not change. All in sat-term; the GUI needed no change (ADR 0011
+  addendum).
+- libghostty-vt has no check for this. After each write sat reads the
+  engine's dirty flags of the selected rows in the active area (at most
+  one screen height), and only for a dirty row compares a hash of the
+  selected text (selections up to 500 rows; a longer one clears on a
+  dirty row). Cost in a unit test with a selection over 100,000 lines of
+  scrollback: about 70 ns per write.
+- Tests: 13 in sat-term, 5 GUI tests in `clipboard.rs`; the selection
+  golden is unchanged.
+- Review (clean context): no bugs. It checked about 20 control sequences
+  (erase, insert, delete, scroll regions, wide characters, reset, the
+  alternate screen, resize) and confirmed that the frame still redraws
+  every changed row. Added from it: a test that output that scrolls a
+  200-row selection without changing its text keeps the selection (it
+  fails when the hash comparison is removed), and the limits in the ADR
+  addendum.
+- Next: M1 exit test (plan item 11) and the maintenance pass.
+
 ## 2026-12-08: M1 features 9 and 10, font size keys and install
 
 - Font size keys (works item 7): Ctrl+= / Ctrl++ / KP_Add larger, Ctrl+-
