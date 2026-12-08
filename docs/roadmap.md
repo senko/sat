@@ -144,7 +144,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 15. `just install` installs sat so that it starts from the GNOME
     application overview.
 
-## M2: T2, projects sidebar (next)
+## M2: T2, projects sidebar (done, accepted by the owner 2026-12-08)
 
 Scope: product requirements 2, 3, 4, 5, 7 and 9, the decisions of
 2026-12-07 and the M2 decisions in the ground rules.
@@ -192,7 +192,8 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
 5. (done) Project edit dialog: name and start directory (entry and folder
    chooser), Save and Cancel, Delete with confirmation; generic automation
    methods that set text in and click named widgets.
-6. Exit test, maintenance pass.
+6. (done) Exit test, maintenance pass. Results in the devlog
+   (2026-12-08, "M2 exit test" and "M2 maintenance pass").
 
 ### Works list (confirmed by the owner, 2026-12-08)
 
@@ -263,15 +264,23 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
 16. The M1 works list still holds, except M1 item 11 ("the window closes
     when the shell exits"), which items 7 and 13 replace.
 
-## M3: T3, Claude Code sessions (planned)
+## M3: T3, activity states (next)
 
-Survey first: record the output of a Claude Code session in sat once, and
-find the signals it sends while it works and when it waits for the user
-(bell, OSC 9 and OSC 777 notifications, OSC 9;4 progress, title changes),
-and which environment variables (`TERM`, `TERM_PROGRAM`) change them. The
-recording becomes a fixture. Proposal for the works list: a hidden tab has
-three states: idle, busy (recent output or active progress report) and
-needs attention (bell or notification; stays until the tab is shown).
+The owner's direction (2026-12-08): the row colours come from general
+terminal signals (bell, output, progress reports, notifications and
+similar), mapped to a few states. Claude Code is the main use, but sat
+does not map Claude Code's behaviour one to one. The owner chooses the
+supported signals and states after the survey.
+
+Survey: the signals that Claude Code sends while it works and when it
+waits for the user, and which settings and environment variables
+(`TERM`, `TERM_PROGRAM`) change them; the signals that other terminals
+(Ghostty, kitty, WezTerm, iTerm2, Windows Terminal, VTE, Konsole, tmux)
+and other agent CLIs support, and what the terminals show for them; what
+libghostty-vt 1.0.2 reports to sat (bell, title, OSC 9 and OSC 777
+notifications, OSC 9;4 progress, OSC 7501 program status, OSC 133
+semantic prompts). A recording of a real Claude Code session becomes a
+fixture.
 
 ## Backlog
 

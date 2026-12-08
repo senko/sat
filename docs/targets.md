@@ -8,6 +8,6 @@ target. Its works list (acceptance criteria) is in
 | ID | Target | Status |
 |----|--------|--------|
 | T1 | **Daily shell.** One terminal runs the owner's login shell (bash) and the everyday command-line tools (git, ls, cat, grep) correctly: text, colors, keyboard, scrollback, copy and paste, resizing, font size, config file. | Done (M1, accepted 2026-12-08) |
-| T2 | **Projects sidebar.** Projects with shells in the sidebar: create, edit, delete, reorder with drag and drop, saved and restored on restart, resizable sidebar. | Planned (M2) |
+| T2 | **Projects sidebar.** Projects with shells in the sidebar: create, edit, delete, reorder with drag and drop, saved and restored on restart, resizable sidebar. | Done (M2, accepted 2026-12-08) |
 | T3 | **Claude Code sessions.** Claude Code runs in sat shells, and the tab of a hidden shell shows when Claude Code is busy and when it needs attention. | Planned (M3) |
 | T4 | **Full-screen programs.** vim, less and htop work: alternate screen, mouse, cursor shapes. | Proposed, not confirmed |

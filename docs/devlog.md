@@ -3,6 +3,19 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M2 accepted
+
+- The owner did the owner checks on the desktop: "this works". T2 is
+  done; M2 is closed. The owner kept Ctrl+Shift+Q as the quit key and the
+  relaxed directory check of the edit dialog (ground rules).
+- M3 direction: activity colours from general terminal signals (bell,
+  output, progress, notifications), a few states, chosen by the owner
+  after a survey of Claude Code, other terminals and other agent CLIs.
+- Owner question: sat does not show kitty graphics (images).
+  libghostty-vt 1.0.2 parses the protocol and stores the images; the
+  renderer does not draw them (backlog).
+- Next: the M3 survey.
+
 ## 2026-12-08: M2 maintenance pass
 
 Two read-only reviewers (sat-core and sat-term; sat), one implementer for

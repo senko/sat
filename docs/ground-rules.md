@@ -129,3 +129,15 @@ repository. Read them before you start work. The product requirements
   goes to the program): sat asks for confirmation whenever at least one
   shell is open.
 - The M2 works list is confirmed (docs/roadmap.md).
+- M2 is accepted (T2 done). The owner kept two choices of the
+  implementation: the quit key is Ctrl+Shift+Q, and the edit dialog
+  saves a project whose stored directory no longer exists when the
+  directory field is unchanged (works item 5 asked for an existing
+  directory; ADR 0016).
+
+## Decisions for M3 (2026-12-08)
+
+- Activity colours come from general terminal signals (bell, output,
+  progress reports, notifications and similar), mapped to a few states.
+  sat does not map one program's behaviour (Claude Code) one to one. The
+  owner chooses the supported signals and states after the survey.
