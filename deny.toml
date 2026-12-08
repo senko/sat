@@ -1,0 +1,53 @@
+# cargo-deny configuration. See docs/adr/0004-dependency-policy.md.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "warn"
+
+[licenses]
+version = 2
+confidence-threshold = 0.9
+# The list is the policy, not the current set: no warning for unused entries.
+unused-allowed-license = "allow"
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+# The terminal engine is libghostty-vt (ground rules, requirement 4). Other
+# terminal emulation libraries are not allowed.
+deny = [
+    { crate = "alacritty_terminal", reason = "other terminal engine; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "vte", reason = "other VT parser; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "vt100", reason = "other terminal engine; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "wezterm-term", reason = "other terminal engine; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "termwiz", reason = "other terminal engine; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "vte4", reason = "GNOME VTE; sat uses libghostty-vt (ADR 0003)" },
+    { crate = "vte4-sys", reason = "GNOME VTE; sat uses libghostty-vt (ADR 0003)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The Rust bindings of libghostty-vt, pinned to a revision in Cargo.toml (ADR 0003).
+allow-git = ["https://github.com/uzaaft/libghostty-rs"]

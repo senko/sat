@@ -1,0 +1,34 @@
+# Third-party notices
+
+The sat binary contains or links the code below. Update this file in the
+same commit as a dependency change (ADR 0004). To check what libghostty-vt
+contains, list the symbol families of `libghostty-vt.a` with `nm` (in
+1.0.2: Highway `hwy`, simdutf, Wuffs, besides Ghostty's own code).
+
+## Linked statically
+
+| Component | Version | License | Notes |
+|-----------|---------|---------|-------|
+| [libghostty-vt](https://ghostty.org) | 1.0.2 | MIT | Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors. Built from the release tarball (ADR 0003). |
+| [Highway](https://github.com/google/highway) | as bundled in libghostty-vt 1.0.2 | Apache-2.0 OR BSD-3-Clause | SIMD library, compiled into libghostty-vt. |
+| [Wuffs](https://github.com/google/wuffs) | as bundled in libghostty-vt 1.0.2 | Apache-2.0 OR MIT | Image decoding for kitty graphics, compiled into libghostty-vt. |
+| [simdutf](https://github.com/simdutf/simdutf) | as bundled in libghostty-vt 1.0.2 (`pkg/simdutf/vendor`) | Apache-2.0 OR MIT | UTF-8 validation and conversion, compiled into libghostty-vt. |
+| [uucode](https://github.com/jacobsandlund/uucode) | 0.2.0 | MIT | Unicode data and functions, compiled into libghostty-vt. Contains data from the Unicode Character Database (Unicode-3.0). |
+| [libghostty-rs](https://github.com/uzaaft/libghostty-rs) | git `89a9fb1` | MIT OR Apache-2.0 | Rust bindings (`libghostty-vt`, `libghostty-vt-sys`). |
+| Rust crates from crates.io | see `Cargo.lock` | see `deny.toml` (permissive licenses only) | `cargo deny check licenses` lists them. |
+
+## Linked dynamically (system libraries)
+
+| Component | License |
+|-----------|---------|
+| GTK 4, GDK, GSK | LGPL-2.1-or-later |
+| GLib, GIO, GObject | LGPL-2.1-or-later |
+| Pango, Cairo, HarfBuzz, Graphene | LGPL-2.1-or-later / MIT (HarfBuzz) |
+| libadwaita | LGPL-2.1-or-later |
+
+## Build tools (not in the binary)
+
+| Component | Version | License |
+|-----------|---------|---------|
+| [Zig](https://ziglang.org) | 0.17.1 | MIT |
+| arocc, translate-c (Zig packages used by the libghostty-vt build) | as pinned by libghostty-vt 1.0.2 | MIT |

@@ -1,0 +1,22 @@
+[env]
+# Temporary files of rustc, the linker, build scripts and test binaries go
+# to tmp/ in the checkout (git-ignored), not to /tmp, which is in memory on
+# the development machine. `force` overrides a TMPDIR from the environment.
+TMPDIR = { value = "tmp", relative = true, force = true }
+
+# Build libghostty-vt from the pinned, pre-downloaded sources that deps/
+# links to (tools/fetch-deps.sh, `just deps`), with no network access
+# (ADR 0003).
+ZIG = { value = "deps/zig/zig", relative = true }
+GHOSTTY_SOURCE_DIR = { value = "deps/libghostty-vt", relative = true }
+GHOSTTY_ZIG_SYSTEM_DIR = { value = "deps/libghostty-vt-deps", relative = true }
+# The VT parser is slow in Zig's Debug mode; tests and dev builds use the
+# optimized library too.
+LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
+
+# Test binaries and `cargo run` get a memory limit (8G; SAT_MEMORY_MAX
+# changes it): a test that allocates without bound is killed alone. Do not
+# use `cargo run` for daily use of sat: its shells would get this limit and
+# the variables above. `just run` starts the binary directly.
+[target.'cfg(all())']
+runner = ".cargo/run-capped"

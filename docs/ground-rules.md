@@ -1,0 +1,97 @@
+# Ground rules
+
+These are the project owner's requirements. They apply to all work in this
+repository. Read them before you start work. The product requirements
+(what sat must do) are in [product.md](product.md).
+
+## Roles
+
+- The owner does not read or write code. The owner chooses the targets,
+  confirms what "works" means for each target (the works list), makes
+  scope and license decisions, approves each commit, and checks the result
+  at the end of each milestone.
+- Claude (the AI agent) designs the architecture and writes and maintains
+  all code, tests and docs. One orchestrator session plans, merges, writes
+  docs and commits. Typed sub-agents do the larger work (CLAUDE.md,
+  "Agents").
+- Do not depend on manual checks by the owner between milestones. Check
+  everything else automatically.
+
+## Requirements
+
+1. **Technology.** Rust, GTK 4 and libadwaita
+   ([ADR 0002](adr/0002-language-and-toolkit.md)). Other libraries are
+   allowed if they follow the dependency policy
+   ([ADR 0004](adr/0004-dependency-policy.md)).
+2. **Code quality.** The code must stay maintainable. Use tests, linters
+   (warnings fail the build) and other automated tools. Refactor when
+   necessary.
+3. **Goal.** A terminal that the owner uses every day. The targets (real use
+   cases) are the goal. Conformance suites (for example vttest) are tools,
+   not goals.
+4. **Scope boundary.** Terminal emulation (VT parsing, screen and scrollback
+   state, key and mouse encoding) comes from libghostty-vt
+   ([ADR 0003](adr/0003-terminal-engine.md)). Do not use other terminal
+   emulation libraries (VTE, alacritty_terminal, wezterm-term, vt100 and
+   similar); `deny.toml` bans them. General-purpose libraries (GTK, Pango,
+   serde and similar) are allowed. This repository builds the rest: PTY and
+   process handling, rendering, input handling, the UI, the config file and
+   the saved state.
+5. **License.** sat is MIT-licensed. Every dependency must be compatible
+   ([ADR 0004](adr/0004-dependency-policy.md)). Each exception gets its own
+   ADR and is a one-off, not a precedent.
+6. **Inspiration.** You may read other code (for example Ghostty) for
+   ideas. Do not copy it. Respect its license. Record every source of ideas
+   in [credits.md](credits.md). No clean-room process.
+7. **Documentation.** Keep a detailed record in the repository: ADRs,
+   plans, devlog, detailed commit messages.
+8. **Maintenance.** At the end of each milestone, review the codebase for
+   duplication, dead code, unclear names and outdated docs, and clean up.
+9. **Tests.** A reliable automated test suite is mandatory. It runs locally
+   and needs no network and no third-party services.
+10. **Fixtures.** Record real inputs (PTY byte streams of real programs)
+    once and test against the local copies, never against live programs or
+    services.
+11. **Targets.** The owner keeps the list of targets in
+    [targets.md](targets.md). Only the named use case must work, not
+    everything around it.
+12. **Reference.** There is no reference implementation to compare with
+    automatically. Use golden outputs (screen text, screenshots) that the
+    owner confirmed, and the owner's confirmed works lists. Ghostty (on the
+    development machine) may serve as a visual reference in measurements.
+13. **Automation API.** sat runs under a virtual display and can be driven
+    remotely (D-Bus), so that tests can control it. What the tests cannot
+    check becomes an owner check in the works list.
+14. **Platform.** Linux, GNOME, Wayland only. Keep the crates that do not
+    need GTK (terminal sessions, model, config) free of GTK, so that their
+    tests run without a display.
+15. **Review.** Before each commit, a sub-agent with a clean context
+    reviews the diff.
+16. **Decision log.** Later decisions of the owner go into this file as
+    dated sections. The reasons go into ADRs.
+
+## Decisions from the initial Q&A (2026-12-07)
+
+- Name `sat`. Application ID `net.senko.Sat`. Binary `sat`. Config file
+  `~/.config/sat/config`.
+- Hosting: public GitHub repository `github.com/senko/sat`. The owner
+  creates it and pushes. Agents do not create remote repositories and do
+  not push.
+- Commits: the owner approves each commit manually. Make coarse commits:
+  one commit for a substantial body of work. At each commit, all checks
+  pass and the binary is usable. Experiments that can fail go on a separate
+  branch.
+- Terminal engine: libghostty-vt 1.0.x, not the full libghostty, because
+  upstream libghostty has no Linux embedding
+  ([ADR 0003](adr/0003-terminal-engine.md)).
+- Restore on start: projects come back in their saved order, without
+  shells. Shells are not restored.
+- When a shell exits, its tab closes. A project without shells stays in
+  the sidebar.
+- The project edit dialog can delete a project, after a confirmation, and
+  only when the project has no open shells.
+- A shell tab shows the terminal title that the shell or program sets.
+- Scrolling by page: Shift+PgUp and Shift+PgDn. Plain PgUp and PgDn always
+  go to the program.
+- Moving shells between projects is not required now. The data model must
+  not make it hard to add later.

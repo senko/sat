@@ -1,0 +1,16 @@
+[package]
+name = "sat-term"
+description = "Terminal sessions for sat: libghostty-vt state and the PTY that feeds it. No GTK."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libghostty-vt.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
