@@ -199,6 +199,10 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="out" name="id" type="t"/>
       <arg direction="out" name="focused" type="b"/>
     </method>
+    <method name="ShellActivity">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="state" type="s"/>
+    </method>
     <method name="SidebarRows">
       <arg direction="out" name="rows" type="a(ssb)"/>
     </method>
@@ -332,7 +336,7 @@ fn handle_call(
     match method {
         "Shells" => shells(target, invocation),
         "Projects" | "NewProject" | "NewShell" | "ShowShell" | "VisibleShell" | "CloseShell"
-        | "Alert" | "AlertRespond" => {
+        | "ShellActivity" | "Alert" | "AlertRespond" => {
             project_call(target, method, params, invocation);
         }
         "SidebarRows" | "SidebarWidth" | "SidebarScroll" | "ActivateWidget" => {
@@ -828,6 +832,14 @@ fn project_call(
                 },
             );
         }
+        "ShellActivity" => with_args(params, invocation, |(id,): (u64,), invocation| {
+            if app.view(id).is_none() {
+                return invocation
+                    .return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+            }
+            let name = app.sidebar().activity(id).map_or("", activity_name);
+            invocation.return_value(Some(&(name,).to_variant()));
+        }),
         "VisibleShell" => {
             let visible = app.visible_shell();
             let focused = visible
@@ -836,6 +848,17 @@ fn project_call(
             invocation.return_value(Some(&(visible.unwrap_or(0), focused).to_variant()));
         }
         _ => unknown_method(invocation),
+    }
+}
+
+/// The name of an activity state in `ShellActivity`.
+fn activity_name(state: sat_term::activity::State) -> &'static str {
+    use sat_term::activity::State;
+    match state {
+        State::NeedsYou => "needs-you",
+        State::Error => "error",
+        State::Done => "done",
+        State::Working => "working",
     }
 }
 

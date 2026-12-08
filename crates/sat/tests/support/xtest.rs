@@ -70,6 +70,8 @@ pub(crate) struct Xtest<'a> {
     sat: &'a Sat,
     conn: RustConnection,
     root: xproto::Window,
+    /// Sat's window.
+    window: xproto::Window,
     /// The screen position of the window surface's origin.
     origin: (i32, i32),
 }
@@ -110,8 +112,51 @@ impl<'a> Xtest<'a> {
             sat,
             conn,
             root,
+            window,
             origin: (i32::from(at.dst_x), i32::from(at.dst_y)),
         }
+    }
+
+    /// Sets the X input focus to sat's window (as a window manager does
+    /// when it activates the window) and waits until sat handled it.
+    pub(crate) fn focus_window(&self) {
+        self.set_input_focus(self.window);
+    }
+
+    /// Sets the X input focus to a window of this connection (sat's window
+    /// loses it, as when the user activates another window) and waits
+    /// until sat handled it.
+    pub(crate) fn focus_other_window(&self) {
+        let other = self.conn.generate_id().expect("a window ID");
+        self.conn
+            .create_window(
+                0,
+                other,
+                self.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                xproto::WindowClass::INPUT_OUTPUT,
+                0,
+                &xproto::CreateWindowAux::new(),
+            )
+            .expect("create window request");
+        self.conn.map_window(other).expect("map window request");
+        self.set_input_focus(other);
+    }
+
+    fn set_input_focus(&self, window: xproto::Window) {
+        self.conn
+            .set_input_focus(xproto::InputFocus::NONE, window, x11rb::CURRENT_TIME)
+            .expect("set focus request");
+        self.conn
+            .get_input_focus()
+            .expect("round trip request")
+            .reply()
+            .expect("round trip");
+        self.sat.wait_frames(1);
     }
 
     /// Moves the pointer to `(x, y)` in window surface coordinates.

@@ -301,7 +301,16 @@ impl App {
             return false;
         };
         if self.visible.get() != Some(shell) {
+            // The old shell observes its program before it is hidden.
+            if let Some(old) = self.visible.get().and_then(|id| self.view(id))
+                && let Some(terminal) = old.terminal()
+            {
+                terminal.set_visible(false);
+            }
             self.visible.set(Some(shell));
+            if let Some(terminal) = view.terminal() {
+                terminal.set_visible(true);
+            }
             self.stack.set_visible_child(&view);
             self.sidebar.select_shell(Some(shell));
             self.update_title();
@@ -708,9 +717,16 @@ impl App {
                 }
             });
         });
+        let weak = Rc::downgrade(self);
+        let activity_changed = Box::new(move |state| {
+            if let Some(app) = weak.upgrade() {
+                app.sidebar.set_activity(id, state);
+            }
+        });
         Callbacks {
             title_changed,
             exited,
+            activity_changed,
             clipboard_write: Box::new(|target, text| {
                 // OSC 52 write by the program (allowed; reads are denied in
                 // `sat_term`, ADR 0011).

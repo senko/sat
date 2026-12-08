@@ -3,6 +3,40 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 feature 2, row states
+
+One implementer (Sonnet), one reviewer; the orchestrator made the review
+fixes. ADR 0017 has a "GUI" addendum.
+
+- Each terminal owns an `Activity`. It gets the screen's events, every
+  read with bytes, and a foreground observation after each read and just
+  before a hide (`Session::program_running`: one `tcgetpgrp`, no /proc
+  read). One glib timer per shell serves the next deadline; none while
+  the shell is visible. The app hears only changes of the shown state.
+- A shell row shows a dot before the title: needs you `--orange-3`,
+  error `--error-color`, done `--success-color`, working `--blue-3`.
+  Error and done follow the light and dark style; libadwaita has no
+  orange state colour (`--warning-color` is amber and turns brown in the
+  light style) and `--accent-color` follows the user's accent, so orange
+  and blue are fixed palette colours. The row has a CSS class per state
+  and the state's name as tooltip and accessible description.
+- Automation: `ShellActivity(id)` returns what the row shows.
+- Focus reports (works item 5) already held; the tests now prove them
+  for a switch between shells and for the window losing the X focus.
+- Tests: `crates/sat/tests/activity.rs`, 10 GUI tests for works items 1,
+  2, 3 and 5. Release throughput: corpus 1.185 s, longest gap 49.6 ms;
+  hidden flood: visible gap 18.1 ms, hidden view 0 frames; Ctrl+C
+  0.7 ms.
+- Review: no bugs. Fixed: the "ended while visible" test now has a
+  program that the tracker sees running; a wider upper bound for the
+  5 s output test (load); a comment.
+- Known, by the owner's rule "output means working": a program that
+  echoes or redraws on a focus-out report (`cat -vT` does) shows working
+  for 5 s after the user switches away. Whether Claude Code does is a
+  question for feature 3 and the owner check.
+
+Next: M3 feature 3, the Claude Code recording.
+
 ## 2026-12-08: M3 feature 1, activity tracking
 
 One implementer (Sonnet), one reviewer; the orchestrator made the review

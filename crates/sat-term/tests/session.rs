@@ -546,8 +546,10 @@ impl Shell {
 fn foreground_job_tells_a_program_from_the_prompt() {
     let mut shell = Shell::start("fg-job");
     assert_eq!(shell.session.foreground_job(), None, "at the prompt");
+    assert!(!shell.session.program_running(), "at the prompt");
     shell.send("sleep 30\n");
     let (pgid, name) = shell.wait_job();
+    assert!(shell.session.program_running());
     assert_eq!(name, "sleep");
     assert_ne!(pgid, shell.session.pid());
     shell.send("\x03");

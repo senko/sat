@@ -99,3 +99,52 @@ percentage and id; app, title and message are copied capped at 256 bytes
   The owner chose this ("output means working").
 - `Activity` ignores OSC 133 command marks except the prompt start. A
   failed command (exit code) gives no error state in M3.
+
+## Addendum: GUI (M3 feature 2)
+
+**Wiring** (`crates/sat/src/terminal.rs`). Each `Terminal` owns an
+`Activity`. It feeds it: each event in `after_output`; `on_output(bytes,
+Instant::now())` for each read with bytes (not for `FeedOutput` of the
+automation interface, which feeds the screen only); an observation after
+each read and just before a hide. The observation is
+`Session::program_running()`: one `tcgetpgrp` compared with the shell's PID,
+no `/proc` read, so it is cheap in a flood (`foreground_job` shares the
+check). After each of these inputs the terminal computes the displayed
+state (none while the shell is visible) and the deadline. One glib timeout
+per shell serves the deadline: none without a deadline and none while the
+shell is visible; an existing earlier timer is kept (it observes and
+re-arms when it fires), so a flood does not create a source per read. The
+callback holds a weak reference (ADR 0014); the timer goes when the shell
+ends and when the terminal drops. `Callbacks::activity_changed` runs only
+when the displayed state changed.
+
+**Visibility.** `App::show_shell` calls `Terminal::set_visible(false)` on
+the shell that leaves (this observes the program first) and
+`set_visible(true)` on the new one, before the stack switches. A new
+terminal starts hidden for `Activity`; `show_shell` shows it at once.
+
+**Display.** A shell row has a dot before the title (hidden without a
+state), one CSS class (`activity-needs-you`, `activity-error`,
+`activity-done`, `activity-working`) and a tooltip and accessible
+description with "Needs you", "Error", "Done" or "Working". Colors, from
+libadwaita 1.7 CSS variables: error `--error-color`, done `--success-color`
+(both derived from the style, so they follow light and dark), needs you
+`--orange-3` and working `--blue-3` (palette colors, the same in both
+styles; libadwaita has no orange state color, `--warning-color` is amber
+and turns brown in the light style, and `--accent-color` follows the
+user's accent). The automation method `ShellActivity(id)` returns what the
+row shows (ADR 0009).
+
+**Focus reports.** Tests show that they hold without a change: a hidden
+shell that enabled mode 1004 gets `CSI O` when another shell is shown and
+`CSI I` when it is shown and focused again, and the visible shell gets
+them when the window loses and gains the X focus. A switch with the
+keyboard focus in the sidebar reports nothing to a shell that did not have
+the focus.
+
+**No desktop notifications.** Notifications only feed the state.
+
+**Known risk.** A program that redraws on a focus-out report makes a
+just-hidden shell show working for 5 s (its output). Any program that
+echoes the report does so (`cat -vT` in the tests); bash at the prompt does
+not.

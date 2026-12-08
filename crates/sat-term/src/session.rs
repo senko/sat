@@ -301,15 +301,26 @@ impl Session {
     /// without job control (for example `sh -c`) never shows a job.
     #[must_use]
     pub fn foreground_job(&self) -> Option<(u32, String)> {
-        let pgrp = rustix::termios::tcgetpgrp(self.fd()).ok()?;
-        let pgid = u32::try_from(pgrp.as_raw_nonzero().get()).ok()?;
-        if pgid == self.pid() {
-            return None;
-        }
+        let pgid = self.foreground_job_pgid()?;
         let name = std::fs::read_to_string(format!("/proc/{pgid}/comm"))
             .map(|s| s.trim_end().to_owned())
             .unwrap_or_default();
         Some((pgid, name))
+    }
+
+    /// True when a program other than the shell runs in the foreground
+    /// (`foreground_job` is `Some`). One `tcgetpgrp` call, no `/proc` read:
+    /// cheap enough to call after each read of the PTY.
+    #[must_use]
+    pub fn program_running(&self) -> bool {
+        self.foreground_job_pgid().is_some()
+    }
+
+    /// The foreground process group when it is not the shell's.
+    fn foreground_job_pgid(&self) -> Option<u32> {
+        let pgrp = rustix::termios::tcgetpgrp(self.fd()).ok()?;
+        let pgid = u32::try_from(pgrp.as_raw_nonzero().get()).ok()?;
+        (pgid != self.pid()).then_some(pgid)
     }
 
     /// The program that the session started (`$SHELL`, the passwd shell,

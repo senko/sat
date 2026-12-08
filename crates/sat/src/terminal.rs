@@ -16,6 +16,12 @@
 //! changed the screen. The application ([`crate::app`]) creates one
 //! `Terminal` per shell, each with the ID that the model gave the shell.
 //!
+//! Activity (ADR 0017): each terminal owns an [`Activity`], fed with the
+//! events, the output and the foreground observations, and one timeout
+//! from its next deadline. The owner hears about a change of the displayed
+//! state (none while the shell is visible) through
+//! [`Callbacks::activity_changed`].
+//!
 //! The closures of the GLib sources hold a weak reference to the terminal,
 //! so the sources never keep it alive. When the last clone of a `Terminal`
 //! is dropped, the read and write watches and the timeouts are removed and
@@ -29,13 +35,14 @@ use std::{
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
 use sat_core::model::ShellId;
 use sat_term::{
     ClipboardTarget, Event, KeyEvent, Pointer, Screen, ScrollPosition, Session, SessionOptions,
+    activity::{Activity, State as ActivityState},
 };
 
 /// Bytes that one read wakeup takes from the PTY (ADR 0007).
@@ -93,6 +100,10 @@ pub(crate) struct Callbacks {
     /// The program wrote a clipboard (OSC 52). The text is untrusted and
     /// not empty, at most `sat_term::MAX_CLIPBOARD_BYTES`.
     pub(crate) clipboard_write: ClipboardWriteFn,
+    /// The state that the shell's row shows changed (`None`: no state; it
+    /// is always `None` while the shell is visible). Not called from inside
+    /// a terminal method that holds the state.
+    pub(crate) activity_changed: Box<dyn Fn(Option<ActivityState>)>,
 }
 
 /// Makes a title that the shell set safe to show: removes control and
@@ -123,6 +134,13 @@ struct State {
     waiters: Vec<Waiter>,
     next_waiter: u64,
     exited: bool,
+    /// The activity tracker (ADR 0017).
+    activity: Activity,
+    /// The timeout for the next activity deadline, and that deadline. The
+    /// timer may fire before a later deadline; it then arms again.
+    activity_timer: Option<(SourceId, Instant)>,
+    /// The state that the owner was last told.
+    shown: Option<ActivityState>,
 }
 
 struct Shared {
@@ -155,6 +173,9 @@ impl Drop for State {
             .flatten()
         {
             source.remove();
+        }
+        if let Some((timer, _)) = self.activity_timer.take() {
+            timer.remove();
         }
         for waiter in self.waiters.drain(..) {
             if let Some(timeout) = waiter.timeout {
@@ -197,6 +218,10 @@ impl Terminal {
                 waiters: Vec::new(),
                 next_waiter: 0,
                 exited: false,
+                // The owner calls `set_visible(true)` for the shown shell.
+                activity: Activity::new(false),
+                activity_timer: None,
+                shown: None,
             }),
             callbacks,
             redraw: RefCell::new(None),
@@ -237,6 +262,20 @@ impl Terminal {
             state.child_watch = Some(child_watch);
         }
         Ok(Self { shared })
+    }
+
+    /// Tells the terminal that its shell is shown or hidden. Before a hide
+    /// it observes the foreground program (ADR 0017), so that a program
+    /// that ended while the shell was shown does not count as ended while
+    /// hidden. Showing clears the marks; hiding may show a state at once.
+    pub(crate) fn set_visible(&self, visible: bool) {
+        {
+            let mut state = self.shared.state.borrow_mut();
+            let now = Instant::now();
+            observe_program(&mut state, now);
+            state.activity.set_visible(visible, now);
+        }
+        refresh_activity(&self.shared);
     }
 
     /// The file name of the program that runs (for example "bash"); the
@@ -544,6 +583,7 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
     };
     update_write_watch(shared);
     if bytes > 0 {
+        note_output(shared, bytes);
         after_output(shared);
     }
     if eof {
@@ -579,8 +619,100 @@ fn drain_output(shared: &Rc<Shared>) {
         }
     }
     if any {
+        note_output(shared, 1);
         after_output(shared);
     }
+}
+
+/// Feeds the activity tracker with output that came from the PTY (not
+/// from the automation interface) and with an observation of the
+/// foreground program.
+fn note_output(shared: &Rc<Shared>, bytes: usize) {
+    let mut state = shared.state.borrow_mut();
+    let now = Instant::now();
+    state.activity.on_output(bytes, now);
+    observe_program(&mut state, now);
+}
+
+/// Feeds the tracker with the foreground state (one `tcgetpgrp` call);
+/// nothing after the end of the shell.
+fn observe_program(state: &mut State, now: Instant) {
+    if !state.exited {
+        let running = state.session.program_running();
+        state.activity.observe_program(running, now);
+    }
+}
+
+/// Computes the displayed activity state and the timer, and tells the
+/// owner when the state changed. The shown state is `None` while the shell
+/// is visible.
+fn refresh_activity(shared: &Rc<Shared>) {
+    let now = Instant::now();
+    let changed = {
+        let mut state = shared.state.borrow_mut();
+        let visible = state.activity.is_visible();
+        let shown = if visible || state.exited {
+            None
+        } else {
+            state.activity.state(now)
+        };
+        // A visible shell needs no timer: it shows nothing. The deadline
+        // is computed again when it is hidden.
+        let deadline = if visible || state.exited {
+            None
+        } else {
+            state.activity.next_deadline(now)
+        };
+        arm_activity_timer(shared, &mut state, deadline, now);
+        (shown != state.shown).then(|| {
+            state.shown = shown;
+            shown
+        })
+    };
+    if let Some(shown) = changed {
+        (shared.callbacks.activity_changed)(shown);
+    }
+}
+
+/// Sets the activity timeout for `deadline`: removes it for `None`, keeps
+/// an earlier one (it fires, observes and arms again), else replaces it.
+fn arm_activity_timer(
+    shared: &Rc<Shared>,
+    state: &mut State,
+    deadline: Option<Instant>,
+    now: Instant,
+) {
+    let Some(deadline) = deadline else {
+        if let Some((timer, _)) = state.activity_timer.take() {
+            timer.remove();
+        }
+        return;
+    };
+    if state
+        .activity_timer
+        .as_ref()
+        .is_some_and(|(_, at)| *at <= deadline)
+    {
+        return;
+    }
+    if let Some((timer, _)) = state.activity_timer.take() {
+        timer.remove();
+    }
+    let delay = deadline
+        .saturating_duration_since(now)
+        .max(Duration::from_millis(1));
+    let weak = Rc::downgrade(shared);
+    let timer = glib::timeout_add_local_once(delay, move || {
+        let Some(shared) = weak.upgrade() else { return };
+        {
+            let mut state = shared.state.borrow_mut();
+            // GLib removes a once-source itself after the callback.
+            state.activity_timer = None;
+            observe_program(&mut state, Instant::now());
+        }
+        refresh_activity(&shared);
+    });
+    state.activity_timer = Some((timer, deadline));
 }
 
 /// Handles what output did to the screen: title events, `WaitForText`
@@ -591,6 +723,13 @@ fn after_output(shared: &Rc<Shared>) {
         let screen = state.session.screen_mut();
         (screen.take_events(), screen.needs_redraw())
     };
+    if !events.is_empty() {
+        let now = Instant::now();
+        let mut state = shared.state.borrow_mut();
+        for event in &events {
+            state.activity.on_event(event, now);
+        }
+    }
     for event in events {
         match event {
             Event::TitleChanged(title) => {
@@ -599,12 +738,12 @@ fn after_output(shared: &Rc<Shared>) {
             Event::ClipboardWrite { target, text } if !text.is_empty() => {
                 (shared.callbacks.clipboard_write)(target, &text);
             }
-            // Activity events (bell, notification, progress, program
-            // status, shell marks, reset): M3 feature 2 wires them to
-            // `sat_term::activity::Activity`.
+            // The other events (bell, notification, progress, program
+            // status, shell marks, reset) went to the activity tracker.
             _ => {}
         }
     }
+    refresh_activity(shared);
     check_waiters(shared);
     if changed && let Some(redraw) = shared.redraw.borrow().as_ref() {
         redraw();
@@ -654,6 +793,9 @@ fn finish(shared: &Rc<Shared>) {
             return;
         }
         state.exited = true;
+        if let Some((timer, _)) = state.activity_timer.take() {
+            timer.remove();
+        }
         state.waiters.iter().map(|w| w.id).collect()
     };
     for id in ids {

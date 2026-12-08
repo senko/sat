@@ -391,6 +391,26 @@ explicit environment. The tests need `bash`, `sh`, `tput` and `infocmp`
 sleeps), ends with exit, EOF and reap, and checks that the process is
 gone.
 
+## Activity tests
+
+`crates/sat/tests/activity.rs` (M3, ADR 0017 addendum "GUI") checks the
+activity states of the rows through `ShellActivity`: bell and OSC 777 give
+needs-you and showing the shell clears it; OSC 7501 working, blocked,
+error and done from a program in the foreground (`Sat::start_emitter` runs
+a `bash -c` loop that prints each line that it reads, `Sat::emit` sends
+one); OSC 9;4 active and error; output gives working for about 5 s; a
+command that ends while the shell is hidden gives done after 1 s, and one
+that ended while it was visible does not; priority; the visible row shows
+nothing and a switch from a working program shows working at once; focus
+reports (`CSI O` / `CSI I`) to a hidden shell that is switched away and
+back, and to the visible shell when the window loses the X focus
+(`Xtest::focus_other_window`, `Xtest::focus_window`: without a window
+manager the test sets the X input focus). Real time passes in four places:
+the 5 s output window, the 1 s debounce, and two 6 s waits that show that a
+record or a progress report outlives the output window. A freshly started
+hidden shell shows working for 5 s (its prompt output): tests that need
+"no state" wait for it with `Sat::wait_activity(id, "")`.
+
 ## Throughput test
 
 `crates/sat/tests/throughput.rs` checks works item 12 (throughput and

@@ -1708,3 +1708,46 @@ impl Sat {
         sat
     }
 }
+
+impl Sat {
+    /// `ShellActivity(id)`: what the row of the shell shows (`needs-you`,
+    /// `error`, `done`, `working`, or an empty string).
+    pub(crate) fn shell_activity(&self, id: u64) -> String {
+        let reply = self
+            .call("ShellActivity", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("ShellActivity: {e}\nlog:\n{}", self.log()));
+        reply
+            .get::<(String,)>()
+            .expect("ShellActivity replies (s)")
+            .0
+    }
+
+    /// Waits until the row of shell `id` shows `want` (at most [`WAIT`]).
+    pub(crate) fn wait_activity(&self, id: u64, want: &str) {
+        self.wait_for(
+            &format!("the activity of shell {id}"),
+            |sat| sat.shell_activity(id),
+            |now| now == want,
+        );
+    }
+
+    /// Starts a loop in the shell that prints each line that it reads,
+    /// with escapes interpreted (`printf %b`), and waits until it runs. It
+    /// is a program in the foreground (`bash -c`, in its own process
+    /// group), so OSC 7501 working and blocked records live while it runs.
+    /// [`Sat::emit`] sends a line; Ctrl+D (`"\x04"`) ends it.
+    pub(crate) fn start_emitter(&self, id: u64) {
+        self.send_text(
+            id,
+            "stty -echo; echo ready-$((40+2)); \
+             bash -c 'while IFS= read -r l; do printf \"%b\" \"$l\"; done'\n",
+        );
+        self.expect_text(id, "ready-42", WAIT);
+    }
+
+    /// Makes the program of [`Sat::start_emitter`] print `escapes` (text
+    /// such as `\e]7501;state=done\a`).
+    pub(crate) fn emit(&self, id: u64, escapes: &str) {
+        self.send_text(id, &format!("{escapes}\n"));
+    }
+}

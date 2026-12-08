@@ -303,7 +303,7 @@ ground rules ("Decisions for M3").
    is back in front and stays there for 1 s). One function gives the
    state of a shell at a given time; tests use a fake clock. Hostile
    OSC 7501 and OSC 9;4 cases in the hostile-input set.
-2. Row states in `sat`: the state colour on the rows of hidden shells,
+2. (done) Row states in `sat`: the state colour on the rows of hidden shells,
    marks that stay until the shell is shown, timers for the live states,
    focus-out for hidden shells, an automation method that returns the
    state of a shell; GUI tests for each works item.

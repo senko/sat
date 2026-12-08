@@ -192,7 +192,14 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   redraw callback runs after output that changed the screen
   (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52
   writes. The read watch runs below GTK's redraw priority, so the frame
-  clock keeps its rate during a flood of output.
+  clock keeps its rate during a flood of output. It also owns the shell's
+  `sat_term::activity::Activity` (ADR 0017, addendum "GUI"): it feeds it
+  the events, each read, and an observation of the foreground program
+  (`Session::program_running`, one `tcgetpgrp`) after each read and before
+  a hide, keeps one GLib timeout for `next_deadline`, and calls
+  `activity_changed` when the displayed state changes. `App` tells it when
+  it is shown or hidden (`Terminal::set_visible`) and passes the state to
+  `Sidebar::set_activity` (dot, CSS class, tooltip).
 - Lifetimes ([ADR 0014](adr/0014-sidebar-and-shells.md) addendum
   "Lifetimes"): `App` owns the views, each view owns its terminal, the
   terminal owns its session and sources. Closures that GLib, GTK or the

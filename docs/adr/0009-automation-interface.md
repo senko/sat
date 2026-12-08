@@ -156,6 +156,10 @@ with `NewShell` (it gets ID 1).
 - `ShowShell(t id)`: as a click on the shell's row: shown and focused.
 - `VisibleShell() -> (tb)`: the shell in the pane (0 when none; IDs start
   at 1) and whether its view has the keyboard focus.
+- `ShellActivity(t id) -> s`: what the row of the shell shows (ADR 0017,
+  "GUI"): `needs-you`, `error`, `done`, `working`, or an empty string
+  (no state; always for the visible shell). An unknown shell:
+  `net.senko.Sat.Error.UnknownShell`.
 - `SidebarRows() -> a(ssb)`: the rows in the order that the list shows
   them (read from the widgets, not the model): widget name (`project-ID`,
   `shell-ID`), label text, selected.

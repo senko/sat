@@ -8,6 +8,12 @@
 //!   they match the model, and a sort function orders them by their index
 //!   in [`Model::rows`]. A change of order is `invalidate_sort()`: the row
 //!   widgets, the focus and the selection stay.
+//! - Activity (ADR 0017): a shell row shows the state of a hidden shell as
+//!   a small dot before the title, a CSS class on the row
+//!   (`activity-needs-you`, `activity-error`, `activity-done`,
+//!   `activity-working`) and a tooltip and accessible description with the
+//!   state's name. Without a state the dot is hidden. [`Sidebar::set_activity`]
+//!   sets it, [`Sidebar::activity`] reads what the row shows.
 //! - Widget names: `project-ID`, `shell-ID`, `new-shell-ID` (the "+"
 //!   button), `edit-project-ID` (the edit button), `close-shell-ID` (the
 //!   close button of a shell row) and `new-project`. The sort function
@@ -36,6 +42,7 @@ use std::{
 
 use gtk::prelude::*;
 use sat_core::model::{Half, Model, ProjectId, Row, ShellId};
+use sat_term::activity::State as Activity;
 
 mod dnd;
 
@@ -77,10 +84,44 @@ pub(crate) fn new_shell_button_name(project: ProjectId) -> String {
     format!("new-shell-{project}")
 }
 
-/// Style of the close buttons (small, and visible only on the hovered and
-/// the selected row) and of the drop line (a line in the accent color at
-/// the upper or lower edge of a row, [`dnd`]).
+/// The CSS class that a shell row has for an activity state, and the name
+/// that the tooltip and the automation interface show.
+pub(crate) fn activity_class(state: Activity) -> &'static str {
+    match state {
+        Activity::NeedsYou => "activity-needs-you",
+        Activity::Error => "activity-error",
+        Activity::Done => "activity-done",
+        Activity::Working => "activity-working",
+    }
+}
+
+/// The text for a state in the tooltip and the accessible description.
+fn activity_text(state: Activity) -> &'static str {
+    match state {
+        Activity::NeedsYou => "Needs you",
+        Activity::Error => "Error",
+        Activity::Done => "Done",
+        Activity::Working => "Working",
+    }
+}
+
+const ACTIVITY_CLASSES: [&str; 4] = [
+    "activity-needs-you",
+    "activity-error",
+    "activity-done",
+    "activity-working",
+];
+
+/// Style of the activity dot (the colors are libadwaita's CSS variables:
+/// ADR 0017, "GUI"), of the close buttons (small, and visible only on the
+/// hovered and the selected row) and of the drop line (a line in the
+/// accent color at the upper or lower edge of a row, [`dnd`]).
 const CSS: &str = "
+.activity-dot { min-width: 8px; min-height: 8px; border-radius: 4px; }
+row.activity-needs-you .activity-dot { background-color: var(--orange-3); }
+row.activity-error .activity-dot { background-color: var(--error-color); }
+row.activity-done .activity-dot { background-color: var(--success-color); }
+row.activity-working .activity-dot { background-color: var(--blue-3); }
 button.close-shell { min-width: 0; min-height: 0; padding: 2px; opacity: 0; }
 row:hover button.close-shell, row:selected button.close-shell { opacity: 1; }
 row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent-bg-color); }
@@ -154,6 +195,10 @@ pub(crate) struct RowInfo {
 struct RowWidgets {
     row: gtk::ListBoxRow,
     label: gtk::Label,
+    /// The activity dot of a shell row.
+    dot: Option<gtk::Box>,
+    /// The state that a shell row shows.
+    activity: Cell<Option<Activity>>,
 }
 
 struct Inner {
@@ -334,6 +379,44 @@ impl Sidebar {
         }
     }
 
+    /// Sets the activity state that the row of `shell` shows (`None`: no
+    /// dot). Does nothing for an unknown shell.
+    pub(crate) fn set_activity(&self, shell: ShellId, state: Option<Activity>) {
+        let rows = self.0.rows.borrow();
+        let Some(widgets) = rows.get(&Row::Shell(shell)) else {
+            return;
+        };
+        if widgets.activity.replace(state) == state {
+            return;
+        }
+        for class in ACTIVITY_CLASSES {
+            widgets.row.remove_css_class(class);
+        }
+        if let Some(state) = state {
+            widgets.row.add_css_class(activity_class(state));
+        }
+        if let Some(dot) = &widgets.dot {
+            dot.set_visible(state.is_some());
+        }
+        let text = state.map(activity_text);
+        widgets.row.set_tooltip_text(text);
+        widgets
+            .row
+            .update_property(&[gtk::accessible::Property::Description(
+                text.unwrap_or_default(),
+            )]);
+    }
+
+    /// The state that the row of `shell` shows (`None`: no state, or an
+    /// unknown shell).
+    pub(crate) fn activity(&self, shell: ShellId) -> Option<Activity> {
+        self.0
+            .rows
+            .borrow()
+            .get(&Row::Shell(shell))
+            .and_then(|w| w.activity.get())
+    }
+
     /// Selects the row of `shell` (the visible shell), or no row. Calls no
     /// action.
     pub(crate) fn select_shell(&self, shell: Option<ShellId>) {
@@ -398,6 +481,16 @@ impl Sidebar {
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        let mut dot = None;
+        if matches!(row, Row::Shell(_)) {
+            let d = gtk::Box::builder()
+                .css_classes(["activity-dot"])
+                .valign(gtk::Align::Center)
+                .visible(false)
+                .build();
+            content.append(&d);
+            dot = Some(d);
+        }
         content.append(&label);
         let widget = gtk::ListBoxRow::builder()
             .name(row_name(row))
@@ -417,7 +510,12 @@ impl Sidebar {
                 content.append(&self.close_button(id));
             }
         }
-        RowWidgets { row: widget, label }
+        RowWidgets {
+            row: widget,
+            label,
+            dot,
+            activity: Cell::new(None),
+        }
     }
 
     /// The close button of a shell row. It is always in the layout and
