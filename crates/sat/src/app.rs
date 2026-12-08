@@ -914,6 +914,7 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
 /// The page that the pane shows when no shell is open.
 fn status_page() -> adw::StatusPage {
     adw::StatusPage::builder()
+        .name("status-page")
         .icon_name("utilities-terminal-symbolic")
         .title("No shell open")
         .description(

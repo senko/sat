@@ -52,10 +52,10 @@ button:
   limits: the minimum is the sidebar's width request (the start child does
   not shrink), the maximum a handler of the position that clamps it. The
   handler also clamps the minimum, for `SetSidebarWidth`.
-- Room for later features: the edit button of a project row (feature 5)
-  and the close button of a shell row (feature 3) go into the row's
-  horizontal box; drag and drop (feature 4) adds controllers to the rows
-  and the list.
+- Later features used this room: the edit button of a project row (ADR
+  0016) and the close button of a shell row (addendum below) are in the
+  row's horizontal box; drag and drop adds controllers to the rows and the
+  list (ADR 0015).
 
 **Lifecycle** (`crate::app`).
 

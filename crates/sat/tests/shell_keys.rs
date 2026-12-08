@@ -441,7 +441,7 @@ fn window_keys_do_not_reach_the_program() {
     // shell's process group and sat sees no foreground job.
     sat.send_text(
         SHELL,
-        "stty -icanon -echo -icrnl -isig -ixon; echo ready-$((40+2)); cat -vT\n",
+        "stty -icanon -echo -icrnl -isig -ixon; printf 'ready-%s' $((40+2)); cat -vT\n",
     );
     sat.expect_text(SHELL, "ready-42", WAIT);
     // A second shell, so that switching has an effect.

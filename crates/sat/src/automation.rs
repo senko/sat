@@ -847,7 +847,9 @@ fn sidebar_call(
 /// `SetWidgetText` sets the text of an editable as typing would (its
 /// `changed` signal runs) and needs it shown and sensitive; `WidgetState`
 /// reads whether the widget is shown and sensitive, and the text of an
-/// editable (else empty).
+/// editable, or the title and description of a status page (else empty).
+/// A widget counts as shown when it is visible and its parent shows it (the
+/// page of a stack that is not the visible one does not).
 fn named_widget_call(
     target: &Target,
     method: &str,
@@ -869,11 +871,21 @@ fn named_widget_call(
                 Ok(widget) => widget,
                 Err((code, message)) => return invocation.return_dbus_error(code, &message),
             };
-            let text = widget
-                .dynamic_cast_ref::<gtk::Editable>()
-                .map(|e| e.text().to_string())
-                .unwrap_or_default();
-            let state = (widget.is_visible(), widget.is_sensitive(), text);
+            let text = if let Some(editable) = widget.dynamic_cast_ref::<gtk::Editable>() {
+                editable.text().to_string()
+            } else if let Some(page) = widget.downcast_ref::<adw::StatusPage>() {
+                format!(
+                    "{}\n{}",
+                    page.title(),
+                    page.description().unwrap_or_default()
+                )
+            } else {
+                String::new()
+            };
+            // A page of a stack that is not the visible one is a visible
+            // widget with a hidden child state.
+            let shown = widget.is_visible() && widget.is_child_visible();
+            let state = (shown, widget.is_sensitive(), text);
             invocation.return_value(Some(&state.to_variant()));
         });
     }

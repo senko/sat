@@ -46,6 +46,7 @@ pub(crate) mod keysym {
     pub(crate) const RETURN: u32 = 0xff0d;
     pub(crate) const UP: u32 = 0xff52;
     pub(crate) const DOWN: u32 = 0xff54;
+    pub(crate) const PAGE_UP: u32 = 0xff55;
     pub(crate) const PAGE_DOWN: u32 = 0xff56;
     pub(crate) const CONTROL_L: u32 = 0xffe3;
     pub(crate) const SPACE: u32 = 0x0020;

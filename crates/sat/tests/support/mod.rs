@@ -563,6 +563,18 @@ impl Sat {
         );
         // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
         self.expect_text(SHELL, "$", WAIT);
+        // The prompt can come before the first size allocation of the new
+        // view (the window is new, more so under load); screenshots and
+        // geometry need the size.
+        self.wait_for(
+            "the first shell's view to have a size",
+            |sat| {
+                sat.call("ViewGeometry", Some(&(SHELL,).to_variant()), CALL_TIMEOUT)
+                    .ok()
+                    .and_then(|reply| reply.get::<(u32, u32, u32, u32)>())
+            },
+            |geometry| geometry.is_some_and(|(_, _, w, h)| w > 0 && h > 0),
+        );
     }
 
     /// Starts sat without `--automation`. The caller must stop it by
@@ -1585,9 +1597,12 @@ impl Sat {
         self.send_text(
             SHELL,
             &format!(
-                "{prefix}stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n"
+                "{prefix}stty -icanon -echo -icrnl -isig; printf 'ready-%s' $((40+2)); exec cat -vT\n"
             ),
         );
+        // The marker is the last output of the shell, with no newline after
+        // it: an `echo` newline can come in a later read, after the caller
+        // has cleared the screen, and push the next output one line down.
         self.expect_text(SHELL, "ready-42", WAIT);
     }
 

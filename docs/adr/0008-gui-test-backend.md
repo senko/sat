@@ -30,7 +30,8 @@ GPU path is an owner check at the end of a milestone; no system changes.
   private XDG directories and `GSETTINGS_BACKEND=memory`, so that tests
   never read or write the owner's settings.
 - Golden screenshots use `GSK_RENDERER=cairo` (the most stable output
-  across Mesa versions). Performance tests use `GSK_RENDERER=ngl`.
+  across Mesa versions). Performance tests use `GSK_RENDERER=ngl`. (The
+  throughput test uses cairo by default; see the addendum.)
 - Agents never start gnome-shell or another compositor.
 - Works-list items that need Wayland or the GPU (GPU frame times,
   fractional scaling, input methods) are marked **owner check**.

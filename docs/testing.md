@@ -162,7 +162,12 @@ and leaves no child process (zombie) of sat, the window title and the row
 labels from terminal titles, hidden shells keep running and do not draw,
 a hidden shell gets the pane's size when shown, a new shell starts at the
 pane's size, font size, scroll position and selection per terminal, the
-sidebar width limits (150-600 px), no scrollbar with 60 projects, the
+"No shell open" page (`status-page` in `WidgetState`: shown at start and
+after the last shell ends or closes, hidden while a shell is open, its
+text names the buttons and Ctrl+Shift+T), a hidden shell that prints
+4.9 MB (`seq`) and then shows the end of the output with a bounded
+history of at least 10000 lines, the sidebar width limits (150-600 px),
+no scrollbar with 60 projects, the
 first run, restored projects in order without shells, a project directory
 that is gone (the shell starts in `$HOME`), a damaged state file (kept as
 `state.json.bad`), and hostile arguments. State without a D-Bus signal
@@ -241,7 +246,14 @@ of 40 projects, its stop in the middle and when the drag leaves the
 list), a click on a shell row, arrow keys and Return in the list, Tab to
 a project's "+" button and Space on it, Ctrl+PgDn with the focus in the
 sidebar (only the window's key controller can take it) and from a
-terminal view, and the wheel on the sidebar. `DropRow` checks the drop
+terminal view, and the wheel on the sidebar; a drag of the paned handle
+below 150 px and beyond 600 px (`SidebarWidth` 150 and 600, the grid
+follows); the "+" button and Ctrl+Shift+T in a project whose directory is
+not `$HOME` (`$PWD` of the new shells); real Ctrl+PgUp, Ctrl+Shift+PgUp
+and Ctrl+Shift+PgDn; and the same window keys while the shell's program
+has turned on the kitty keyboard protocol (`CSI > 1 u`; Escape reaching
+`cat -v` as `CSI 27 u` shows the mode is on), where the program receives
+none of them. `DropRow` checks the drop
 rules on edge cases without a pointer, and several drops in one frame.
 
 The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
@@ -420,6 +432,12 @@ the list below, the run counts as green. Any other failure is a real
 failure until shown otherwise.
 
 Known flaky tests: none yet.
+
+Do not run GUI tests as a background job of a non-interactive shell
+(`cargo test ... &` in a script): such a job starts with SIGINT and
+SIGQUIT ignored, the ignored state is inherited down to the test's shell,
+and `keys.rs` `ctrl_c_interrupts_a_running_command` then fails (Ctrl+C
+does not stop `sleep`). Found in the M2 exit test.
 
 Watched (not on the list): `dnd.rs`
 `a_shell_moves_within_its_project_with_a_real_drag` timed out once in a

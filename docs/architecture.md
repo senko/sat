@@ -1,9 +1,9 @@
 # Architecture
 
 This file describes the structure of sat: crates, threads and data flow.
-Update it in the same commit as each structural change. The section
-"Planned (M2)" is the current design intent for the GUI parts; the ADR of
-each feature confirms or changes it.
+Update it in the same commit as each structural change. Planned parts of
+later milestones are in docs/roadmap.md; the ADR of each feature records
+the design when it is built.
 
 ## Overview
 
@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | Done for M1. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts. |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
@@ -50,7 +50,10 @@ without a display (ground rules, requirement 14).
   session closes the PTY (the child gets SIGHUP) and reaps a child that
   has exited, unless the caller reaps it itself
   (`leave_reaping_to_caller`, the GUI). `Session::program` is the program
-  that runs (the GUI's shell row name).
+  that runs (the GUI's shell row name); `Session::foreground_job` names a
+  program other than the shell in the foreground (`tcgetpgrp` on the PTY,
+  for the close confirmation); `live_sessions()` counts live sessions (the
+  leak test).
 - Pure helpers: `shell` (which shell to start) and `terminfo` (does
   `xterm-ghostty` exist), both internal to the crate; `env` (the child
   environment, ADR 0007).
@@ -150,7 +153,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   with an edit button and a "+" button, shell rows with the title or the program name),
   ordered by a sort function over `Model::rows()`; rows are kept across
   syncs. Widget names `project-ID`, `shell-ID`, `new-shell-ID`,
-  `edit-project-ID`, `new-project`. The selected row is the visible shell. The scrolled window
+  `edit-project-ID`, `close-shell-ID`, `new-project`, `sidebar-list`.
+  The selected row is the visible shell. The scrolled window
   has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
   The sidebar reports user actions to `App` through callbacks; it does not
   own the model.
@@ -243,12 +247,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `--automation`, sat is `NON_UNIQUE` and exports the D-Bus interface
   `net.senko.Sat.Automation` at `/net/senko/Sat/Automation`, under its own
   bus name `net.senko.Sat.Automation`. The introspection XML in
-  `automation.rs` is the full method list (input, screen text, waits,
-  screenshots, geometry and resize, scrolling, pointer, clipboards, font
-  size, frame statistics, projects and shells, sidebar rows, widget
-  activation by name, entry text and widget state, live-object and dialog counts, drops and the drag state,
-  widget bounds, the focus widget and frame waits for real-input tests).
-  Without the flag, the interface does not exist.
+  `automation.rs` is the full method list. Without the flag, the
+  interface does not exist.
 
 ## External components
 
@@ -262,13 +262,3 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `Cargo.toml`): the safe Rust API over the C API.
 - **GTK 4.18, libadwaita 1.7** (system libraries, Debian 13) through
   gtk4-rs and libadwaita-rs.
-
-## Planned (M2)
-
-The model, the saved state, the sidebar, the shell views, the shell keys
-and confirmations, and drag and drop are done (see `sat-core` and `sat`,
-ADR 0014 and 0015). The rest follows from the M2 survey
-([m2-survey.md](m2-survey.md)); each part gets an ADR when it is
-implemented.
-
-- **The project edit dialog.**

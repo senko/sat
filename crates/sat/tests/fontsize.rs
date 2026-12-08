@@ -130,7 +130,7 @@ fn the_keys_do_not_reach_the_program() {
     let sat = start("fs-swallow");
     sat.send_text(
         SHELL,
-        "stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n",
+        "stty -icanon -echo -icrnl -isig; printf 'ready-%s' $((40+2)); exec cat -vT\n",
     );
     sat.expect_text(SHELL, "ready-42", WAIT);
     sat.feed_output(SHELL, b"\x1b[2J\x1b[H");

@@ -118,6 +118,5 @@ window action `win.<name>` (`new-shell`, `close-shell`, `previous-shell`,
 `next-shell`, `move-shell-up`, `move-shell-down`, `quit`). A key controller
 of the window (capture phase) runs them, so they work with the focus in the
 sidebar too; the terminal view also runs them (`activate_action`), which is
-the path of `SendKeys`. While a confirmation dialog is open the keys do
-nothing. A later dialog with text entry (edit project, feature 5) must
-disable the keys too while it has the focus.
+the path of `SendKeys`. While a confirmation dialog or the project edit
+dialog is open, the keys do nothing (ADR 0016).

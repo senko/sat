@@ -21,8 +21,9 @@ ADR 0008 decided that GUI tests run on Xvfb with a private D-Bus session.
   exported, sat prints one line, `sat-automation-ready`, to stdout. If
   another instance owns the name already, sat quits with status 1.
 - **Shell IDs** are `u64` and are not reused within one run. M1 has one
-  shell, ID 1.
-- **Methods (M1):**
+  shell, ID 1 (from M2 on, many; see the addenda).
+- **Methods (M1; the addenda add more, and the introspection XML in
+  `automation.rs` is the full list):**
   - `Shells() -> at`
   - `ScreenText(t id) -> s`: plain text of the visible screen.
   - `SendText(t id, s text)`: bytes to the PTY, as typed (no key
@@ -262,3 +263,11 @@ For the project edit dialog (ADR 0016):
 - `LiveDialogs() -> t`: the number of dialogs that sat opened (edit
   dialogs, confirmations) and that still exist as objects. Tests use it to
   check that a closed dialog is freed (ADR 0016, "Lifetimes").
+
+## Addendum (2026-12-08): the status page (M2 gap tests)
+
+`WidgetState` changes in two ways. `visible` is true when the widget is
+visible and its parent shows it as a child (`gtk_widget_get_child_visible`):
+the page of a `GtkStack` that is not the visible one reports false. For an
+`AdwStatusPage`, `text` is its title, a newline and its description. The
+"No shell open" page has the widget name `status-page`.

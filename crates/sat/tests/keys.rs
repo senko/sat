@@ -62,7 +62,9 @@ fn check_table(name: &str, rows: &[(&[&str], &str)]) {
         let line = screen.lines().next().unwrap_or_default();
         let want = format!("|{expected}|qqq");
         if line != want {
-            wrong.push(format!("{keys:?}: got {line:?}, want {want:?}"));
+            wrong.push(format!(
+                "{keys:?}: got {line:?}, want {want:?}\nscreen:\n{screen}"
+            ));
         }
     }
     assert!(wrong.is_empty(), "wrong bytes:\n{}", wrong.join("\n"));

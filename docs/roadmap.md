@@ -352,6 +352,12 @@ needs attention (bell or notification; stays until the tab is shown).
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits.
+- Signals: a sat started with SIGINT or SIGQUIT ignored (`nohup sat`,
+  `sat &` in a non-interactive script) passes that to its shells, so
+  Ctrl+C does not interrupt programs there. Terminals reset signal
+  dispositions in the child before exec; in Rust that needs `pre_exec`
+  (unsafe code, an ADR under ADR 0002) or a safe API that does it. Not an
+  issue when sat starts from GNOME or from an interactive shell.
 - Closing a shell: a shell replaced with `exec prog` shows no foreground
   program, so sat closes it without asking.
 - pty-process sets close-on-exec on the PTY master after `openpt`, not in

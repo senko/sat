@@ -45,7 +45,8 @@ branch `spike/m1-renderer` (not merged).
   emoji sequences (skin tones, flags) take two cells.
 - Box drawing (U+2500–U+259F) and braille use the font first. If the golden
   screenshots show gaps, sat draws these characters in code (an idea from
-  Ghostty's documentation; no code read).
+  Ghostty's documentation; no code read). (The goldens showed gaps: box
+  drawing and block elements are drawn in code; see the addendum.)
 
 ## Consequences
 

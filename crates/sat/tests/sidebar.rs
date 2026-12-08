@@ -11,6 +11,8 @@
 )]
 mod support;
 
+use std::time::Duration;
+
 use gtk::{gio, glib::prelude::*};
 use support::{RowInfo, SHELL, STATE_FILE, Sat, WAIT, expected_grid};
 
@@ -546,4 +548,67 @@ fn hostile_project_and_shell_arguments_are_errors() {
     // Nothing changed.
     assert_eq!(sat.shells(), [SHELL]);
     assert_eq!(sat.visible_shell(), (SHELL, true));
+}
+
+/// The "No shell open" page as `WidgetState` reports it (M2 works item 7).
+fn status_page(sat: &Sat) -> support::WidgetState {
+    sat.widget_state("status-page")
+}
+
+#[test]
+fn the_empty_pane_shows_the_no_shell_page() {
+    let sat = Sat::start_empty("status-page");
+    // At start: no shell, the page is shown and names the ways to open one.
+    assert_eq!(sat.visible_shell(), (0, false));
+    let page = status_page(&sat);
+    assert!(page.visible, "the page is not shown at start");
+    assert!(page.text.starts_with("No shell open\n"), "{:?}", page.text);
+    for needle in ["Ctrl+Shift+T", "+ button", "New Project button"] {
+        assert!(page.text.contains(needle), "{needle:?} in {:?}", page.text);
+    }
+    // A shell opens: the page goes.
+    sat.activate_widget("new-shell-1");
+    assert_eq!(sat.visible_shell(), (1, true));
+    sat.wait_for("the page hidden", status_page, |p| !p.visible);
+    // The last shell ends: the page comes back.
+    sat.expect_text(1, "$", WAIT);
+    sat.send_text(1, "exit\n");
+    wait_gone(&sat, 1);
+    sat.wait_for("the page shown", status_page, |p| p.visible);
+    // The last shell closes: the page comes back too.
+    sat.activate_widget("new-shell-1");
+    sat.wait_for("the page hidden", status_page, |p| !p.visible);
+    sat.expect_text(2, "$", WAIT);
+    sat.close_shell(2);
+    wait_gone(&sat, 2);
+    sat.wait_for("the page shown", status_page, |p| p.visible);
+}
+
+#[test]
+fn a_hidden_shell_with_5_mb_of_output_shows_its_end() {
+    let sat = Sat::start("hidden-flood");
+    assert_eq!(sat.new_shell(1), 2);
+    sat.expect_text(2, "$", WAIT);
+    sat.show_shell(SHELL);
+    // About 4.9 MB, printed by the hidden shell 2 (`seq` of 700000 lines).
+    sat.send_text(2, "seq 1 700000; echo flood-done-$((40+2))\n");
+    sat.expect_text(2, "flood-done-42", Duration::from_secs(120));
+    assert_eq!(sat.visible_shell().0, SHELL);
+    sat.show_shell(2);
+    let text = sat.screen_text(2);
+    assert!(
+        text.contains("\n700000\n"),
+        "the end is not on the screen:\n{text}"
+    );
+    let (offset, total, visible) = sat.scroll_position(2);
+    assert_eq!(offset + visible, total, "not at the bottom");
+    // The history is bounded (libghostty-vt limits by bytes) and holds at
+    // least the default 10000 lines.
+    let history = total - visible;
+    assert!(
+        (10_000..300_000).contains(&history),
+        "history {history} rows (total {total}, visible {visible})"
+    );
+    // The shell works afterwards.
+    run(&sat, 2, "echo after", "af");
 }

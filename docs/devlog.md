@@ -3,7 +3,46 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 feature 5, project edit dialog
+## 2026-12-08: M2 exit test
+
+Measured on 1f6f956 (release, Xvfb, cairo, nothing else building):
+
+- Works item 14, hidden flood, 3 runs: hidden `cat` of the 100 MB corpus
+  0.58-0.60 s; the visible view drew 35-36 frames with a longest gap of
+  18-19 ms (limit 150 ms); the hidden view drew 0 frames.
+- Works item 16 (M1 still holds): `cat` of the corpus 1.14-1.18 s (limit
+  3.0 s), longest gap 19-34 ms (limit 150 ms); Ctrl+C to the next output
+  under 1.2 ms; 1,000 random 1 MiB streams without a panic (46 s).
+- Coverage map of the M2 works list (read-only review): every claim has
+  an asserting test except: "+" and Ctrl+Shift+T in a project directory
+  other than `$HOME`, the "No shell open" page, a real drag of the
+  sidebar edge, the shell keys as real keys and under the kitty keyboard
+  protocol, and a large hidden output outside the release test.
+- Gap tests (one implementer): "+" and a real Ctrl+Shift+T start in a
+  project directory from the state file; the "No shell open" page shows
+  with no shell and hides with one (widget name `status-page`;
+  `WidgetState` now reports a hidden stack page as not visible); a real
+  drag of the sidebar edge stops at 150 and 600 px and the grid follows;
+  real Ctrl+PgUp and Ctrl+Shift+PgUp/PgDn, also while the program uses
+  the kitty keyboard protocol (the program gets nothing); a hidden shell
+  with 4.9 MB of output shows its end. No bugs found.
+- Two test races, found under load (a second test process running next
+  to the tests):
+  - `keys.rs` tables failed in their first row (3 of 12 runs): the
+    `ready-42` marker before `exec cat` was printed with `echo`, and its
+    newline could arrive in a later read, after the test had cleared the
+    screen; the output then sat one line lower. The marker is now printed
+    without a newline (`Sat::exec_cat` and two copies). 10 of 10 green
+    under the same load.
+  - `render.rs` `hostile_output_renders_without_a_panic` failed once
+    with "the terminal has no size yet": since M2 the first shell's prompt
+    can come before its view's first size allocation. `Sat::start` now
+    also waits until the view has a size. 8 of 8 green under load.
+- Not a sat test bug: run as background jobs of a non-interactive shell
+  (`&`), the tests start with SIGINT ignored, which is inherited down to
+  the test shells, so the Ctrl+C test fails. docs/testing.md warns; the
+  backlog has the sat side (shells inherit ignored signals).
+
 
 - An edit button on each project row opens an AdwDialog (ADR 0016) with
   the name and the start directory (an entry and a folder chooser),

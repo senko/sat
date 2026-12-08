@@ -55,9 +55,12 @@ The priority of the watch decides responsiveness, not the thread. Details:
   uses only the child watch, never `try_wait` too: both reap with
   `waitpid`, and the second one finds no child. When a session is dropped
   (sat quits), `Session` makes one last non-blocking reap after the GUI
-  has removed its child watch; that does not conflict.
+  has removed its child watch; that does not conflict. (Replaced in M2:
+  the GUI's child watch outlives the terminal and the session leaves
+  reaping to it, see the addenda.)
 - **Input:** `Session::write_input` buffers at most 16 MiB. The GUI splits
   larger pastes and queues the rest when the PTY takes input again.
+  (Replaced: `Session::paste` queues pastes, see the addendum "paste".)
 - **Dependencies:** `pty-process` and `rustix` (non-blocking mode, poll;
   safe API).
 - **Queries:** libghostty-vt answers DSR and DA itself once sat writes its
