@@ -30,3 +30,5 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | GNOME Terminal's behaviour | It asks before it closes a tab with a running program; its tab keys (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q). No code read. |
 | GTK 4 documentation (GtkListBox sort function and selection, GtkStack, GtkPaned, GtkScrolledWindow `GTK_POLICY_EXTERNAL`), libadwaita `AdwStatusPage`, GLib `g_child_watch_add` | The sidebar and the shell lifecycle (ADR 0014). |
 | [dbus-daemon(1)](https://dbus.freedesktop.org/doc/dbus-daemon.1.html) | The private test bus configuration without service directories. |
+| libadwaita `AdwAlertDialog` documentation; POSIX `tcgetpgrp(3)`; Linux `pty(7)` | The confirmation dialogs for closing a shell and the window; the foreground-program check; hang-up of a closed shell. |
+| GTK 4 `GtkTextView` (behaviour and documentation) | Set an input method's client widget in `realize` and clear it in `unrealize`, so that the input method does not keep the widget alive (ADR 0014, "Lifetimes"). No code copied. |

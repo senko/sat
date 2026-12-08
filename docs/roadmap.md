@@ -181,7 +181,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
    GtkStack of views, the "No shell" page, new project, new shell, shell
    exit (the window stays), window title, start and first run, saving on
    each change; the automation interface for projects and shells.
-3. Shell keys and confirmations: Ctrl+Shift+T, Ctrl+Shift+W,
+3. (done) Shell keys and confirmations: Ctrl+Shift+T, Ctrl+Shift+W,
    Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q; the
    foreground-program check in `sat-term`; the confirmation dialogs for
    closing a shell and the window.
@@ -352,6 +352,13 @@ needs attention (bell or notification; stays until the tab is shown).
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits.
+- Tests: real key events (XTest) to test the window key controller on its
+  own (the shell keys are tested through `SendKeys`).
+- Closing a shell: a shell replaced with `exec prog` shows no foreground
+  program, so sat closes it without asking.
+- pty-process sets close-on-exec on the PTY master after `openpt`, not in
+  one step; a fork in another thread in between would keep the master
+  open (sat spawns only from the main thread).
 - Sidebar: arrow keys on a shell row and Tab to the "+" button are not
   tested (needs XTest, feature 4, or an owner check).
 - The shell inherits sat's environment as is (including `GDK_*` and

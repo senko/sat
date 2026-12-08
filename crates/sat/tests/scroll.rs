@@ -132,8 +132,10 @@ fn page_keys_without_shift_go_to_the_program() {
     sat.send_keys(SHELL, &["bar", "Page_Up", "Page_Down", "bar"]);
     sat.expect_text(SHELL, "|^[[5~^[[6~|", WAIT);
     sat.feed_output(SHELL, CLEAR.as_bytes());
-    sat.send_keys(SHELL, &["bar", "<Control>Page_Up", "<Alt>Page_Down", "bar"]);
-    sat.expect_text(SHELL, "|^[[5;5~^[[6;3~|", WAIT);
+    // Ctrl+PageUp/PageDown switch shells (ADR 0010 addendum); Alt keeps
+    // its encoding.
+    sat.send_keys(SHELL, &["bar", "<Alt>Page_Up", "<Alt>Page_Down", "bar"]);
+    sat.expect_text(SHELL, "|^[[5;3~^[[6;3~|", WAIT);
     assert_eq!(sat.scroll_position(SHELL), position);
     assert!(at_bottom(&sat));
 }

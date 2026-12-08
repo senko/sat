@@ -11,6 +11,7 @@ mod automation;
 mod clipboard;
 mod font;
 mod input;
+mod live;
 mod render;
 mod settings;
 mod sidebar;

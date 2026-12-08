@@ -67,6 +67,54 @@ pub(crate) enum Shortcut {
     /// Change the font size of this terminal (Ctrl+= and so on). Always
     /// taken, also in the alternate screen.
     FontSize(FontSizeChange),
+    /// A key of the window, not of the terminal (new, close, switch and
+    /// move shells, quit). Always taken.
+    App(AppShortcut),
+}
+
+/// The window-level shortcuts (roadmap M2 item 8, ADR 0010 addendum).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AppShortcut {
+    /// Ctrl+Shift+T: a new shell.
+    NewShell,
+    /// Ctrl+Shift+W: close the visible shell.
+    CloseShell,
+    /// Ctrl+PageUp: show the previous shell.
+    PreviousShell,
+    /// Ctrl+PageDown: show the next shell.
+    NextShell,
+    /// Ctrl+Shift+PageUp: move the visible shell up.
+    MoveShellUp,
+    /// Ctrl+Shift+PageDown: move the visible shell down.
+    MoveShellDown,
+    /// Ctrl+Shift+Q: close the window.
+    Quit,
+}
+
+impl AppShortcut {
+    /// Every shortcut, to register the actions.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::NewShell,
+        Self::CloseShell,
+        Self::PreviousShell,
+        Self::NextShell,
+        Self::MoveShellUp,
+        Self::MoveShellDown,
+        Self::Quit,
+    ];
+
+    /// The name of the window action that runs it (`win.<name>`).
+    pub(crate) fn action_name(self) -> &'static str {
+        match self {
+            Self::NewShell => "new-shell",
+            Self::CloseShell => "close-shell",
+            Self::PreviousShell => "previous-shell",
+            Self::NextShell => "next-shell",
+            Self::MoveShellUp => "move-shell-up",
+            Self::MoveShellDown => "move-shell-down",
+            Self::Quit => "quit",
+        }
+    }
 }
 
 /// How a font size shortcut changes the size.
@@ -87,6 +135,11 @@ pub(crate) enum FontSizeChange {
 /// Ctrl+Shift+C copies and Ctrl+Shift+V pastes (roadmap item 7, ADR 0011).
 /// The modifiers must be exactly those; Caps lock and Num lock do not
 /// count.
+///
+/// Window keys (M2, ground rules): Ctrl+PageUp/PageDown show the
+/// previous/next shell, Ctrl+Shift+PageUp/PageDown move the shell,
+/// Ctrl+Shift+T opens and Ctrl+Shift+W closes a shell, Ctrl+Shift+Q
+/// closes the window. The same exact-modifier rule applies.
 ///
 /// Font size (roadmap item 9): with Ctrl alone, `=`, `+` and keypad `+`
 /// make the text larger, `-` and keypad `-` smaller, `0` and keypad `0`
@@ -114,6 +167,12 @@ pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Sh
                 Some(Shortcut::FontSize(FontSizeChange::Smaller))
             }
             gdk::Key::_0 | gdk::Key::KP_0 => Some(Shortcut::FontSize(FontSizeChange::Reset)),
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => {
+                Some(Shortcut::App(AppShortcut::PreviousShell))
+            }
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => {
+                Some(Shortcut::App(AppShortcut::NextShell))
+            }
             _ => None,
         };
     }
@@ -124,6 +183,15 @@ pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Sh
             gdk::Key::C | gdk::Key::c => Some(Shortcut::Copy),
             gdk::Key::V | gdk::Key::v => Some(Shortcut::Paste),
             gdk::Key::plus | gdk::Key::KP_Add => Some(Shortcut::FontSize(FontSizeChange::Larger)),
+            gdk::Key::T | gdk::Key::t => Some(Shortcut::App(AppShortcut::NewShell)),
+            gdk::Key::W | gdk::Key::w => Some(Shortcut::App(AppShortcut::CloseShell)),
+            gdk::Key::Q | gdk::Key::q => Some(Shortcut::App(AppShortcut::Quit)),
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => {
+                Some(Shortcut::App(AppShortcut::MoveShellUp))
+            }
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => {
+                Some(Shortcut::App(AppShortcut::MoveShellDown))
+            }
             _ => None,
         };
     }
@@ -510,16 +578,55 @@ mod tests {
     }
 
     #[test]
+    fn window_keys() {
+        use AppShortcut::{CloseShell, MoveShellDown, MoveShellUp, NewShell, NextShell};
+        use AppShortcut::{PreviousShell, Quit};
+        use gdk::ModifierType as M;
+        let ctrl = M::CONTROL_MASK;
+        let both = ctrl | M::SHIFT_MASK;
+        let app = |k, m| match intercept(k, m) {
+            Some(Shortcut::App(a)) => Some(a),
+            _ => None,
+        };
+        assert_eq!(app(gdk::Key::Page_Up, ctrl), Some(PreviousShell));
+        assert_eq!(
+            app(gdk::Key::Page_Down, ctrl | M::LOCK_MASK),
+            Some(NextShell)
+        );
+        assert_eq!(app(gdk::Key::Page_Up, both), Some(MoveShellUp));
+        assert_eq!(app(gdk::Key::Page_Down, both), Some(MoveShellDown));
+        for (upper, lower, want) in [
+            (gdk::Key::T, gdk::Key::t, NewShell),
+            (gdk::Key::W, gdk::Key::w, CloseShell),
+            (gdk::Key::Q, gdk::Key::q, Quit),
+        ] {
+            assert_eq!(app(upper, both), Some(want));
+            assert_eq!(app(lower, both), Some(want));
+            // Without Shift, with Alt or Super: the program gets the key.
+            assert_eq!(app(lower, ctrl), None);
+            assert_eq!(app(upper, M::SHIFT_MASK), None);
+            assert_eq!(app(upper, both | M::ALT_MASK), None);
+            assert_eq!(app(upper, both | M::SUPER_MASK), None);
+            assert_eq!(app(lower, M::empty()), None);
+        }
+        for m in [ctrl | M::ALT_MASK, both | M::ALT_MASK, ctrl | M::SUPER_MASK] {
+            assert_eq!(app(gdk::Key::Page_Up, m), None);
+            assert_eq!(app(gdk::Key::Page_Down, m), None);
+        }
+        // Plain and Shift paging keep their meaning.
+        assert_eq!(app(gdk::Key::Page_Up, M::empty()), None);
+        assert_eq!(app(gdk::Key::Page_Up, M::SHIFT_MASK), None);
+        let names: std::collections::HashSet<_> =
+            AppShortcut::ALL.iter().map(|a| a.action_name()).collect();
+        assert_eq!(names.len(), AppShortcut::ALL.len());
+    }
+
+    #[test]
     fn other_keys_are_not_intercepted() {
         use gdk::ModifierType as M;
         assert_eq!(intercept(gdk::Key::Page_Up, M::empty()), None);
-        assert_eq!(intercept(gdk::Key::Page_Down, M::CONTROL_MASK), None);
         assert_eq!(
             intercept(gdk::Key::Page_Up, M::SHIFT_MASK | M::ALT_MASK),
-            None
-        );
-        assert_eq!(
-            intercept(gdk::Key::Page_Up, M::SHIFT_MASK | M::CONTROL_MASK),
             None
         );
         assert_eq!(intercept(gdk::Key::Home, M::SHIFT_MASK), None);

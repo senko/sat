@@ -3,7 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 feature 2, sidebar and many shells
+## 2026-12-08: M2 feature 3, shell keys and confirmations; a leak fixed
+
+- Keys (owner decision, as GNOME Terminal): Ctrl+Shift+T new shell in the
+  visible shell's project (else the first project, else a new project),
+  Ctrl+Shift+W close the shell, Ctrl+PgUp/PgDn previous/next shell with
+  wrap-around, Ctrl+Shift+PgUp/PgDn move the shell within its project,
+  Ctrl+Shift+Q close the window. They are window actions, so they also
+  work with the focus in the sidebar; plain Ctrl+Q and PgUp go to the
+  program (ADR 0010 addendum).
+- A close button on each shell row (shown on hover and on the selected
+  row). Closing asks with an AdwAlertDialog when a program other than the
+  shell is in the foreground (`Session::foreground_job`, `tcgetpgrp`);
+  closing the window asks when a shell is open (ADR 0014 addendum).
+  Automation: `CloseShell`, `Alert`, `AlertRespond`, `SendKeys(0, ...)`.
+- Leak (found by the feature 3 implementer, fixed in a separate round):
+  closed and ended shells kept their view, terminal state, PTY session
+  and two fds. Every view was the client widget of its own input method,
+  which holds a reference to its client (since M1; with one terminal it
+  did not matter), and the window kept the last shell's view as its focus
+  widget. The view now sets the client widget only while realized, and
+  the focus is released before a focused view is removed. Measured with a
+  new `LiveObjects` method: 7 shells, all closed or ended, left 8 objects
+  of each kind and 27 fds before; now 0 and 14 (the start value). Closing
+  the PTY hangs up the shell, so the explicit SIGHUP that hid the leak is
+  gone (ADR 0014 addendum "Lifetimes").
+- Known limits: a shell replaced with `exec prog` shares the shell's
+  process group, so closing it does not ask; between fork and exec of a
+  job the dialog can name "bash" for a moment.
+- Review (clean context): no bugs; every close path and the last focused
+  shell leave no live objects. Fixed from it: a shell that ended while its
+  "program is running" dialog was open left the dialog, and the shell
+  keys did nothing until it was answered; the dialog now closes with its
+  shell (new test; it fails without the fix). ADR 0014 lists the
+  processes that outlive a closed shell (`nohup`, `setsid`, `trap '' HUP`).
+
 
 - The window has the sidebar and many shells (ADR 0014). `App` owns the
   model; a flat GtkListBox (project rows with "+", shell rows with the

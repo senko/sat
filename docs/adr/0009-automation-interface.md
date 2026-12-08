@@ -172,3 +172,30 @@ with `NewShell` (it gets ID 1).
   class name, for example "GtkPaned"): `net.senko.Sat.Error.Failed`, so
   that a test cannot pass by acting on nothing or on the wrong widget.
   Feature 5 extends it to dialogs.
+
+## Addendum (2026-12-08): closing shells, dialogs, window keys (M2 feature 3)
+
+- `CloseShell(t id)`: as the close button of the shell's row: at the
+  prompt the shell closes at once; with a program running in the
+  foreground a dialog opens. An unknown ID:
+  `net.senko.Sat.Error.UnknownShell`; another dialog is open:
+  `net.senko.Sat.Error.Failed`. The close button is also reachable with
+  `ActivateWidget("close-shell-ID")`.
+- `Alert() -> (s heading, s body, as responses)`: the open dialog; empty
+  strings and an empty array when none is open. The response IDs are in
+  button order, Cancel first (`cancel`, then `close` or `quit`).
+- `AlertRespond(s response)`: answers the open dialog as a click on that
+  button, and closes it. No dialog open, or a response that the dialog does
+  not have: `org.freedesktop.DBus.Error.InvalidArgs`. Feature 5 uses it for
+  the delete confirmation of the edit dialog.
+- `SendKeys(0, accelerators)`: shell ID 0 is the window: only sat's own
+  window keys are valid (ADR 0010 addendum); any other accelerator gives
+  `InvalidArgs` and nothing runs. It tests the keys when no shell is open.
+  `SendKeys` with a shell ID runs a window key on the visible shell, not on
+  the shell of the ID.
+- `Quit` still quits at once, without the confirmation dialog.
+- `LiveObjects() -> (t terminals, t views, t sessions)`: how many
+  terminals, terminal views and PTY sessions exist in sat now (live-instance
+  counters, ADR 0014 addendum "Lifetimes"). Tests use it to check that a
+  closed or ended shell frees its terminal. Takes no arguments; it reads
+  counters and changes nothing.

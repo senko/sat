@@ -165,6 +165,14 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52
   writes. The read watch runs below GTK's redraw priority, so the frame
   clock keeps its rate during a flood of output.
+- Lifetimes ([ADR 0014](adr/0014-sidebar-and-shells.md) addendum
+  "Lifetimes"): `App` owns the views, each view owns its terminal, the
+  terminal owns its session and sources. Closures that GLib, GTK or the
+  terminal keep hold weak references only; the view is the input method's
+  client widget only while realized, and `App` unsets the window focus
+  before it removes a focused view. `live.rs` counts terminals and views
+  (`LiveObjects` in the automation interface; `sat_term::live_sessions`
+  counts sessions).
 - `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
   terminal (ADR 0006): grid at the top left, background fill, focus
   (hollow cursor without it), screenshot to PNG. It takes the focus on a
@@ -222,7 +230,7 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `automation.rs` is the full method list (input, screen text, waits,
   screenshots, geometry and resize, scrolling, pointer, clipboards, font
   size, frame statistics, projects and shells, sidebar rows, widget
-  activation by name). Without the flag, the interface does not exist.
+  activation by name, live-object counts). Without the flag, the interface does not exist.
 
 ## External components
 

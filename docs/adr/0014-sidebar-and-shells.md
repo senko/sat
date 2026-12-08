@@ -125,3 +125,130 @@ and its terminal since M1).
   (`GTK_POLICY_EXTERNAL`); libadwaita's `AdwStatusPage`; GLib's
   `g_child_watch_add` documentation (reaping). No code from other
   projects.
+
+## Addendum: closing shells and the window (2026-12-08)
+
+**Close a shell** (close button `close-shell-ID` on each shell row, or
+Ctrl+Shift+W for the visible shell; ADR 0010 addendum). The button is flat
+and small, always in the layout, and visible (opacity) on the hovered and
+the selected row. At the prompt the shell closes at once. When a program
+other than the shell runs in the foreground, sat asks first with an
+`AdwAlertDialog`: heading "<program> is running", body "Close the shell?",
+responses `cancel` (default and close response) and a destructive `close`.
+Closing removes the row and the view at once, as for a shell that ended,
+and the shell from `Model::shell_after_removal` is shown. The terminal goes
+with the view, and its session closes the PTY master: the kernel hangs up
+the shell (SIGHUP), which passes it on to its jobs. The child watch reaps
+the process (addendum "Lifetimes" below).
+
+**Foreground program** (`Session::foreground_job`): `tcgetpgrp` on the PTY
+master gives the foreground process group of the slave; a group other than
+the shell's PID is a running program, named from `/proc/<pgid>/comm`.
+Limits: a shell replaced by `exec program` is the program, in the shell's
+own group, so sat sees no job and closes at once. For a moment between the
+fork and the `exec` of a command, the job is a forked copy of the shell,
+and the dialog names the shell program (for example "bash"). A background
+job does not count.
+
+**No explicit SIGHUP.** A first version also sent SIGHUP to the shell's
+PID (`Session::hangup`), because in tests the shell stayed alive after its
+view was removed. The cause was a leak of the view (addendum "Lifetimes").
+With the leak fixed, closing the PTY master hangs up the shell, and the
+explicit signal is gone:
+
+- Only sat holds the PTY master (opened close-on-exec), so no child can
+  keep it open. A child that keeps the slave side open does not stop the
+  hangup.
+- The kernel sends SIGHUP (and SIGCONT) to the session leader, the shell,
+  as the explicit signal did; the shell passes SIGHUP on to its jobs. The
+  tests check that the shell and a `sleep 30` in the foreground end.
+- A signal by PID needs care: the PID must not be reaped yet.
+- With an explicit signal, a leak of the terminal does not show: the
+  processes end, but the terminal state and the PTY stay. Without it, the
+  no-zombie tests and the leak test catch a leak.
+
+A program that ignores SIGHUP survives either way, without its terminal
+(reads give end of file); the shell is gone from the window anyway. The
+same holds for programs that left the shell's session or ignore the
+signal on purpose: `nohup`, `setsid`, daemons, a shell with
+`trap '' HUP`. They outlive their window; when such a direct child of sat
+exits later, the GLib child watch reaps it.
+
+A shell that ends while its "program is running" dialog is open closes
+that dialog: the question has no subject any more, and the shell keys
+work again (they do nothing while a dialog is open). The quit dialog
+stays when a shell ends.
+
+**Close the window** (window close button, Ctrl+Shift+Q): the window's
+`close-request` handler asks with an `AdwAlertDialog` ("Quit sat?" / "N
+shells are open.", `cancel` and a destructive `quit`) when at least one
+shell is open, and closes at once with none. Confirming sets a flag and
+closes the window from an idle callback. The automation method `Quit`
+quits without a dialog. While a dialog is open, a second request (key,
+button, `CloseShell`) is refused.
+
+Dialog answers come once: closing an `AdwAlertDialog` after a response
+emits the close response again, and the handler ignores it.
+Sources: libadwaita documentation of `AdwAlertDialog`; tcgetpgrp(3),
+pty(7). The `Session::foreground_job` code is sat's own (survey spike).
+
+## Addendum: lifetimes (2026-12-08)
+
+A closed or ended shell must free its terminal state (up to about 20 MiB
+with a full scrollback), its view, its GLib sources and its PTY. Before
+this addendum, none of them was freed: every view kept itself alive.
+
+**Who owns what.**
+
+- `App.shells` owns the `TerminalView` of each shell; the `GtkStack` holds
+  it as a child while it is in the stack.
+- The view owns its `Terminal`: the only lasting strong reference to the
+  terminal's shared state. Other clones (automation calls, key handlers)
+  live only for one call.
+- The terminal state owns the `sat_term::Session` (screen, scrollback,
+  PTY master, child) and the IDs of its GLib sources. Its drop removes the
+  read watch, the write watch and the timeouts of `WaitForText`; the child
+  watch stays until the child exits (reaping, above).
+
+**What a closure may hold.** A closure that GLib, GTK or the terminal
+keeps (fd watches, the child watch, timeouts, idle callbacks, signal
+handlers, controllers, dialog responses, the terminal's callbacks and its
+redraw) holds a weak reference (`Rc::downgrade`, `ObjectExt::downgrade`)
+to the application, a view or a terminal, and plain values such as the
+shell ID. It never holds a strong one. The automation target holds the
+application strongly; the application lives as long as the process.
+
+**References that GTK holds.** The two causes of the leak were here, not
+in sat's closures:
+
+- The input method (`GtkIMMulticontext`) holds a reference to its client
+  widget. The view set itself as client widget at construction, so each
+  view kept itself alive. Now the view sets it in `realize` and clears it
+  in `unrealize`, as GTK's own text widgets do.
+- The window holds a reference to its focus widget until the focus moves.
+  When the last shell goes, no next shell takes the focus, and the removed
+  view stayed alive as the focus widget. `App::shell_ended` now unsets the
+  window's focus first when the focus is in the view that goes.
+
+**Order of a close or end.** `App::shell_ended` removes the shell from the
+model and from `App.shells`, shows the next shell (which takes the focus)
+or the status page (the focus is unset), and removes the view from the
+stack. The last reference goes at the end of the call: the view drops the
+terminal, the terminal's drop removes its sources, and the session closes
+the PTY, which hangs up a shell that still runs.
+
+**Check.** The automation method `LiveObjects` returns the number of
+terminals, views and sessions that exist (counters in `crate::live` and
+`sat_term::live_sessions`). The test
+`closed_and_ended_shells_free_their_terminals` closes and ends shells in
+every way and checks that these numbers and the open file descriptors of
+sat go back to the values for the remaining shells. A shell has two file
+descriptors in sat: the PTY master and the pidfd of the GLib child watch
+(GLib 2.84). Before the fix, after 6 closed or ended shells of 7, then the
+last two: (8, 8, 8) objects and 5 shell processes stayed without the
+explicit SIGHUP; after it: (0, 0, 0) and 2 fewer file descriptors than
+with one shell.
+
+Sources: GTK 4 documentation of `gtk_im_context_set_client_widget` and
+`gtk_window_set_focus`; the realize/unrealize use of the client widget in
+GTK's `GtkTextView` (idea only). No code from other projects.

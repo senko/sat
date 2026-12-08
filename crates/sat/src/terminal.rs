@@ -16,10 +16,13 @@
 //! changed the screen. The application ([`crate::app`]) creates one
 //! `Terminal` per shell, each with the ID that the model gave the shell.
 //!
-//! When the last clone of a `Terminal` is dropped before the child has
-//! exited (the shell is closed, or the PTY reported the end of file before
-//! the child exit), the child watch stays: GLib reaps the child when it
-//! exits, so that no zombie stays (ADR 0014).
+//! The closures of the GLib sources hold a weak reference to the terminal,
+//! so the sources never keep it alive. When the last clone of a `Terminal`
+//! is dropped, the read and write watches and the timeouts are removed and
+//! the session closes the PTY, which hangs up a shell that still runs. The
+//! child watch stays when the child has not exited yet: GLib reaps the
+//! child when it exits, so that no zombie stays (ADR 0014 and its addendum
+//! "Lifetimes").
 
 use std::{
     cell::RefCell,
@@ -130,6 +133,8 @@ struct Shared {
     callbacks: Callbacks,
     /// Runs after output that changed the screen.
     redraw: RefCell<Option<Box<dyn Fn()>>>,
+    /// Counts this terminal in `live::TERMINALS`.
+    _live: crate::live::Token,
 }
 
 /// One running shell. Clones share the shell. When the last clone is
@@ -197,6 +202,7 @@ impl Terminal {
             }),
             callbacks,
             redraw: RefCell::new(None),
+            _live: crate::live::Token::new(&crate::live::TERMINALS),
         });
 
         let weak = Rc::downgrade(&shared);
@@ -247,6 +253,25 @@ impl Terminal {
     /// True once the shell has ended (end of file or child exit).
     pub(crate) fn has_ended(&self) -> bool {
         self.shared.state.borrow().exited
+    }
+
+    /// The name of the program that runs in the foreground of the shell's
+    /// terminal when it is not the shell itself (`Session::foreground_job`),
+    /// cleaned for display; `None` at the prompt or after the end. An
+    /// unreadable name becomes "A program".
+    pub(crate) fn foreground_program(&self) -> Option<String> {
+        let state = self.shared.state.borrow();
+        if state.exited {
+            return None;
+        }
+        let (_, name) = state.session.foreground_job()?;
+        let name = sat_core::text::strip_hidden(&name, MAX_TITLE_CHARS);
+        let name = name.trim();
+        Some(if name.is_empty() {
+            "A program".to_owned()
+        } else {
+            name.to_owned()
+        })
     }
 
     /// Sets the function that runs after output that changed the screen

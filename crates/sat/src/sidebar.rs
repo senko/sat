@@ -8,7 +8,8 @@
 //!   in [`Model::rows`]. A change of order is `invalidate_sort()`: the row
 //!   widgets, the focus and the selection stay.
 //! - Widget names: `project-ID`, `shell-ID`, `new-shell-ID` (the "+"
-//!   button) and `new-project`. The sort function reads the row from the
+//!   button), `close-shell-ID` (the close button of a shell row) and
+//!   `new-project`. The sort function reads the row from the
 //!   name; the automation interface finds widgets by it.
 //! - Selection: the row of the visible shell is the selected row. Selecting
 //!   a shell row (keyboard) shows its shell; activating it (click, Enter)
@@ -49,6 +50,30 @@ pub(crate) fn row_name(row: Row) -> String {
     }
 }
 
+/// The widget name of the close button of a shell row.
+pub(crate) fn close_button_name(shell: ShellId) -> String {
+    format!("close-shell-{shell}")
+}
+
+/// Style of the close buttons: small, and visible only on the hovered and
+/// the selected row.
+const CSS: &str = "
+button.close-shell { min-width: 0; min-height: 0; padding: 2px; opacity: 0; }
+row:hover button.close-shell, row:selected button.close-shell { opacity: 1; }
+";
+
+/// Adds [`CSS`] for the display of `widget` (once per display is enough;
+/// a second call only adds the same rules again).
+fn install_css(widget: &impl IsA<gtk::Widget>) {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(CSS);
+    gtk::style_context_add_provider_for_display(
+        &widget.display(),
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+}
+
 /// Parses [`row_name`]. `None` for any other text.
 pub(crate) fn parse_row_name(name: &str) -> Option<Row> {
     if let Some(id) = name.strip_prefix("project-") {
@@ -75,6 +100,8 @@ pub(crate) struct Actions {
     pub(crate) new_shell: Box<dyn Fn(ProjectId)>,
     /// The "New Project" button.
     pub(crate) new_project: Box<dyn Fn()>,
+    /// The close button of a shell row.
+    pub(crate) close_shell: Box<dyn Fn(ShellId)>,
 }
 
 /// One row as the automation interface reports it.
@@ -169,6 +196,7 @@ impl Sidebar {
             actions,
         }));
         sidebar.connect_signals(&new_project);
+        install_css(&sidebar.0.root);
         sidebar
     }
 
@@ -340,11 +368,34 @@ impl Sidebar {
                 label.add_css_class("heading");
                 content.append(&self.new_shell_button(id));
             }
-            Row::Shell(_) => {
+            Row::Shell(id) => {
                 content.set_margin_start(SHELL_INDENT);
+                content.append(&self.close_button(id));
             }
         }
         RowWidgets { row: widget, label }
+    }
+
+    /// The close button of a shell row. It is always in the layout and
+    /// shown (opacity, so that the row does not change its size) on the
+    /// hovered and the selected row; see [`CSS`].
+    fn close_button(&self, shell: ShellId) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .name(close_button_name(shell))
+            .icon_name("window-close-symbolic")
+            .tooltip_text("Close Shell")
+            .css_classes(["flat", "close-shell"])
+            .focus_on_click(false)
+            .focusable(false)
+            .valign(gtk::Align::Center)
+            .build();
+        let weak = Rc::downgrade(&self.0);
+        button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                (inner.actions.close_shell)(shell);
+            }
+        });
+        button
     }
 
     /// The "+" button of a project row.

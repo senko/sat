@@ -167,6 +167,34 @@ that is gone (the shell starts in `$HOME`), a damaged state file (kept as
 with the usual deadline). Real pointer and wheel input (XTest) comes with
 drag and drop (M2 feature 4).
 
+## Shell key and dialog tests
+
+`crates/sat/tests/shell_keys.rs` (ADR 0010, 0014 and 0009 addenda) checks
+the window keys with `SendKeys` (shell ID 0 is the window, for the cases
+with no shell open), the close button with `ActivateWidget`, and the
+dialogs with `Alert`, `AlertRespond` and `CloseShell`: new shell in the
+right project (also with no shell and with no project), close at the
+prompt and with `sleep 30` running (Cancel keeps it, Close ends the shell
+and the program, no zombie), a background job does not ask, the quit
+dialog with and without shells and with the window key (`Quit` quits
+without a dialog), that the window keys do not reach `cat -vT` while
+plain Ctrl+Q and PageUp do, wrap-around switching, the move rules, and
+hostile arguments (unknown shells, responses, non-window keys for ID 0).
+The harness has no real key events yet, so the key controller of the
+window is not tested by itself. A program started with `exec` shares the
+shell's process group and shows no foreground job; use a plain command in
+tests. Wait until `sleep` has the process (`start_sleep`): right after the
+fork the job is a copy of `bash`.
+
+Leak check: `closed_and_ended_shells_free_their_terminals` closes and ends
+shells in every way (close button, key, `CloseShell`, the dialog, `exit`,
+and the last shell, which has the focus) and waits until `LiveObjects`
+(terminals, views, sessions) and the number of open file descriptors of
+sat (`Sat::open_fds`, `/proc/PID/fd`) are back at the values for the
+remaining shells. A shell has two file descriptors in sat (the PTY master
+and the pidfd of the child watch). Add a case to it when a new way to
+close or replace a shell comes (ADR 0014 addendum "Lifetimes").
+
 ## Scroll tests
 
 `crates/sat/tests/scroll.rs` uses `Scroll` and `ScrollPosition`: wheel and

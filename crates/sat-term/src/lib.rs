@@ -28,7 +28,7 @@ pub use screen::{
     Progress, Screen, ScreenOptions, ScrollPosition,
 };
 pub use selection::Pointer;
-pub use session::{Poll, ReadOutcome, Session, SessionOptions};
+pub use session::{Poll, ReadOutcome, Session, SessionOptions, live_sessions};
 
 /// Errors from the terminal engine and the PTY.
 #[derive(Debug, thiserror::Error)]

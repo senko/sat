@@ -13,6 +13,14 @@
 //! - Shell end: the row and the view go; the shell that
 //!   `Model::shell_after_removal` names is shown, else the status page.
 //!   The window stays.
+//! - Close a shell (close button, Ctrl+Shift+W): at the prompt at once; with
+//!   a program in the foreground after a confirmation dialog. Its row and
+//!   view go as for a shell that ended; the terminal goes with the view,
+//!   and the closed PTY hangs up the shell.
+//! - Close the window (window button, Ctrl+Shift+Q): with shells open after
+//!   a confirmation dialog.
+//! - Keys ([`AppShortcut`]): window actions `win.<name>`; a key controller
+//!   of the window and the terminal views both run them.
 //! - Window title: the title of the visible shell, else [`DEFAULT_TITLE`].
 //!   A shell row shows the title, else the shell's program name.
 //! - Saved state (ADR 0013): loaded at the start (no shell opens), saved
@@ -31,15 +39,16 @@ use std::{
 
 use adw::prelude::*;
 use anyhow::{Context as _, anyhow};
-use gtk::{gdk, glib};
+use gtk::{gdk, gio, glib};
 use sat_core::{
-    model::{Model, Project, ProjectId, Row, ShellId},
+    model::{Direction, Model, Project, ProjectId, Row, ShellId},
     state::{self, Origin, SavedProject},
     text::DEFAULT_PROJECT_NAME,
 };
 
 use crate::{
     clipboard,
+    input::{self, AppShortcut, Input, Shortcut},
     sidebar::{self, Actions, Sidebar},
     terminal::{Callbacks, DEFAULT_TITLE, Terminal},
     view::{self, TerminalView},
@@ -103,7 +112,32 @@ pub(crate) struct App {
     /// directory when a project's own does not exist.
     home: PathBuf,
     saver: Saver,
+    /// The confirmation dialog that is open, if any (at most one).
+    alert: RefCell<Option<Alert>>,
+    /// Set when the user confirmed the quit: the window then closes.
+    quit_confirmed: Cell<bool>,
 }
+
+/// A confirmation dialog that is open.
+struct Alert {
+    dialog: adw::AlertDialog,
+    /// The response IDs, Cancel first.
+    responses: Vec<&'static str>,
+    /// The shell that the dialog asks about (closing a shell), if any. When
+    /// that shell ends, the dialog closes.
+    shell: Option<ShellId>,
+}
+
+/// What the automation interface reads of the open dialog.
+#[derive(Default)]
+pub(crate) struct AlertInfo {
+    pub(crate) heading: String,
+    pub(crate) body: String,
+    pub(crate) responses: Vec<String>,
+}
+
+/// The response ID of the Cancel button of every dialog.
+const CANCEL: &str = "cancel";
 
 impl App {
     /// Builds the window (not shown yet) with the saved projects and no
@@ -132,8 +166,11 @@ impl App {
                 visible: Cell::new(None),
                 home,
                 saver,
+                alert: RefCell::new(None),
+                quit_confirmed: Cell::new(false),
             }
         });
+        app.connect_window();
         app.sync_sidebar();
         app.set_default_size();
         app
@@ -249,6 +286,258 @@ impl App {
         true
     }
 
+    /// Registers the window actions of the keys ([`AppShortcut`]), the key
+    /// controller that runs them wherever the focus is, and the
+    /// confirmation of the window's close button.
+    fn connect_window(self: &Rc<Self>) {
+        for shortcut in AppShortcut::ALL {
+            let action = gio::SimpleAction::new(shortcut.action_name(), None);
+            let weak = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                if let Some(app) = weak.upgrade() {
+                    app.run_shortcut(shortcut);
+                }
+            });
+            self.window.add_action(&action);
+        }
+        // Capture phase: the keys work with the focus in the sidebar too.
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, keyval, _, state| {
+            if let (Some(app), Some(Shortcut::App(shortcut))) =
+                (weak.upgrade(), input::intercept(keyval, state))
+            {
+                app.run_shortcut(shortcut);
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+        self.window.add_controller(keys);
+        let weak = Rc::downgrade(self);
+        self.window
+            .connect_close_request(move |_| match weak.upgrade() {
+                Some(app) if !app.may_close_window() => glib::Propagation::Stop,
+                _ => glib::Propagation::Proceed,
+            });
+    }
+
+    /// Runs a window key. Nothing happens while a dialog is open.
+    fn run_shortcut(self: &Rc<Self>, shortcut: AppShortcut) {
+        if self.alert.borrow().is_some() {
+            return;
+        }
+        let visible = self.visible.get();
+        match shortcut {
+            AppShortcut::NewShell => {
+                if let Err(e) = self.new_shell_here() {
+                    log::error!("{e:#}");
+                }
+            }
+            AppShortcut::CloseShell => {
+                if let Some(id) = visible
+                    && let Err(e) = self.close_shell(id)
+                {
+                    log::warn!("{e:#}");
+                }
+            }
+            AppShortcut::PreviousShell | AppShortcut::NextShell => {
+                let dir = if shortcut == AppShortcut::NextShell {
+                    Direction::Next
+                } else {
+                    Direction::Previous
+                };
+                let target = self.model.borrow().adjacent_shell(visible, dir);
+                if let Some(id) = target {
+                    self.show_shell(id, true);
+                }
+            }
+            AppShortcut::MoveShellUp | AppShortcut::MoveShellDown => {
+                let dir = if shortcut == AppShortcut::MoveShellDown {
+                    Direction::Next
+                } else {
+                    Direction::Previous
+                };
+                self.shift_shell(visible, dir);
+            }
+            AppShortcut::Quit => self.window.close(),
+        }
+    }
+
+    /// Opens a shell at the end of the project of the visible shell; with
+    /// none visible, in the first project; with no project, in a new one.
+    fn new_shell_here(self: &Rc<Self>) -> anyhow::Result<ShellId> {
+        let project = {
+            let model = self.model.borrow();
+            self.visible
+                .get()
+                .and_then(|shell| model.project_of(shell))
+                .or_else(|| model.projects().first().map(|p| p.id))
+        };
+        match project {
+            Some(project) => self.new_shell(project),
+            None => self.new_project().1,
+        }
+    }
+
+    /// Moves `shell` one place up or down in its project (keeps the view,
+    /// the row and the focus).
+    fn shift_shell(&self, shell: Option<ShellId>, dir: Direction) {
+        let Some(shell) = shell else { return };
+        let plan = self.model.borrow().plan_shift(shell, dir);
+        if let Some(plan) = plan
+            && self.model.borrow_mut().apply(plan).is_ok()
+        {
+            self.sync_sidebar();
+            self.save();
+        }
+    }
+
+    /// Closes shell `id` as its close button does: at once at the prompt,
+    /// after a question when a program runs in the foreground. Its row and
+    /// view go as for a shell that ended ([`App::shell_ended`]), which
+    /// hangs up the shell, and the shell from `Model::shell_after_removal`
+    /// is shown.
+    pub(crate) fn close_shell(self: &Rc<Self>, id: ShellId) -> anyhow::Result<()> {
+        let running = self
+            .view(id)
+            .ok_or_else(|| anyhow!("no shell with ID {id}"))?
+            .terminal()
+            .and_then(Terminal::foreground_program);
+        if self.alert.borrow().is_some() {
+            return Err(anyhow!("a dialog is already open"));
+        }
+        match running {
+            None => self.shell_ended(id),
+            Some(program) => self.ask(
+                Some(id),
+                &format!("{program} is running"),
+                "Close the shell?",
+                ("close", "Close"),
+                move |app| app.shell_ended(id),
+            ),
+        }
+        Ok(())
+    }
+
+    /// Whether the window may close now. With shells open it asks first
+    /// (and returns false), unless the user already confirmed.
+    fn may_close_window(self: &Rc<Self>) -> bool {
+        if self.quit_confirmed.get() {
+            return true;
+        }
+        let count = self.model.borrow().shells().count();
+        if count == 0 {
+            return true;
+        }
+        if self.alert.borrow().is_none() {
+            let body = if count == 1 {
+                "1 shell is open.".to_owned()
+            } else {
+                format!("{count} shells are open.")
+            };
+            self.ask(None, "Quit sat?", &body, ("quit", "Quit"), |app| {
+                app.quit_confirmed.set(true);
+                // After the dialog is gone.
+                let window = app.window.clone();
+                glib::idle_add_local_once(move || window.close());
+            });
+        }
+        false
+    }
+
+    /// Shows a dialog with Cancel (the default and the close response) and
+    /// a destructive `confirm` response, which runs `on_confirm`. `shell` is
+    /// the shell that the dialog is about: the dialog closes when it ends.
+    fn ask(
+        self: &Rc<Self>,
+        shell: Option<ShellId>,
+        heading: &str,
+        body: &str,
+        confirm: (&'static str, &str),
+        on_confirm: impl Fn(&Rc<Self>) + 'static,
+    ) {
+        let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+        dialog.add_response(CANCEL, "Cancel");
+        dialog.add_response(confirm.0, confirm.1);
+        dialog.set_response_appearance(confirm.0, adw::ResponseAppearance::Destructive);
+        dialog.set_default_response(Some(CANCEL));
+        dialog.set_close_response(CANCEL);
+        let weak = Rc::downgrade(self);
+        // A dialog answers once: closing it after a response (as the
+        // automation method does) emits the close response again.
+        let answered = Cell::new(false);
+        dialog.connect_response(None, move |_, response| {
+            let Some(app) = weak.upgrade() else { return };
+            if answered.replace(true) {
+                return;
+            }
+            app.alert.borrow_mut().take();
+            if response == confirm.0 {
+                on_confirm(&app);
+            }
+        });
+        *self.alert.borrow_mut() = Some(Alert {
+            dialog: dialog.clone(),
+            responses: vec![CANCEL, confirm.0],
+            shell,
+        });
+        dialog.present(Some(&self.window));
+    }
+
+    /// The open dialog, for the automation interface.
+    pub(crate) fn alert(&self) -> Option<AlertInfo> {
+        let alert = self.alert.borrow();
+        let alert = alert.as_ref()?;
+        Some(AlertInfo {
+            heading: alert.dialog.heading().map(String::from).unwrap_or_default(),
+            body: alert.dialog.body().to_string(),
+            responses: alert.responses.iter().map(|&r| r.to_owned()).collect(),
+        })
+    }
+
+    /// Answers the open dialog as a click on the button `response` does.
+    pub(crate) fn respond_to_alert(&self, response: &str) -> anyhow::Result<()> {
+        let dialog = {
+            let alert = self.alert.borrow();
+            let alert = alert.as_ref().ok_or_else(|| anyhow!("no dialog is open"))?;
+            if !alert.responses.contains(&response) {
+                return Err(anyhow!("the dialog has no response {response:?}"));
+            }
+            alert.dialog.clone()
+        };
+        // The handler has no detail, so it gets every response.
+        dialog.emit_by_name::<()>("response", &[&response]);
+        dialog.force_close();
+        Ok(())
+    }
+
+    /// `SendKeys` for the window (shell ID 0): only the window keys are
+    /// valid. Nothing runs when one of the accelerators is not.
+    pub(crate) fn send_window_keys(self: &Rc<Self>, accelerators: &[String]) -> anyhow::Result<()> {
+        let display = WidgetExt::display(&self.window);
+        let mut shortcuts = Vec::new();
+        for accelerator in accelerators {
+            for input in input::from_accelerator(&display, accelerator)? {
+                match input {
+                    Input::Shortcut {
+                        shortcut: Shortcut::App(shortcut),
+                        ..
+                    } => shortcuts.push(shortcut),
+                    Input::Shortcut { .. } | Input::Key(_) | Input::Text(_) => {
+                        return Err(anyhow!(
+                            "{accelerator:?} is not a window key (shell ID 0 takes only those)"
+                        ));
+                    }
+                }
+            }
+        }
+        for shortcut in shortcuts {
+            self.run_shortcut(shortcut);
+        }
+        Ok(())
+    }
+
     /// The callbacks of the terminal of shell `id`.
     fn callbacks(self: &Rc<Self>, id: ShellId) -> Callbacks {
         let weak = Rc::downgrade(self);
@@ -297,11 +586,30 @@ impl App {
         }
     }
 
-    /// The shell `id` ended: its row and view go, the next shell is shown.
+    /// The shell `id` ended or is closed: its row and view go, the next
+    /// shell is shown. The view holds the only reference to the terminal:
+    /// the terminal goes with it, and its session closes the PTY. When the
+    /// shell still runs, the kernel then hangs it up (SIGHUP, which the
+    /// shell passes on to its jobs). The child watch reaps the process
+    /// when it exits (ADR 0014 addendum "Lifetimes").
     fn shell_ended(&self, id: ShellId) {
         let next = self.model.borrow().shell_after_removal(id);
         if self.model.borrow_mut().remove_shell(id).is_err() {
             return;
+        }
+        // A question about this shell has no subject any more: close it
+        // (its response handler then finds no open dialog and does
+        // nothing).
+        let stale = {
+            let mut alert = self.alert.borrow_mut();
+            if alert.as_ref().is_some_and(|a| a.shell == Some(id)) {
+                alert.take()
+            } else {
+                None
+            }
+        };
+        if let Some(stale) = stale {
+            stale.dialog.force_close();
         }
         let removed = self.shells.borrow_mut().remove(&id);
         if self.visible.get() == Some(id) {
@@ -313,11 +621,25 @@ impl App {
             }
         }
         if let Some(shell) = removed {
+            self.release_focus(&shell.view);
             self.stack.remove(&shell.view);
         }
         self.sync_sidebar();
         self.save();
         log::debug!("shell {id} ended; showing {:?}", self.visible.get());
+    }
+
+    /// Takes the keyboard focus away from `view` before the view goes. The
+    /// window keeps a reference to its focus widget until the focus moves:
+    /// a removed view that kept the focus (the last shell, with nothing to
+    /// show next) would stay alive with its terminal and PTY (ADR 0014
+    /// addendum "Lifetimes").
+    fn release_focus(&self, view: &TerminalView) {
+        let view: &gtk::Widget = view.upcast_ref();
+        let focus = GtkWindowExt::focus(&self.window);
+        if focus.is_some_and(|f| &f == view || f.is_ancestor(view)) {
+            GtkWindowExt::set_focus(&self.window, gtk::Widget::NONE);
+        }
     }
 
     /// Shows the "No shell open" page.
@@ -381,7 +703,15 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
     let show = weak.clone();
     let new_shell = weak.clone();
     let new_project = weak.clone();
+    let close_shell = weak.clone();
     Actions {
+        close_shell: Box::new(move |id| {
+            if let Some(app) = close_shell.upgrade()
+                && let Err(e) = app.close_shell(id)
+            {
+                log::warn!("{e:#}");
+            }
+        }),
         show_shell: Box::new(move |id, focus| {
             if let Some(app) = show.upgrade() {
                 app.show_shell(id, focus);
@@ -409,7 +739,9 @@ fn status_page() -> adw::StatusPage {
     adw::StatusPage::builder()
         .icon_name("utilities-terminal-symbolic")
         .title("No shell open")
-        .description("Open a shell with the + button of a project or with the New Project button.")
+        .description(
+            "Open a shell with Ctrl+Shift+T, the + button of a project or the New Project button.",
+        )
         .build()
 }
 

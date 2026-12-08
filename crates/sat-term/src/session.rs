@@ -20,6 +20,7 @@ use std::{
     os::fd::{AsFd, BorrowedFd},
     path::PathBuf,
     process::{Child, ExitStatus},
+    sync::atomic::{AtomicUsize, Ordering},
     time::Duration,
 };
 
@@ -136,6 +137,33 @@ pub struct Session {
     // `resize` leaves the old values readable.
     size: (u16, u16),
     cell_px: (u32, u32),
+    _live: Live,
+}
+
+/// The number of [`Session`] values that exist now.
+static LIVE_SESSIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// The number of sessions that exist in this process (created and not yet
+/// dropped). A leak check for the GUI: a closed shell must drop its
+/// session, and with it the PTY.
+pub fn live_sessions() -> usize {
+    LIVE_SESSIONS.load(Ordering::Relaxed)
+}
+
+/// Counts one session in [`LIVE_SESSIONS`] while it exists.
+struct Live;
+
+impl Live {
+    fn new() -> Self {
+        LIVE_SESSIONS.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        LIVE_SESSIONS.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn io_err(what: &'static str, errno: Errno) -> Error {
@@ -230,6 +258,7 @@ impl Session {
             eof: false,
             size: (cols, rows),
             cell_px: options.cell_px,
+            _live: Live::new(),
         })
     }
 
@@ -241,6 +270,29 @@ impl Session {
     /// The process ID of the child.
     pub fn pid(&self) -> u32 {
         self.child.child.id()
+    }
+
+    /// The program that runs in the foreground of the PTY, when it is not
+    /// the shell itself: its process group ID and name (`/proc/<pgid>/comm`,
+    /// empty when unreadable). `None` when the shell is in the foreground
+    /// (at its prompt), or when the PTY has no foreground group.
+    ///
+    /// `tcgetpgrp` on the master side returns the foreground process group
+    /// of the slave's session (`TIOCGPGRP`; see tcgetpgrp(3) and pty(7)).
+    /// A shell with job control puts each job into its own group, so a
+    /// group other than the shell's PID is a running program. A shell
+    /// without job control (for example `sh -c`) never shows a job.
+    #[must_use]
+    pub fn foreground_job(&self) -> Option<(u32, String)> {
+        let pgrp = rustix::termios::tcgetpgrp(self.fd()).ok()?;
+        let pgid = u32::try_from(pgrp.as_raw_nonzero().get()).ok()?;
+        if pgid == self.pid() {
+            return None;
+        }
+        let name = std::fs::read_to_string(format!("/proc/{pgid}/comm"))
+            .map(|s| s.trim_end().to_owned())
+            .unwrap_or_default();
+        Some((pgid, name))
     }
 
     /// The program that the session started (`$SHELL`, the passwd shell,

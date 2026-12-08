@@ -41,6 +41,13 @@
 //!
 //! Pointer input (selection, copy and paste, middle-click paste): see
 //! [`pointer`].
+//!
+//! Lifetime: the view owns its [`Terminal`] (the only strong reference),
+//! so the terminal and its PTY go when the view goes. Nothing that the
+//! view connects may keep the view alive: the closures of controllers,
+//! signals and the terminal's redraw hold a weak reference to it, and the
+//! input method has the view as its client widget (a strong reference)
+//! only while the view is realized (ADR 0014 addendum "Lifetimes").
 
 mod pointer;
 
@@ -151,6 +158,8 @@ mod imp {
         pub(super) epoch: OnceCell<Instant>,
         /// Draw times for the automation interface's `FrameStats`.
         pub(super) frames: Cell<super::FrameStats>,
+        /// Counts this view in `live::VIEWS` (set at construction).
+        pub(super) live: OnceCell<crate::live::Token>,
     }
 
     #[glib::object_subclass]
@@ -163,6 +172,7 @@ mod imp {
     impl ObjectImpl for TerminalView {
         fn constructed(&self) {
             self.parent_constructed();
+            let _ = self.live.set(crate::live::Token::new(&crate::live::VIEWS));
             let obj = self.obj();
             obj.set_focusable(true);
             obj.set_hexpand(true);
@@ -201,8 +211,13 @@ mod imp {
 
         fn realize(&self) {
             self.parent_realize();
-            // A fractional scale can change without a scale factor change.
             let obj = self.obj();
+            // The input method holds a reference to its client widget:
+            // set while realized only, so that a removed view is not kept
+            // alive by its own input method (ADR 0014 addendum
+            // "Lifetimes").
+            self.im.set_client_widget(Some(&*obj));
+            // A fractional scale can change without a scale factor change.
             if let Some(surface) = obj.native().and_then(|n| n.surface()) {
                 let weak = obj.downgrade();
                 let id = surface.connect_scale_notify(move |_| {
@@ -216,6 +231,7 @@ mod imp {
         }
 
         fn unrealize(&self) {
+            self.im.set_client_widget(gtk::Widget::NONE);
             if let Some(id) = self.surface_scale.take()
                 && let Some(surface) = self.obj().native().and_then(|n| n.surface())
             {
@@ -458,7 +474,6 @@ impl TerminalView {
     fn setup_input(&self) {
         let imp = self.imp();
         let im = &imp.im;
-        im.set_client_widget(Some(self));
         im.set_input_purpose(gtk::InputPurpose::Terminal);
 
         let focus = gtk::EventControllerFocus::new();
@@ -636,6 +651,15 @@ impl TerminalView {
             }
             Shortcut::FontSize(change) => {
                 self.change_font_size(change);
+                true
+            }
+            Shortcut::App(app) => {
+                // The window runs it (`App` registers the actions). The
+                // key is taken even if no window has the action.
+                let name = format!("win.{}", app.action_name());
+                if self.activate_action(&name, None).is_err() {
+                    log::warn!("no window action {name}");
+                }
                 true
             }
         }

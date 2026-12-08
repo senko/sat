@@ -20,7 +20,7 @@ use gtk::{
 
 use crate::{
     app::App,
-    clipboard,
+    clipboard, live,
     sidebar::RowInfo,
     terminal::{ShellId, Terminal},
     view::TerminalView,
@@ -206,6 +206,22 @@ const INTROSPECTION_XML: &str = r#"
     <method name="ActivateWidget">
       <arg direction="in" name="name" type="s"/>
     </method>
+    <method name="CloseShell">
+      <arg direction="in" name="id" type="t"/>
+    </method>
+    <method name="Alert">
+      <arg direction="out" name="heading" type="s"/>
+      <arg direction="out" name="body" type="s"/>
+      <arg direction="out" name="responses" type="as"/>
+    </method>
+    <method name="AlertRespond">
+      <arg direction="in" name="response" type="s"/>
+    </method>
+    <method name="LiveObjects">
+      <arg direction="out" name="terminals" type="t"/>
+      <arg direction="out" name="views" type="t"/>
+      <arg direction="out" name="sessions" type="t"/>
+    </method>
     <method name="Quit"/>
   </interface>
 </node>
@@ -272,7 +288,8 @@ fn handle_call(
             let ids: Vec<u64> = target.app.shell_ids();
             invocation.return_value(Some(&(ids,).to_variant()));
         }
-        "Projects" | "NewProject" | "NewShell" | "ShowShell" | "VisibleShell" => {
+        "Projects" | "NewProject" | "NewShell" | "ShowShell" | "VisibleShell" | "CloseShell"
+        | "Alert" | "AlertRespond" => {
             project_call(target, method, params, invocation);
         }
         "SidebarRows" | "SidebarWidth" | "SidebarScroll" | "ActivateWidget" => {
@@ -325,6 +342,15 @@ fn handle_call(
         "FrameStats" => frame_stats(target, params, invocation),
         "GridSize" | "ViewGeometry" | "FontSize" => view_info(target, method, params, invocation),
         "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
+        "LiveObjects" => {
+            let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
+            let counts = (
+                count(live::count(&live::TERMINALS)),
+                count(live::count(&live::VIEWS)),
+                count(sat_term::live_sessions()),
+            );
+            invocation.return_value(Some(&counts.to_variant()));
+        }
         "Quit" => {
             invocation.return_value(None);
             target.application.quit();
@@ -418,6 +444,13 @@ fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
             if keys.len() > MAX_KEYS {
                 return invocation
                     .return_dbus_error(ERR_LIMITS, "SendKeys takes at most 1000 keys per call");
+            }
+            if id == 0 {
+                // The window: only sat's own window keys.
+                return match target.app.send_window_keys(&keys) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                };
             }
             with_view(target, id, invocation, |view, invocation| {
                 match view.send_accelerators(&keys) {
@@ -671,6 +704,32 @@ fn project_call(
                 invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
             }
         }),
+        "CloseShell" => with_args(params, invocation, |(id,): (u64,), invocation| {
+            if app.view(id).is_none() {
+                return invocation
+                    .return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+            }
+            match app.close_shell(id) {
+                Ok(()) => invocation.return_value(None),
+                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+            }
+        }),
+        "Alert" => {
+            let alert = app.alert().unwrap_or_default();
+            invocation.return_value(Some(
+                &(alert.heading, alert.body, alert.responses).to_variant(),
+            ));
+        }
+        "AlertRespond" => {
+            with_args(
+                params,
+                invocation,
+                |(response,): (String,), invocation| match app.respond_to_alert(&response) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                },
+            );
+        }
         _ => {
             let visible = app.visible_shell();
             let focused = visible

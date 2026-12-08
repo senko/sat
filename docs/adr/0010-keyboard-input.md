@@ -93,3 +93,31 @@ off. The terminal API (libghostty-rs) reads the kitty flags
 sat applies the rule only when the encoder output is the plain CSI u form;
 with `modifyOtherKeys` 2 the encoder writes `ESC [ 27 ; 5 ; 91 ~`, which
 stays (as in xterm).
+
+## Addendum: shell keys (2026-12-08)
+
+M2 adds window keys that sat takes in `input::intercept` and that never
+reach the program, also not in the alternate screen. The modifier sets are
+exact (Caps lock, Num lock and buttons do not count; Alt, Super and Meta
+never match):
+
+| Key | Action |
+|-----|--------|
+| Ctrl+Shift+T | New shell at the end of the visible shell's project; with none visible, in the first project; with no project, a new "New Project" with a shell |
+| Ctrl+Shift+W | Close the visible shell (ADR 0014 addendum) |
+| Ctrl+PageUp / Ctrl+PageDown | Show the previous / next shell in sidebar order, across projects, with wrap-around (`Model::adjacent_shell`) |
+| Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Move the visible shell up / down within its project (`Model::plan_shift`); at the end nothing happens |
+| Ctrl+Shift+Q | Close the window (ADR 0014 addendum) |
+
+Plain PageUp/PageDown and Shift+PageUp/PageDown keep their meaning (the
+program; scrollback). Plain Ctrl+Q goes to the program. Letters match
+upper and lower case (Shift changes the keyval).
+
+Implementation: `Shortcut::App(AppShortcut)`. Each `AppShortcut` is a
+window action `win.<name>` (`new-shell`, `close-shell`, `previous-shell`,
+`next-shell`, `move-shell-up`, `move-shell-down`, `quit`). A key controller
+of the window (capture phase) runs them, so they work with the focus in the
+sidebar too; the terminal view also runs them (`activate_action`), which is
+the path of `SendKeys`. While a confirmation dialog is open the keys do
+nothing. A later dialog with text entry (edit project, feature 5) must
+disable the keys too while it has the focus.

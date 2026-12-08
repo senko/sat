@@ -545,3 +545,47 @@ fn committed_text_and_paste_clear_the_selection() {
     session.paste("").expect("empty paste");
     assert!(selected(&session));
 }
+
+impl Shell {
+    /// Steps the event loop until a foreground job other than a forked
+    /// copy of the shell (named "bash", before the `exec`) shows up.
+    fn wait_job(&mut self) -> (u32, String) {
+        loop {
+            if let Some(job) = self.session.foreground_job()
+                && job.1 != "bash"
+            {
+                return job;
+            }
+            assert!(Instant::now() < self.deadline, "no foreground job");
+            self.step();
+        }
+    }
+}
+
+#[test]
+fn foreground_job_tells_a_program_from_the_prompt() {
+    let mut shell = Shell::start("fg-job");
+    assert_eq!(shell.session.foreground_job(), None, "at the prompt");
+    shell.send("sleep 30\n");
+    let (pgid, name) = shell.wait_job();
+    assert_eq!(name, "sleep");
+    assert_ne!(pgid, shell.session.pid());
+    shell.send("\x03");
+    shell.wait_until("the prompt after Ctrl+C", |s| {
+        s.session.foreground_job().is_none()
+    });
+    // A pipeline is one job.
+    shell.send("sleep 30 | cat\n");
+    let (_, name) = shell.wait_job();
+    assert_ne!(name, "");
+    shell.send("\x03");
+    shell.wait_until("the prompt after Ctrl+C", |s| {
+        s.session.foreground_job().is_none()
+    });
+    // A background job does not count.
+    shell.send("sleep 30 &\n");
+    shell.send("echo bg-$((1+1))\n");
+    shell.wait_until("the echo", |s| s.has_line("bg-2"));
+    assert_eq!(shell.session.foreground_job(), None, "background job");
+    shell.send("kill %1\n");
+}

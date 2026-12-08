@@ -415,6 +415,15 @@ pub(crate) struct ProjectInfo {
     pub(crate) shells: Vec<u64>,
 }
 
+/// The open dialog as `Alert()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alert {
+    pub(crate) heading: String,
+    pub(crate) body: String,
+    /// The response IDs, Cancel first.
+    pub(crate) responses: Vec<String>,
+}
+
 /// One sidebar row as `SidebarRows()` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RowInfo {
@@ -641,6 +650,25 @@ impl Sat {
         reply.get::<(Vec<u64>,)>().expect("Shells replies (at)").0
     }
 
+    /// `LiveObjects()`: the terminals, terminal views and PTY sessions
+    /// that exist in sat now.
+    pub(crate) fn live_objects(&self) -> (u64, u64, u64) {
+        let reply = self
+            .call("LiveObjects", None, CALL_TIMEOUT)
+            .expect("LiveObjects");
+        reply
+            .get::<(u64, u64, u64)>()
+            .expect("LiveObjects replies (ttt)")
+    }
+
+    /// The file descriptors that the sat process has open now (the
+    /// entries of `/proc/PID/fd`).
+    pub(crate) fn open_fds(&self) -> usize {
+        std::fs::read_dir(format!("/proc/{}/fd", self.process.pid()))
+            .expect("read the fd directory of sat")
+            .count()
+    }
+
     /// The child processes of sat (PID and the state letter of
     /// `/proc/PID/stat`, `Z` for a zombie), from a scan of `/proc`.
     pub(crate) fn child_processes(&self) -> Vec<(u32, char)> {
@@ -793,6 +821,54 @@ impl Sat {
     pub(crate) fn try_activate_widget(&self, name: &str) -> Result<(), glib::Error> {
         self.call("ActivateWidget", Some(&(name,).to_variant()), CALL_TIMEOUT)
             .map(|_| ())
+    }
+
+    /// `CloseShell(id)`.
+    pub(crate) fn close_shell(&self, id: u64) {
+        self.try_close_shell(id)
+            .unwrap_or_else(|e| panic!("CloseShell({id}): {e}\nlog:\n{}", self.log()));
+    }
+
+    /// `CloseShell(id)`, with the error.
+    pub(crate) fn try_close_shell(&self, id: u64) -> Result<(), glib::Error> {
+        self.call("CloseShell", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .map(|_| ())
+    }
+
+    /// `Alert()`: the open dialog's heading, body and response IDs, or
+    /// `None` when no dialog is open.
+    pub(crate) fn alert(&self) -> Option<Alert> {
+        let reply = self.call("Alert", None, CALL_TIMEOUT).expect("Alert");
+        let (heading, body, responses) = reply
+            .get::<(String, String, Vec<String>)>()
+            .expect("Alert replies (ssas)");
+        (!responses.is_empty()).then_some(Alert {
+            heading,
+            body,
+            responses,
+        })
+    }
+
+    /// Waits until a dialog is open and returns it.
+    pub(crate) fn wait_alert(&self) -> Alert {
+        self.wait_for("a dialog", Sat::alert, Option::is_some)
+            .expect("a dialog")
+    }
+
+    /// `AlertRespond(response)`, with the error.
+    pub(crate) fn try_alert_respond(&self, response: &str) -> Result<(), glib::Error> {
+        self.call(
+            "AlertRespond",
+            Some(&(response,).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// `AlertRespond(response)`.
+    pub(crate) fn alert_respond(&self, response: &str) {
+        self.try_alert_respond(response)
+            .unwrap_or_else(|e| panic!("AlertRespond({response}): {e}\nlog:\n{}", self.log()));
     }
 
     /// Reads `read` every 20 ms until `done` holds for its value, at most
