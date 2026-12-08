@@ -28,6 +28,7 @@ use libghostty_vt::{
 use crate::{
     Error,
     frame::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, RowKey},
+    input::KeyEvent,
 };
 
 /// The most events that the screen keeps between two calls of
@@ -199,6 +200,8 @@ impl OnSize for Handler {
 /// The terminal state of one shell: screen, cursor and scrollback.
 pub struct Screen {
     terminal: Terminal<'static>,
+    /// The key encoder; its options follow the terminal's modes.
+    encoder: libghostty_vt::key::Encoder<'static>,
     /// The render state that [`Screen::read_frame`] reads.
     reader: Reader,
 }
@@ -233,6 +236,7 @@ impl Screen {
             .set_default_bg_color(Some(DEFAULT_BACKGROUND.into()))?;
         Ok(Self {
             terminal,
+            encoder: libghostty_vt::key::Encoder::new()?,
             reader: Reader::new()?,
         })
     }
@@ -308,6 +312,31 @@ impl Screen {
         want: impl FnMut(RowKey, bool) -> bool,
     ) -> Result<(), Error> {
         self.reader.read(&self.terminal, frame, want)
+    }
+
+    /// Encodes a key event for the program, with the encoder options taken
+    /// from the terminal's current modes. The result may be empty (for
+    /// example a release in the legacy encoding, or a composing key).
+    pub fn encode_key(&mut self, event: &KeyEvent) -> Result<Vec<u8>, Error> {
+        self.encoder.set_options_from_terminal(&self.terminal);
+        crate::input::encode(&mut self.encoder, event)
+    }
+
+    /// The focus report for gained or lost focus (`CSI I`, `CSI O`), or
+    /// `None` while the program has not enabled focus reporting (mode
+    /// 1004).
+    pub fn encode_focus(&self, gained: bool) -> Option<Vec<u8>> {
+        if !self.terminal.mode(Mode::FOCUS_EVENT).unwrap_or(false) {
+            return None;
+        }
+        let event = if gained {
+            libghostty_vt::focus::Event::Gained
+        } else {
+            libghostty_vt::focus::Event::Lost
+        };
+        let mut buf = [0u8; 8];
+        let n = event.encode(&mut buf).ok()?;
+        buf.get(..n).map(<[u8]>::to_vec)
     }
 
     /// Returns the text of the screen, without styles and without

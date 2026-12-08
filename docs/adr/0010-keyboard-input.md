@@ -1,0 +1,52 @@
+# ADR 0010: Keyboard input
+
+Date: 2026-12-08. Status: accepted.
+
+## Context
+
+libghostty-vt encodes key events for the program (legacy sequences,
+modifyOtherKeys, the kitty keyboard protocol), from its own key model: a
+physical key (W3C code names), an action (press, repeat, release),
+modifiers, consumed modifiers, text and the unshifted code point. sat must
+turn GTK key events into that model. Input methods (compose, dead keys,
+IMEs) must work, and the owner types Croatian letters (č ć š đ ž).
+
+## Decision
+
+1. A `gtk::EventControllerKey` with a `gtk::IMMulticontext` on the
+   terminal view. The input method sees every key first. Text that it
+   commits goes to the PTY as raw text.
+2. Other keys are mapped to libghostty-vt's model: the physical key is the
+   evdev code (GDK hardware keycode − 8, valid on Wayland and X11); text is
+   the keyval's character without control characters (the encoder builds
+   Ctrl combinations from key and modifiers); the consumed modifiers
+   (Shift, Alt) come from `gdk::Display::translate_key` with the event's
+   state and layout group; the unshifted code point is the key's level 0
+   in that group with no modifiers at all (so AltGr does not change it).
+   For the key of a modifier itself, the modifiers are the state after the
+   event (the kitty protocol: Shift on for a Shift press, off for its
+   release). Unknown keycodes become `Unidentified`; their text is still
+   sent.
+3. The encoder takes its options from the terminal's modes before each
+   event. A release reaches the encoder only for a press that sat saw; the
+   encoder writes it only when the kitty protocol asks for releases. A
+   second press of a key that is down is a repeat.
+4. One function, `input::intercept`, runs before the encoder. It is the
+   only place where sat takes keys for itself (copy and paste, font size,
+   scrollback: M1 items 6, 7 and 9).
+5. Focus changes go to the input method, to the program (focus reports,
+   mode 1004) and to the cursor (hollow without focus).
+6. The automation method `SendKeys` sends accelerators through the same
+   mapping and encoder, but not through the input method: GTK cannot feed
+   synthetic events to an input method.
+
+## Consequences
+
+- Dead keys, compose, IMEs, the Croatian layout on a real keyboard and
+  key repeat are owner checks (ADR 0008).
+- Xvfb has a US layout. A keyval without a key on the layout (for example
+  `ccaron`) is sent as text, so the GUI tests check the Croatian letters
+  through that fallback, not through the keymap.
+- Num lock is not reported: GDK 4 has no modifier mask for it.
+- Text that an input method commits is raw text, also when the kitty
+  protocol asks to report all keys as escape codes.

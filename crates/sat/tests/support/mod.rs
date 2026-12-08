@@ -513,6 +513,27 @@ impl Sat {
             .expect("SendText");
     }
 
+    /// `SendKeys(id, accelerators)`.
+    pub(crate) fn send_keys(&self, id: u64, keys: &[&str]) {
+        self.try_send_keys(id, keys).expect("SendKeys");
+    }
+
+    /// `SendKeys(id, accelerators)`, with the error.
+    pub(crate) fn try_send_keys(&self, id: u64, keys: &[&str]) -> Result<(), glib::Error> {
+        self.call(
+            "SendKeys",
+            Some(&(id, keys.to_vec()).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// `SetFocus(id, focused)`.
+    pub(crate) fn set_focus(&self, id: u64, focused: bool) {
+        self.call("SetFocus", Some(&(id, focused).to_variant()), CALL_TIMEOUT)
+            .expect("SetFocus");
+    }
+
     /// `WaitForText(id, needle, timeout)`. Panics, with the screen text and
     /// the log of sat, when the text does not show up.
     pub(crate) fn expect_text(&self, id: u64, needle: &str, timeout: Duration) {

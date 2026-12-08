@@ -63,3 +63,14 @@ Methods added for the renderer (M1 feature 3):
   that need exact screen content without a prompt.
 
 Both exist only with `--automation`, like the other methods.
+
+## Addendum: methods for keyboard input (2026-12-08)
+
+- `SendKeys(t id, as accelerators)`: each string is a GTK accelerator
+  (`<Control>c`, `Up`, `F1`, `ccaron`); each becomes a press and a release
+  through the real key mapping and encoder, not through the input method
+  (ADR 0010). A keyval without a key on the layout is sent as text. At
+  most 1000 keys per call; an invalid string fails the whole call with
+  `org.freedesktop.DBus.Error.InvalidArgs` and sends nothing.
+- `SetFocus(t id, b focused)`: focuses the terminal view, or clears the
+  window focus.

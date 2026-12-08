@@ -23,13 +23,17 @@ use std::{
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
-use sat_term::{Event, Screen, Session, SessionOptions};
+use sat_term::{Event, KeyEvent, Screen, Session, SessionOptions};
 
 /// The ID of a shell. IDs are never reused within one run.
 pub(crate) type ShellId = u64;
 
 /// Bytes that one read wakeup takes from the PTY (ADR 0007).
 const READ_CHUNK: usize = 64 * 1024;
+
+/// After the child exited: at most this many reads of [`READ_CHUNK`] to
+/// get the output that is still in the PTY (64 × 64 KiB = 4 MiB).
+const MAX_DRAIN_READS: usize = 64;
 
 /// Columns and rows until the renderer sizes the terminal.
 const INITIAL_SIZE: (u16, u16) = (80, 24);
@@ -55,7 +59,7 @@ pub(crate) struct Callbacks {
 /// U+2060–U+206F, U+FEFF), and the line and paragraph separators (Zl, Zp:
 /// U+2028, U+2029). Bidi controls can reorder the visible text and spoof
 /// the title (Unicode TR #9, <https://www.unicode.org/reports/tr9/>).
-fn is_hidden_or_control(c: char) -> bool {
+pub(crate) fn is_hidden_or_control(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -187,6 +191,10 @@ impl Terminal {
                 if let Some(shared) = weak.upgrade() {
                     // GLib removes a child watch after it fired.
                     shared.state.borrow_mut().child_watch = None;
+                    // The child watch runs before the read watch (which has
+                    // a lower priority): read the last output first, so
+                    // that it reaches the screen and the waiters.
+                    drain_output(&shared);
                     finish(&shared);
                 }
             },
@@ -202,6 +210,11 @@ impl Terminal {
     /// The ID of this shell.
     pub(crate) fn id(&self) -> ShellId {
         self.shared.id
+    }
+
+    /// True once the shell has ended (end of file or child exit).
+    pub(crate) fn has_ended(&self) -> bool {
+        self.shared.state.borrow().exited
     }
 
     /// Sets the function that runs after output that changed the screen
@@ -243,6 +256,22 @@ impl Terminal {
             .borrow_mut()
             .session
             .write_input(text.as_bytes())?;
+        update_write_watch(&self.shared);
+        Ok(())
+    }
+
+    /// Encodes a key event with the terminal's current modes and sends it
+    /// to the shell.
+    pub(crate) fn send_key(&self, event: &KeyEvent) -> Result<(), sat_term::Error> {
+        self.shared.state.borrow_mut().session.send_key(event)?;
+        update_write_watch(&self.shared);
+        Ok(())
+    }
+
+    /// Reports a focus change to the shell if it asked for focus reports
+    /// (mode 1004).
+    pub(crate) fn send_focus(&self, gained: bool) -> Result<(), sat_term::Error> {
+        self.shared.state.borrow_mut().session.send_focus(gained)?;
         update_write_watch(&self.shared);
         Ok(())
     }
@@ -365,6 +394,34 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
         return glib::ControlFlow::Break;
     }
     glib::ControlFlow::Continue
+}
+
+/// Reads what the PTY still holds, at most [`MAX_DRAIN_READS`] chunks,
+/// after the child has exited.
+fn drain_output(shared: &Rc<Shared>) {
+    let mut any = false;
+    for _ in 0..MAX_DRAIN_READS {
+        let more = {
+            let mut state = shared.state.borrow_mut();
+            if state.read_watch.is_none() {
+                // The read watch saw the end of file already.
+                break;
+            }
+            match state.session.read_available(READ_CHUNK) {
+                Ok(outcome) => {
+                    any |= outcome.bytes > 0;
+                    outcome.bytes > 0 && !outcome.eof
+                }
+                Err(_) => false,
+            }
+        };
+        if !more {
+            break;
+        }
+    }
+    if any {
+        after_output(shared);
+    }
 }
 
 /// Handles what output did to the screen: title events, `WaitForText`

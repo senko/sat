@@ -59,6 +59,11 @@ without a display (ground rules, requirement 14).
   colors (#ffffff on #282c34) and keeps libghostty-vt's palette. The `sat`
   crate does not use the libghostty-vt API.
 - `Session::feed`: output as if the child wrote it (automation).
+- `input`: `KeyEvent` in libghostty-vt's key model. `Screen::encode_key`
+  encodes it with the options of the terminal's current modes;
+  `Screen::encode_focus` encodes focus reports (mode 1004);
+  `Session::send_key` and `Session::send_focus` write them to the PTY
+  ([ADR 0010](adr/0010-keyboard-input.md)).
 
 ## sat
 
@@ -74,7 +79,12 @@ without a display (ground rules, requirement 14).
   changed the screen (`Screen::needs_redraw`).
 - `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
   terminal (ADR 0006): grid at the top left, background fill, focus
-  (hollow cursor without it), screenshot to PNG.
+  (hollow cursor without it), screenshot to PNG. It takes the focus on a
+  click and handles keys with an `EventControllerKey` and an
+  `IMMulticontext`; the preedit text is drawn at the cursor.
+- `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
+  and `intercept()`, the one place where sat takes keys for itself before
+  the encoder.
 - `render/`: the renderer: `model` (cell metrics in device pixels, color
   resolution, run merging), `text` (Pango glyph runs on the grid),
   `boxdraw` (U+2500–U+259F in code), `mod` (row node cache per row ID,

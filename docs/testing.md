@@ -99,6 +99,14 @@ because Unix socket paths are limited to 108 bytes; the guard removes it. sat ru
 `GDK_DEBUG=no-portals` in the tests, so that the private bus starts no
 gvfs or portal helpers.
 
+## Keyboard tests
+
+`crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a
+terminal set with `stty -icanon -echo -icrnl -isig`; each case types `|`,
+the keys and `|`, and looks for `|expected|`. `SetFocus` with
+`FeedOutput` of `CSI ? 1004 h` tests focus reports. Xvfb has a US layout:
+Croatian letters go through the text fallback of `SendKeys` (ADR 0010).
+
 ## Golden screenshots
 
 `crates/sat/tests/render.rs` clears the screen, feeds escape sequences
@@ -111,7 +119,7 @@ confirms new goldens, then the file is renamed to `<name>.png`.
 `SAT_UPDATE_GOLDENS=1` rewrites all goldens (after an intended change;
 the owner confirms the new images). Cases: text attributes and colors
 (scale 1 and 2), wide characters and emoji, box drawing (scale 1 and 2),
-cursor shapes.
+cursor shapes (filled block, bar, underline, hollow block without focus).
 
 Fonts: the harness sets `FONTCONFIG_FILE` to
 `crates/sat/tests/fonts/fonts.conf`, which loads only DejaVu Sans Mono

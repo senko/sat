@@ -46,6 +46,9 @@ pub(crate) struct DrawParams<'a> {
     pub(crate) width: f32,
     /// Widget height in logical pixels.
     pub(crate) height: f32,
+    /// The text that an input method is composing (preedit); drawn over
+    /// the cursor cell. Empty when there is none.
+    pub(crate) preedit: &'a str,
 }
 
 /// Fonts and metrics for one font and scale.
@@ -57,6 +60,9 @@ struct Setup {
 }
 
 /// Counters for logs and measurements.
+/// The longest preedit text that sat draws, in characters.
+const MAX_PREEDIT_CHARS: usize = 256;
+
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Stats {
     /// Rows built in the last frame.
@@ -210,7 +216,52 @@ impl Renderer {
         }
         self.spare = std::mem::replace(&mut self.cache, spare);
         self.draw_cursor(snapshot, &frame, p, &metrics);
+        Self::draw_preedit(snapshot, &frame, p, &metrics);
         self.frame = frame;
+    }
+
+    /// Draws the preedit text of an input method at the cursor: the
+    /// terminal background under it, the foreground color, underlined. It
+    /// does not wrap and may run past the right edge of the widget.
+    fn draw_preedit(snapshot: &gtk::Snapshot, frame: &Frame, p: &DrawParams<'_>, m: &CellMetrics) {
+        if p.preedit.is_empty() {
+            return;
+        }
+        let Some((x, y)) = frame.cursor.position else {
+            return;
+        };
+        // The input method's text is untrusted: one line, no control or
+        // hidden characters, a bounded length.
+        let text: String = p
+            .preedit
+            .chars()
+            .filter(|&c| !crate::terminal::is_hidden_or_control(c))
+            .take(MAX_PREEDIT_CHARS)
+            .collect();
+        if text.is_empty() {
+            return;
+        }
+        let layout = pango::Layout::new(p.pango);
+        layout.set_single_paragraph_mode(true);
+        layout.set_font_description(Some(p.font));
+        layout.set_text(&text);
+        let attrs = pango::AttrList::new();
+        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
+        layout.set_attributes(Some(&attrs));
+        let (text_w, _) = layout.pixel_size();
+        let left = m.x(x);
+        let top = m.y(usize::from(y));
+        let cell_w = m.logical(f64::from(m.width));
+        let cell_h = m.logical(f64::from(m.height));
+        let width = (text_w as f32).max(cell_w);
+        snapshot.append_color(
+            &rgba(Paint::opaque(frame.background)),
+            &graphene::Rect::new(left, top, width, cell_h),
+        );
+        snapshot.save();
+        snapshot.translate(&graphene::Point::new(left, top));
+        snapshot.append_layout(&layout, &rgba(Paint::opaque(frame.foreground)));
+        snapshot.restore();
     }
 
     /// Builds the render node of one row (at y = 0).
@@ -664,6 +715,7 @@ mod tests {
                 focused: true,
                 width: 1800.0,
                 height: 1080.0,
+                preedit: "",
             };
             let start = Instant::now();
             renderer.draw(&mut screen, &snapshot, &params);

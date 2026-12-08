@@ -32,6 +32,7 @@ use rustix::{
 use crate::{
     Error, Screen,
     env::{self, Env},
+    input::KeyEvent,
     shell,
 };
 
@@ -313,6 +314,26 @@ impl Session {
         }
         self.queue(data);
         self.flush()
+    }
+
+    /// Encodes a key event with the terminal's current modes and queues the
+    /// bytes for the child (see [`Session::write_input`]). Writes nothing
+    /// when the encoding is empty.
+    pub fn send_key(&mut self, event: &KeyEvent) -> Result<(), Error> {
+        let bytes = self.screen.encode_key(event)?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.write_input(&bytes)
+    }
+
+    /// Reports the focus change to the child when it enabled focus
+    /// reporting (mode 1004); does nothing otherwise.
+    pub fn send_focus(&mut self, gained: bool) -> Result<(), Error> {
+        match self.screen.encode_focus(gained) {
+            Some(bytes) => self.write_input(&bytes),
+            None => Ok(()),
+        }
     }
 
     fn queue(&mut self, data: &[u8]) {

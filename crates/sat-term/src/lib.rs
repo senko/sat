@@ -11,12 +11,14 @@
 
 pub mod env;
 pub mod frame;
+pub mod input;
 pub mod screen;
 pub mod session;
 pub mod shell;
 pub mod terminfo;
 
 pub use frame::Frame;
+pub use input::{Action, Key, KeyEvent, Mods};
 pub use screen::{Event, Progress, Screen};
 pub use session::{Poll, ReadOutcome, Session, SessionOptions};
 

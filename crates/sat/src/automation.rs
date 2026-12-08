@@ -39,6 +39,9 @@ const ERR_FAILED: &str = "net.senko.Sat.Error.Failed";
 /// The longest `WaitForText` timeout that sat accepts (10 minutes).
 const MAX_WAIT_MS: u32 = 600_000;
 
+/// The most accelerators that one `SendKeys` call takes.
+const MAX_KEYS: usize = 1000;
+
 /// The most bytes that one `FeedOutput` call takes (16 MiB).
 const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
 
@@ -55,6 +58,14 @@ const INTROSPECTION_XML: &str = r#"
     <method name="SendText">
       <arg direction="in" name="id" type="t"/>
       <arg direction="in" name="text" type="s"/>
+    </method>
+    <method name="SendKeys">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="accelerators" type="as"/>
+    </method>
+    <method name="SetFocus">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="focused" type="b"/>
     </method>
     <method name="WaitForText">
       <arg direction="in" name="id" type="t"/>
@@ -170,6 +181,8 @@ fn handle_call(
             }),
             None => bad_args(invocation),
         },
+        "SendKeys" => send_keys(target, params, invocation),
+        "SetFocus" => set_focus(target, params, invocation),
         "WaitForText" => match params.get::<(u64, String, u32)>() {
             Some((id, needle, timeout_ms)) => {
                 with_shell(target, id, invocation, |shell, invocation| {
@@ -217,6 +230,40 @@ fn handle_call(
         }
         _ => invocation
             .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "unknown method"),
+    }
+}
+
+/// `SendKeys(id, accelerators)`.
+fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    match params.get::<(u64, Vec<String>)>() {
+        Some((_, keys)) if keys.len() > MAX_KEYS => invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.LimitsExceeded",
+            "SendKeys takes at most 1000 keys per call",
+        ),
+        Some((id, keys)) => with_view(target, id, invocation, |view, invocation| {
+            match view.send_accelerators(&keys) {
+                Ok(()) => invocation.return_value(None),
+                Err(e) => invocation.return_dbus_error(INVALID, &format!("{e:#}")),
+            }
+        }),
+        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
+    }
+}
+
+/// `SetFocus(id, focused)`.
+fn set_focus(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    match params.get::<(u64, bool)>() {
+        Some((id, focused)) => with_view(target, id, invocation, |view, invocation| {
+            match view.set_focused(focused) {
+                Ok(()) => invocation.return_value(None),
+                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+            }
+        }),
+        None => invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "wrong arguments for this method",
+        ),
     }
 }
 

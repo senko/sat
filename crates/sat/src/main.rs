@@ -3,12 +3,13 @@
 //!
 //! For now the window shows the layout (a resizable sidebar placeholder
 //! and the terminal pane) and runs one shell session in a
-//! [`view::TerminalView`]. With `--automation`, sat exports the D-Bus
+//! [`view::TerminalView`] that takes keyboard input. With `--automation`, sat exports the D-Bus
 //! automation interface. docs/architecture.md describes the planned
 //! structure.
 
 mod automation;
 mod font;
+mod input;
 mod render;
 mod terminal;
 mod view;

@@ -3,6 +3,39 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 4, keyboard input
+
+- Keys reach the program (ADR 0010): an `EventControllerKey` with an
+  `IMMulticontext`; committed text goes as raw text; other keys map from
+  the GDK keycode (evdev code) to libghostty-vt's key model and through
+  its encoder, with options from the terminal's modes (application cursor
+  keys, kitty keyboard protocol, modifyOtherKeys). Focus reports (mode
+  1004) and the hollow cursor without focus. The preedit text shows at the
+  cursor.
+- `input::intercept` is the one place for sat's own shortcuts (items 6,
+  7, 9 add them).
+- Automation: `SendKeys` and `SetFocus` (ADR 0009 addendum).
+- 32 new tests, among them 12 GUI tests that read what `cat -vT`
+  receives (control keys, navigation, F-keys, application mode, kitty
+  flags 1 and 3, Croatian letters, Ctrl+C interrupting `sleep`, focus
+  reports), and a golden of the hollow cursor.
+- Owner checks: dead keys, compose, IME, the Croatian layout on a real
+  keyboard, key repeat.
+- The owner confirmed the golden of the hollow cursor.
+
+Review (clean context): no panics, no double sending. Two GUI tests were
+flaky under load (with 4 parallel runs, the Ctrl+C test failed 3 of 4
+times). Fixed: the Ctrl+C test waits until its job is the terminal's
+foreground process group before it prints the marker; the Croatian test
+runs `od` as a child, not with `exec`. Found with it: the child watch
+(higher priority) could end a session before the read watch read the
+last output; the child watch now reads what the PTY still holds first.
+Also fixed: a modifier key carries its own bit (kitty "report all keys":
+Shift press is `CSI 57441;2u`); the unshifted code point ignores AltGr;
+`SendKeys` to an ended shell is an error; preedit text loses control and
+hidden characters and is capped. After the fixes: 0 failures in 12
+parallel runs of the keyboard tests.
+
 ## 2026-12-08: M1 feature 3, renderer
 
 - `TerminalView` draws the terminal as ADR 0006 says: Pango glyph runs on

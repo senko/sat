@@ -68,7 +68,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
    redraw; screenshot method in the automation API; golden screenshots
    with a fixed font set (own fontconfig file) and an explicit sat
    config, so that they do not depend on the machine.
-4. Keyboard input: libghostty-vt key encoder, input method (compose, dead
+4. (done) Keyboard input: libghostty-vt key encoder, input method (compose, dead
    keys).
 5. Resize: widget size to rows and columns, PTY and terminal resize.
 6. Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
@@ -97,8 +97,9 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 3. Keyboard: all printable characters, including Croatian letters (č ć š
    đ ž); Ctrl and Alt combinations; arrows, Home, End, PgUp, PgDn, Insert,
    Delete, F1–F12, Tab, Shift+Tab, Backspace. The kitty keyboard protocol
-   works when a program asks for it. Dead keys and the compose key:
-   **owner check**.
+   works when a program asks for it. Dead keys, the compose key, an IME,
+   the Croatian layout on a real keyboard (with Shift and AltGr) and key
+   repeat: **owner check**.
 4. Selection and clipboard: drag selects text, double click selects a word,
    triple click selects a line. Ctrl+Shift+C copies, Ctrl+Shift+V pastes,
    middle click pastes the primary selection. Pasted text uses bracketed
@@ -189,6 +190,10 @@ needs attention (bell or notification; stays until the tab is shown).
   hollow cursor).
 - Test fonts: a Hangul font if Korean text becomes part of a target
   (Droid Sans Fallback has none).
+- Keyboard: set the IME cursor location (popups may appear at the
+  widget origin); preedit with per-segment attributes; Num lock is not
+  reported (no GDK 4 mask); JIS and Hangul/Hanja keys (evdev 85, 89–95,
+  122, 123) map to `Unidentified` (their text is still sent) (ADR 0010).
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits; a mutable list of shells and
