@@ -27,7 +27,7 @@ Repository, docs, agent definitions, toolchain, checks. The workspace
 builds libghostty-vt 1.0.2 offline from pinned sources, `sat` opens an
 empty window with the sidebar layout, and `just check` passes.
 
-## M1: T1, daily shell (next)
+## M1: T1, daily shell (done, accepted by the owner 2026-12-08)
 
 ### Survey (done, 2026-12-08)
 
@@ -80,10 +80,11 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 9. (done) Font size keys.
 10. (done) `just install`: the release binary in `~/.local/bin` and a desktop
     file, so that the owner starts sat from GNOME, not from `cargo`.
-11. (in progress) Exit test (including the throughput measurement and the
-    random-stream test), maintenance pass. Done: selection clearing (owner
-    decision), the throughput test, tests for the gaps of the coverage map
-    (Ctrl+[, Ctrl+i, Ctrl+m now send C0 bytes).
+11. (done) Exit test (including the throughput measurement and the
+    random-stream test), maintenance pass. With it: selection clearing
+    (owner decision), the throughput test, tests for the gaps of the
+    coverage map (Ctrl+[, Ctrl+i, Ctrl+m now send C0 bytes). Results in
+    the devlog (2026-12-08, "M1 exit test").
 
 ### Works list (confirmed by the owner, 2026-12-08)
 
@@ -143,7 +144,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 15. `just install` installs sat so that it starts from the GNOME
     application overview.
 
-## M2: T2, projects sidebar (planned)
+## M2: T2, projects sidebar (next)
 
 The works list is written at the start of M2. Scope: product requirements
 2, 3, 4, 5, 7 and 9, and the decisions of 2026-12-07 in the ground rules.

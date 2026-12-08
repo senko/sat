@@ -3,6 +3,13 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 accepted
+
+- The owner did the owner checks on the desktop: "everything I tried
+  works". T1 is done; M1 is closed.
+- Next: M2 (T2, projects sidebar): survey, plan and works list for the
+  owner to confirm.
+
 ## 2026-12-08: M1 maintenance pass
 
 Two read-only reviewers (sat-term, sat-core and tools; sat), then one
