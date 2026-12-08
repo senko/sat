@@ -79,6 +79,12 @@ holds malformed inputs; each feature that reads such input adds cases.
 - `fixtures/hostile/config/*.conf` (see its README; stored byte for byte,
   `-text` in `.gitattributes`) and generated oversized inputs:
   `crates/sat-core/tests/hostile.rs` parses each within a time bound.
+- `fixtures/hostile/state/*.json` (see its README; `-text` in
+  `.gitattributes`) and generated oversized inputs (2 MiB, 100,000 nested
+  arrays, 1500 projects, huge names): the `state` module of
+  `crates/sat-core/tests/hostile.rs` loads a copy of each within a time
+  bound and checks the result against a table (rejected and renamed to
+  `.bad`, or loaded with repairs). A new file needs a table entry.
 - Seeded random streams in `crates/sat-term/tests/terminal.rs` (with
   resizes and selections): `SAT_RANDOM_STREAMS` streams (default 20) of
   `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1 exit test ran

@@ -2,8 +2,8 @@
 
 This file describes the structure of sat: crates, threads and data flow.
 Update it in the same commit as each structural change. The section
-"Planned (M2)" is the current design intent; the ADR of each feature
-confirms or changes it.
+"Planned (M2)" is the current design intent for the GUI parts; the ADR of
+each feature confirms or changes it.
 
 ## Overview
 
@@ -29,7 +29,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | Done for M1. |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: window with one shell, terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. The sidebar is a placeholder until M2. |
-| `sat-core` | no | Config file (`config`: parser, `Config`, diagnostics); the projects model and the saved state (M2). Depends on thiserror only. | Config (M1). |
+| `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
 without a display (ground rules, requirement 14).
@@ -96,6 +96,34 @@ without a display (ground rules, requirement 14).
   handles are not `Send`, so each terminal lives on the GTK main thread.
   `sat-term` exposes the PTY descriptor and a bounded read; the `sat`
   crate owns the GLib watches (below).
+
+## sat-core
+
+No GTK, no environment reads except the path helpers. ADR 0012 (config),
+[ADR 0013](adr/0013-projects-model-and-saved-state.md) (model, state).
+
+- `config`: the config file parser, `Config`, diagnostics.
+- `model`: `Model` holds the projects in order, each with a stable `u64`
+  ID (saved), a name, a start directory (`String`) and its shells in order
+  (runtime `u64` IDs, not saved). A shell belongs to one project. Moves are
+  `move_shell(shell, project, index)` and `move_project(project, index)`
+  (`Move` is the value for both), so moving a shell to another project
+  needs no model change. Pure functions for the GUI: `rows()`,
+  `plan_drop()` (drop rules, `None` for a no-op or a refused drop),
+  `shell_after_removal()`, `adjacent_shell()` (wraps around),
+  `plan_shift()`. The caller passes the defaults for a new project.
+- `state`: `state.json` under `$XDG_STATE_HOME/sat/` (`state_path`,
+  `default_path`). `load(path, default_dir)` reads it (1 MiB, version 1,
+  1000 projects, duplicate IDs dropped, names cleaned) and returns the
+  projects and where they came from: first run (no file), loaded, or
+  recovered (a bad file is renamed to `state.json.bad`). First run and
+  recovery give one project "New Project" in the caller's directory.
+  `save(path, projects)` writes atomically (temporary file, fsync,
+  rename, fsync of the directory). `Model::from_saved` and
+  `Model::to_saved` convert.
+- `text`: the character filter for titles and names
+  (`is_hidden_or_control`, `strip_hidden`; `sat` uses it for terminal
+  titles and input method text), `clean_name`, `clean_dir`.
 
 ## sat
 
@@ -182,15 +210,12 @@ without a display (ground rules, requirement 14).
 
 ## Planned (M2)
 
-These parts follow from the product requirements. Each one gets an ADR when
-it is implemented.
+The model and the saved state are done (see `sat-core`). The GUI parts
+follow from the M2 survey ([m2-survey.md](m2-survey.md)); each one gets an
+ADR when it is implemented.
 
-- **Model.** Projects and shells have stable IDs. A shell refers to its
-  project by ID, and order is a position within the parent. Moving a shell
-  to another project is then a change of two fields, not a new structure
-  (product requirement 5).
-- **Saved state.** `$XDG_STATE_HOME/sat/state.json`
-  (`~/.local/state/sat/state.json`): projects (ID, name, directory) in
-  order. Written atomically (temporary file, then rename) after each
-  change. A file that cannot be read is kept as a backup, and sat starts
-  with no projects; it never panics.
+- **Sidebar.** One flat `GtkListBox`: a header row per project, then its
+  shell rows, in the order of `Model::rows()`. Drag and drop turns into
+  `plan_drop` and `Model::apply`.
+- **Shell views.** One `GtkStack` with a terminal view per shell; a hidden
+  view does not draw. The GUI keeps a map from model IDs to widgets.

@@ -172,7 +172,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
 
 ### Plan (ordered)
 
-1. Model and saved state in `sat-core`: projects and shells with stable
+1. (done) Model and saved state in `sat-core`: projects and shells with stable
    IDs, order, one move operation that can later move a shell to another
    project, the drop rules; `state.json` with serde (new dependency, ADR);
    atomic write; hostile state files in the hostile-input set.
@@ -298,6 +298,9 @@ needs attention (bell or notification; stays until the tab is shown).
 - T4 (full-screen programs): mouse reporting, cursor shapes.
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
+- State file: two sat instances write the same `state.json.tmp` (fixed
+  name; the last rename wins). Revisit if sat gets several windows or
+  instances.
 - GUI: turn the OSC 7 URI into a path (percent-decoding, host check); remove
   bidi and invisible control characters from titles and notifications
   before showing them.

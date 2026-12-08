@@ -2,3 +2,4 @@
 *.bin binary
 *.png binary
 /fixtures/hostile/config/*.conf -text
+/fixtures/hostile/state/*.json -text

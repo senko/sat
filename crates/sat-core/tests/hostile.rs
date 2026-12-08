@@ -143,3 +143,241 @@ fn a_megabyte_of_equals_signs() {
     }
     check("equals lines", &lines);
 }
+
+/// Hostile state files (`fixtures/hostile/state/`).
+mod state {
+    use std::{
+        collections::HashSet,
+        fmt::Write as _,
+        fs,
+        path::{Path, PathBuf},
+        time::Instant,
+    };
+
+    use sat_core::{
+        Model, Origin, SavedProject,
+        state::{self, MAX_PROJECTS},
+        text,
+    };
+
+    use super::LIMIT;
+
+    /// What a fixture must give.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Expect {
+        /// Unusable: renamed, one fresh project.
+        Rejected,
+        /// Usable: loaded with this many projects.
+        Loaded(usize),
+    }
+
+    const TABLE: &[(&str, Expect)] = &[
+        ("empty.json", Expect::Rejected),
+        ("garbage.json", Expect::Rejected),
+        ("truncated.json", Expect::Rejected),
+        ("wrong-type-projects.json", Expect::Rejected),
+        ("wrong-type-fields.json", Expect::Rejected),
+        ("wrong-type-version.json", Expect::Rejected),
+        ("negative-id.json", Expect::Rejected),
+        ("id-over-u64.json", Expect::Rejected),
+        ("id-1e400.json", Expect::Rejected),
+        ("id-fraction.json", Expect::Rejected),
+        ("version-huge.json", Expect::Rejected),
+        ("version-2.json", Expect::Rejected),
+        ("no-version.json", Expect::Rejected),
+        ("deep-nesting.json", Expect::Rejected),
+        ("invalid-utf8.json", Expect::Rejected),
+        ("lone-surrogate.json", Expect::Rejected),
+        ("missing-dir.json", Expect::Rejected),
+        ("bom.json", Expect::Rejected),
+        ("trailing-data.json", Expect::Rejected),
+        ("control-bidi-names.json", Expect::Loaded(2)),
+        ("duplicate-ids.json", Expect::Loaded(2)),
+        ("max-id.json", Expect::Loaded(1)),
+        ("unknown-fields.json", Expect::Loaded(1)),
+    ];
+
+    fn fixture_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/state")
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "sat-core-hostile-state-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).expect("create the test directory");
+        d
+    }
+
+    /// Loads `bytes` as a state file within [`LIMIT`] and checks what holds
+    /// for every result. Returns the result and the origin.
+    fn check(name: &str, bytes: &[u8]) -> (Vec<SavedProject>, Origin) {
+        let dir = scratch(name);
+        let path = dir.join("state.json");
+        fs::write(&path, bytes).expect("write the file");
+        let start = Instant::now();
+        let loaded = state::load(&path, "/home/u");
+        assert!(start.elapsed() < LIMIT, "{name} took {:?}", start.elapsed());
+        assert!(loaded.projects.len() <= MAX_PROJECTS.max(1), "{name}");
+        let mut ids = HashSet::new();
+        for p in &loaded.projects {
+            assert!(ids.insert(p.id), "{name}: duplicate ID {}", p.id);
+            assert!(p.name.chars().count() <= text::MAX_NAME_CHARS, "{name}");
+            assert!(!p.name.trim().is_empty(), "{name}: empty name");
+            assert!(!p.name.chars().any(text::is_hidden_or_control), "{name}");
+            assert!(!p.dir.contains('\0'), "{name}: NUL in a directory");
+            assert!(p.dir.chars().count() <= text::MAX_DIR_CHARS, "{name}");
+        }
+        for w in &loaded.warnings {
+            assert!(
+                !w.chars().any(char::is_control),
+                "{name}: control character in a warning"
+            );
+            assert!(w.len() < 600, "{name}: long warning");
+        }
+        // The model takes any loaded result, and new IDs stay unique.
+        let mut model = Model::from_saved(&loaded.projects);
+        let a = model.add_project("x", "/");
+        let b = model.add_project("y", "/");
+        assert!(a != b && !ids.contains(&a) && !ids.contains(&b), "{name}");
+        match &loaded.origin {
+            Origin::Recovered { backup } => {
+                let fresh = SavedProject {
+                    id: 1,
+                    name: "New Project".into(),
+                    dir: "/home/u".into(),
+                };
+                assert_eq!(loaded.projects, [fresh], "{name}");
+                let backup = backup
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("{name}: no backup"));
+                assert_eq!(fs::read(backup).expect("read the backup"), bytes, "{name}");
+                assert!(!path.exists(), "{name}: the bad file is still there");
+            }
+            Origin::Loaded => assert!(path.exists(), "{name}"),
+            Origin::FirstRun => panic!("{name}: first run"),
+        }
+        let _ = fs::remove_dir_all(&dir);
+        (loaded.projects, loaded.origin)
+    }
+
+    fn expect(name: &str, bytes: &[u8], want: Expect) -> Vec<SavedProject> {
+        let (projects, origin) = check(name, bytes);
+        match (want, origin) {
+            (Expect::Rejected, Origin::Recovered { .. }) => {}
+            (Expect::Loaded(n), Origin::Loaded) => assert_eq!(projects.len(), n, "{name}"),
+            (want, origin) => panic!("{name}: wanted {want:?}, got {origin:?}"),
+        }
+        projects
+    }
+
+    #[test]
+    fn every_hostile_file_is_handled() {
+        let mut seen = HashSet::new();
+        for entry in fs::read_dir(fixture_dir()).expect("hostile state directory") {
+            let path = entry.expect("directory entry").path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .expect("file name")
+                .to_string_lossy()
+                .into_owned();
+            let want = TABLE
+                .iter()
+                .find(|(n, _)| *n == name)
+                .unwrap_or_else(|| panic!("{name}: no entry in TABLE"))
+                .1;
+            expect(&name, &fs::read(&path).expect("read the fixture"), want);
+            seen.insert(name);
+        }
+        assert_eq!(seen.len(), TABLE.len(), "a fixture of TABLE is missing");
+    }
+
+    fn fixture(name: &str) -> Vec<u8> {
+        fs::read(fixture_dir().join(name)).expect("read the fixture")
+    }
+
+    #[test]
+    fn results_of_known_files() {
+        let p = expect(
+            "bidi",
+            &fixture("control-bidi-names.json"),
+            Expect::Loaded(2),
+        );
+        assert_eq!(p.first().map(|p| p.name.as_str()), Some("ok[31mevilx"));
+        assert_eq!(
+            p.get(1).map(|p| (p.name.as_str(), p.dir.as_str())),
+            Some(("New Project", ""))
+        );
+        let p = expect("dup", &fixture("duplicate-ids.json"), Expect::Loaded(2));
+        assert_eq!(p.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 2]);
+        assert_eq!(p.first().map(|p| p.name.as_str()), Some("first"));
+    }
+
+    #[test]
+    fn two_megabytes_of_spaces() {
+        expect("spaces", &vec![b' '; 2 * 1024 * 1024], Expect::Rejected);
+    }
+
+    #[test]
+    fn a_hundred_thousand_nested_arrays() {
+        let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
+        expect("deep", deep.as_bytes(), Expect::Rejected);
+        let deep = format!(r#"{{"version":1,"projects":{}}}"#, "[".repeat(100_000));
+        expect("deep-open", deep.as_bytes(), Expect::Rejected);
+    }
+
+    #[test]
+    fn fifteen_hundred_projects() {
+        let mut json = String::from(r#"{"version":1,"projects":["#);
+        for i in 0..1500 {
+            write!(json, r#"{{"id":{i},"name":"p{i}","dir":"/"}},"#).expect("write to a String");
+        }
+        json.pop();
+        json.push_str("]}");
+        let p = expect("many", json.as_bytes(), Expect::Loaded(MAX_PROJECTS));
+        assert_eq!(p.last().map(|p| p.id), Some(999));
+    }
+
+    #[test]
+    fn huge_names_and_directories() {
+        let json = format!(
+            r#"{{"version":1,"projects":[{{"id":1,"name":"{}","dir":"{}"}}]}}"#,
+            "n".repeat(900 * 1024),
+            "d".repeat(100 * 1024)
+        );
+        let p = expect("huge-name", json.as_bytes(), Expect::Loaded(1));
+        assert_eq!(
+            p.first().map(|p| p.name.chars().count()),
+            Some(text::MAX_NAME_CHARS)
+        );
+        assert_eq!(p.first().map(|p| p.dir.as_str()), Some(""));
+        // A name of control characters only (JSON escapes).
+        let json = format!(
+            r#"{{"version":1,"projects":[{{"id":1,"name":"{}","dir":"/"}}]}}"#,
+            "\\u0007".repeat(100_000)
+        );
+        let p = expect("control-name", json.as_bytes(), Expect::Loaded(1));
+        assert_eq!(p.first().map(|p| p.name.as_str()), Some("New Project"));
+    }
+
+    #[test]
+    fn a_stored_state_survives_a_save_and_load() {
+        let dir = scratch("roundtrip");
+        let path = dir.join("a/b/state.json");
+        let projects: Vec<SavedProject> = (0..50)
+            .map(|i| SavedProject {
+                id: i,
+                name: format!("name {i} \"q\" \\ ✓ \u{1f600}"),
+                dir: format!("/tmp/d {i}\n\t"),
+            })
+            .collect();
+        state::save(&path, &projects).expect("save");
+        assert_eq!(state::load(&path, "/").projects, projects);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

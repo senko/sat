@@ -63,33 +63,12 @@ pub(crate) struct Callbacks {
     pub(crate) clipboard_write: ClipboardWriteFn,
 }
 
-/// True for characters that a program must not put into a title that sat
-/// shows: control characters (Cc), the bidi controls and other invisible
-/// format characters (Cf: U+061C, U+200B–U+200F, U+202A–U+202E,
-/// U+2060–U+206F, U+FEFF), and the line and paragraph separators (Zl, Zp:
-/// U+2028, U+2029). Bidi controls can reorder the visible text and spoof
-/// the title (Unicode TR #9, <https://www.unicode.org/reports/tr9/>).
-pub(crate) fn is_hidden_or_control(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061c}'
-                | '\u{200b}'..='\u{200f}'
-                | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}'
-                | '\u{feff}'
-        )
-}
-
 /// Makes a title that the shell set safe to show: removes control and
 /// invisible format characters, trims, and caps the length. An empty
 /// result becomes [`DEFAULT_TITLE`].
 pub(crate) fn sanitize_title(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|&c| !is_hidden_or_control(c))
-        .take(MAX_TITLE_CHARS)
-        .collect();
+    // One character filter for titles and project names (sat-core).
+    let cleaned = sat_core::text::strip_hidden(raw, MAX_TITLE_CHARS);
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         DEFAULT_TITLE.to_owned()

@@ -3,6 +3,38 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M2 feature 1, projects model and saved state
+
+- `sat_core::model` (ADR 0013): projects with stable IDs, name and start
+  directory; shells per project (runtime IDs); one move operation per
+  kind (a shell move names the project, so a move to another project
+  later needs no model change). Pure functions for the GUI: sidebar rows,
+  drop rules (`plan_drop`), the shell to show after a removal,
+  previous/next with wrap-around, move up/down.
+- `sat_core::state`: `state.json` with serde_json (new dependencies,
+  licenses checked): at most 1 MiB and 1000 projects, repairs per entry,
+  a bad file kept as `state.json.bad`, atomic save. First run and
+  recovery give one empty "New Project" (the loader creates it).
+- `sat_core::text`: one character filter for terminal titles and project
+  names (it moved from the `sat` crate).
+- Hostile set: 22 state files in `fixtures/hostile/state/` plus generated
+  oversized ones.
+- Review (clean context): no bugs, nothing panics or hangs. Fixed from
+  it: when `state.json.bad` cannot be used (for example a directory), the
+  bad file now goes to `.bad.1` to `.bad.9`, and if every rename fails the
+  caller must not save in that run (before, the next save replaced the
+  user's file); a stale temporary file no longer passes its mode on (the
+  state file is always 0600); the state directory is created with 0700; a
+  new project's directory is cleaned like an edited one. Kept: a read
+  error (for example no permission) also moves the file aside; its
+  content stays in the backup.
+- Process: the hand-back patch was made without `--binary`, so its one
+  binary fixture could not be applied, and the orchestrator had removed
+  the worktree in the same step. The file came back from git's object
+  store (the patch names its blob), and the staged result is identical
+  to the patch. CLAUDE.md now asks for `--binary` patches and for removal
+  only after the apply.
+
 ## 2026-12-08: M2 survey and plan
 
 - Owner decisions for M2 (ground rules): GNOME Terminal's shell keys;

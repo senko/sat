@@ -106,6 +106,9 @@ Rules for sub-agents:
 - Worktrees: an implementer starts from the exact base commit that the
   prompt names (`git reset --hard <commit>`), not from `origin/main`.
   Otherwise its patch deletes unpushed work.
+- Hand-back patches: `git diff --cached --binary` (without `--binary`,
+  binary files such as fixtures cannot be applied). The orchestrator
+  applies the patch and checks it before it removes the worktree.
 - Docs: implementers may change `docs/architecture.md`, ADRs,
   `docs/testing.md` and code comments when their task changes what these
   describe. They do not edit `docs/ground-rules.md`, `docs/product.md`,

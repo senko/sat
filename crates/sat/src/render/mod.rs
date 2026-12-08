@@ -244,12 +244,7 @@ impl Renderer {
         };
         // The input method's text is untrusted: one line, no control or
         // hidden characters, a bounded length.
-        let text: String = p
-            .preedit
-            .chars()
-            .filter(|&c| !crate::terminal::is_hidden_or_control(c))
-            .take(MAX_PREEDIT_CHARS)
-            .collect();
+        let text = sat_core::text::strip_hidden(p.preedit, MAX_PREEDIT_CHARS);
         if text.is_empty() {
             return;
         }

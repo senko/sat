@@ -17,6 +17,8 @@ contains, list the symbol families of `libghostty-vt.a` with `nm` (in
 | [libghostty-rs](https://github.com/uzaaft/libghostty-rs) | git `89a9fb1` | MIT OR Apache-2.0 | Rust bindings (`libghostty-vt`, `libghostty-vt-sys`). |
 | [pty-process](https://crates.io/crates/pty-process) | 0.5.4 | MIT | PTY and child process (ADR 0007). |
 | [rustix](https://crates.io/crates/rustix) | 1.1.x | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | System calls (non-blocking mode, poll). |
+| [serde](https://crates.io/crates/serde), serde_core, serde_derive | 1.0.x | MIT OR Apache-2.0 | The saved state (ADR 0013). |
+| [serde_json](https://crates.io/crates/serde_json), itoa, memchr, zmij | 1.0.x, 1.0.x, 2.x, 1.0.x | MIT OR Apache-2.0; itoa MIT OR Apache-2.0; memchr Unlicense OR MIT; zmij MIT | JSON for the saved state (ADR 0013); itoa, memchr and zmij are its dependencies. |
 | Other Rust crates from crates.io | see `Cargo.lock` | see `deny.toml` (permissive licenses only) | `cargo deny check licenses` lists them. |
 
 ## Linked dynamically (system libraries)
