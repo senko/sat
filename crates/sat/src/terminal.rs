@@ -23,7 +23,7 @@ use std::{
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
-use sat_term::{Event, KeyEvent, Screen, Session, SessionOptions};
+use sat_term::{Event, KeyEvent, Screen, ScrollPosition, Session, SessionOptions};
 
 /// The ID of a shell. IDs are never reused within one run.
 pub(crate) type ShellId = u64;
@@ -260,6 +260,41 @@ impl Terminal {
         Some(f(state.session.screen_mut()))
     }
 
+    /// Scrolls the viewport by `rows` (negative: up, to older rows), and
+    /// redraws.
+    pub(crate) fn scroll_rows(&self, rows: isize) {
+        self.scroll_with(|screen| screen.scroll_rows(rows));
+    }
+
+    /// Scrolls the viewport by `pages` of the visible rows (negative: up),
+    /// and redraws.
+    pub(crate) fn scroll_pages(&self, pages: isize) {
+        self.scroll_with(|screen| screen.scroll_pages(pages));
+    }
+
+    fn scroll_with(&self, f: impl FnOnce(&mut Screen)) {
+        f(self.shared.state.borrow_mut().session.screen_mut());
+        after_output(&self.shared);
+    }
+
+    /// The position of the viewport in the scrollback.
+    pub(crate) fn scroll_position(&self) -> Option<ScrollPosition> {
+        self.shared
+            .state
+            .borrow()
+            .session
+            .screen()
+            .scroll_position()
+    }
+
+    /// Tells what the program does with the mouse wheel: `(alternate
+    /// screen, alternate scroll)`.
+    pub(crate) fn wheel_modes(&self) -> (bool, bool) {
+        let state = self.shared.state.borrow();
+        let screen = state.session.screen();
+        (screen.is_alternate_screen(), screen.alternate_scroll())
+    }
+
     /// Feeds `bytes` to the screen as if the shell had written them (for
     /// the automation interface), then handles events, waiters and the
     /// redraw as after a read.
@@ -274,23 +309,28 @@ impl Terminal {
         self.shared.state.borrow().session.screen().plain_text()
     }
 
-    /// Sends `text` to the shell as typed bytes.
+    /// Sends `text` to the shell as typed bytes. The viewport goes to the
+    /// bottom.
     pub(crate) fn send_text(&self, text: &str) -> Result<(), sat_term::Error> {
-        self.shared
+        let result = self
+            .shared
             .state
             .borrow_mut()
             .session
-            .write_input(text.as_bytes())?;
+            .write_input(text.as_bytes());
         update_write_watch(&self.shared);
-        Ok(())
+        after_output(&self.shared);
+        result
     }
 
     /// Encodes a key event with the terminal's current modes and sends it
     /// to the shell.
     pub(crate) fn send_key(&self, event: &KeyEvent) -> Result<(), sat_term::Error> {
-        self.shared.state.borrow_mut().session.send_key(event)?;
+        let result = self.shared.state.borrow_mut().session.send_key(event);
         update_write_watch(&self.shared);
-        Ok(())
+        // The viewport may have gone to the bottom.
+        after_output(&self.shared);
+        result
     }
 
     /// Reports a focus change to the shell if it asked for focus reports

@@ -166,6 +166,67 @@ fn echo_and_read_back() {
 }
 
 #[test]
+fn input_scrolls_the_viewport_to_the_bottom() {
+    use sat_term::{Action, Key, KeyEvent};
+    let mut shell = Shell::start("scroll");
+    shell.send("seq 1 500\n");
+    shell.wait_until("the numbers", |s| s.has_line("500"));
+    let at_bottom = |s: &Shell| {
+        s.session
+            .screen()
+            .scroll_position()
+            .expect("position")
+            .at_bottom()
+    };
+    for step in 0..4 {
+        shell.session.screen_mut().scroll_rows(-30);
+        assert!(!at_bottom(&shell));
+        match step {
+            0 => shell.send("x"),
+            1 => shell
+                .session
+                .send_key(&KeyEvent::press(Key::Enter))
+                .expect("key"),
+            // A modifier alone and a release leave the viewport.
+            2 => {
+                shell
+                    .session
+                    .send_key(&KeyEvent::press(Key::ShiftLeft))
+                    .expect("key");
+                let mut release = KeyEvent::press(Key::Enter);
+                release.action = Action::Release;
+                shell.session.send_key(&release).expect("key");
+                shell.session.send_focus(true).expect("focus");
+                assert!(!at_bottom(&shell));
+                shell.send("y");
+            }
+            _ => shell
+                .session
+                .write_input(b"\x1b[200~paste\x1b[201~")
+                .expect("paste"),
+        }
+        assert!(at_bottom(&shell), "step {step}");
+    }
+    shell.send("\x15true\n");
+    shell.finish();
+}
+
+#[test]
+fn scrollback_lines_option_reaches_the_screen() {
+    let mut shell = Shell::start_with("scrollopt", |o| o.scrollback_lines = 2000);
+    shell.send("seq 1 5000\n");
+    shell.wait_until("the numbers", |s| s.has_line("5000"));
+    let total = shell
+        .session
+        .screen()
+        .scroll_position()
+        .expect("position")
+        .total;
+    assert!((2040..6000).contains(&total), "{total}");
+    shell.finish();
+}
+
+#[test]
 fn resize_reaches_the_child() {
     let mut shell = Shell::start("resize");
     shell.session.resize(100, 30, (9, 18)).expect("resize");

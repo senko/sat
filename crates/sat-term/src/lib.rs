@@ -19,7 +19,9 @@ pub mod terminfo;
 
 pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
-pub use screen::{Event, Progress, Screen};
+pub use screen::{
+    DEFAULT_SCROLLBACK_LINES, Event, Progress, Screen, ScreenOptions, ScrollPosition,
+};
 pub use session::{Poll, ReadOutcome, Session, SessionOptions};
 
 /// Errors from the terminal engine and the PTY.

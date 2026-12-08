@@ -19,3 +19,4 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | fontconfig's `10-scale-bitmap-fonts.conf` | Included by reference in the test font configuration (bitmap emoji scaling). |
 | Ghostty's GTK app (key handling) | The approach for keyboard input: the GDK keycode − 8 as evdev code, consumed modifiers from GDK, text that the input method commits sent as raw text (ADR 0010). Ideas only, no code copied. |
 | [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), xterm control sequences, W3C UI Events `code` values, Linux `input-event-codes.h` | Expected encodings in the keyboard tests; the keycode table. |
+| xterm control sequences: alternate scroll mode (1007) | The wheel sends arrow keys in the alternate screen. |

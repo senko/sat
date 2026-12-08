@@ -3,6 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 6, scrollback
+
+- Scrollback of at least 10,000 lines. Found in libghostty-vt: it prunes
+  the scrollback by whole pages, so a limit of 10,000 lines kept
+  9,900–9,980; its default byte limit is one page (a few hundred lines).
+  sat gives the engine the line count + 10 % and 4 KiB per line; with
+  limits of several thousand lines it keeps at least the asked count at
+  20 columns and wider (measured for limits of 10,000–11,000 at 80–300
+  columns).
+- Wheel (3 rows per step) and touchpad (fractional rows accumulate) scroll
+  the scrollback; Shift+PgUp/PgDn scroll one page; plain PgUp/PgDn go to
+  the program (ground rules). Typing, text and paste return to the bottom;
+  output while scrolled up keeps the viewport (libghostty-vt pins it). In
+  the alternate screen the wheel sends Up/Down arrow keys (mode 1007).
+- `ScreenText` and `WaitForText` now see the viewport only (the formatter
+  without a selection returned the whole scrollback).
+- Automation: `Scroll`, `ScrollPosition`. New tests, among them 12 GUI
+  tests in `scroll.rs`. Owner check: touchpad feel on real hardware.
+
+Review (clean context): no bugs; scroll tests green in 3 runs and 4
+parallel runs. Documented from it: `WaitForText` sees only the viewport
+(wait for the last line of a long output); the memory bound per terminal
+(below).
+
+## 2026-12-08: correction to the feature 5 entry
+
+The feature 5 entry (and its commit message) reports a renderer artifact
+in the attributes goldens: row 2 painting over row 1 above the word
+"overline". That was a misreading of a zoomed image. The pixels show the
+correct result: the "inverse" box of row 1 is complete (columns 36–42,
+full cell height), and the white line at the first pixel row of row 2
+(columns 41–48) is the overline of "overline". Where the two meet, the
+box only looks one pixel taller. No fix is needed. Lesson: check pixel
+values before reporting a rendering defect.
+
 ## 2026-12-08: M1 feature 5, resize
 
 - The grid follows the size of the terminal view: window resize and

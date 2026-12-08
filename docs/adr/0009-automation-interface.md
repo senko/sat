@@ -85,3 +85,15 @@ Both exist only with `--automation`, like the other methods.
 - `SetWindowSize(i w, i h)`: the default size of the mapped window. Under
   Xvfb without a window manager this resizes the window; GTK limits it to
   the monitor size.
+
+## Addendum: methods for scrolling (2026-12-08)
+
+- `Scroll(t id, d dy)`: a scroll of `dy` wheel steps (positive: down;
+  fractions allowed; finite, at most 10,000 in size) through the code of
+  the scroll controller.
+- `ScrollPosition(t id) -> (ttt)`: offset of the viewport's top row,
+  total rows (scrollback and visible), visible rows.
+- `SendKeys` sends the keys that `input::intercept` takes (Shift+PgUp,
+  Shift+PgDn) through the same shortcut code as the keyboard.
+- Change: `ScreenText` and `WaitForText` see the viewport, not the
+  scrollback. Tests use `Scroll` to look at older lines.

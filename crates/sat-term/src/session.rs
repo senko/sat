@@ -30,9 +30,9 @@ use rustix::{
 };
 
 use crate::{
-    Error, Screen,
+    DEFAULT_SCROLLBACK_LINES, Error, Screen, ScreenOptions,
     env::{self, Env},
-    input::KeyEvent,
+    input::{Action, KeyEvent, is_modifier_key},
     shell,
 };
 
@@ -66,6 +66,8 @@ pub struct SessionOptions {
     /// Overrides `TERM` (default: `xterm-ghostty` if its terminfo entry
     /// exists, else `xterm-256color`).
     pub term: Option<String>,
+    /// Lines of scrollback ([`ScreenOptions::scrollback_lines`]).
+    pub scrollback_lines: usize,
 }
 
 impl Default for SessionOptions {
@@ -79,6 +81,7 @@ impl Default for SessionOptions {
             cell_px: (0, 0),
             base_env: None,
             term: None,
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
         }
     }
 }
@@ -190,7 +193,13 @@ impl Session {
         let flags = fcntl_getfl(&pty).map_err(|e| io_err("fcntl(F_GETFL)", e))?;
         fcntl_setfl(&pty, flags | OFlags::NONBLOCK).map_err(|e| io_err("fcntl(F_SETFL)", e))?;
 
-        let mut screen = Screen::new(cols, rows)?;
+        let mut screen = Screen::with_options(
+            cols,
+            rows,
+            ScreenOptions {
+                scrollback_lines: options.scrollback_lines,
+            },
+        )?;
         if cw > 0 && ch > 0 {
             screen.resize(cols, rows, cw, ch)?;
         }
@@ -303,8 +312,9 @@ impl Session {
     }
 
     /// Queues input for the child (keys, paste) and tries to write it
-    /// without blocking. What the PTY does not take stays in the buffer; see
-    /// [`Session::wants_write`] and [`Session::flush`]. Fails without
+    /// without blocking. The viewport goes to the bottom first, so that the
+    /// user sees what the input does. What the PTY does not take stays in
+    /// the buffer; see [`Session::wants_write`] and [`Session::flush`]. Fails without
     /// queueing anything when the buffer would pass 16 MiB: the caller
     /// splits larger pastes and queues the rest when the PTY takes input
     /// again.
@@ -312,17 +322,24 @@ impl Session {
         if self.pending.len().saturating_add(data.len()) > MAX_PENDING_INPUT {
             return Err(Error::InputBufferFull);
         }
+        self.screen.scroll_to_bottom();
         self.queue(data);
         self.flush()
     }
 
     /// Encodes a key event with the terminal's current modes and queues the
     /// bytes for the child (see [`Session::write_input`]). Writes nothing
-    /// when the encoding is empty.
+    /// when the encoding is empty. A modifier key alone, and a key release,
+    /// leave the viewport where it is.
     pub fn send_key(&mut self, event: &KeyEvent) -> Result<(), Error> {
         let bytes = self.screen.encode_key(event)?;
         if bytes.is_empty() {
             return Ok(());
+        }
+        if event.action == Action::Release || is_modifier_key(event.key) {
+            // Report the key without moving the viewport.
+            self.queue(&bytes);
+            return self.flush();
         }
         self.write_input(&bytes)
     }
@@ -331,7 +348,10 @@ impl Session {
     /// reporting (mode 1004); does nothing otherwise.
     pub fn send_focus(&mut self, gained: bool) -> Result<(), Error> {
         match self.screen.encode_focus(gained) {
-            Some(bytes) => self.write_input(&bytes),
+            Some(bytes) => {
+                self.queue(&bytes);
+                self.flush()
+            }
             None => Ok(()),
         }
     }

@@ -55,6 +55,24 @@ impl KeyEvent {
     }
 }
 
+/// True for a key that only changes the state of the modifiers: Shift,
+/// Control, Alt, Super (Meta) and the lock keys.
+pub fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::MetaLeft
+            | Key::MetaRight
+            | Key::CapsLock
+            | Key::NumLock
+    )
+}
+
 /// The most bytes that one key event may encode to. Real encodings are
 /// below 64 bytes; text of an event is cut by the caller.
 const MAX_ENCODED: usize = 4096;

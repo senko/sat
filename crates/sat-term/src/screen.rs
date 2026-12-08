@@ -22,7 +22,10 @@ use libghostty_vt::{
     },
     fmt::{Format, Formatter},
     mode::Mode,
+    point::{Coordinate, Point},
     report::SizeReportSize,
+    selection::Selection,
+    terminal::ScrollViewport,
 };
 
 use crate::{
@@ -43,6 +46,65 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 /// The longest text (title, directory, notification) that an event keeps,
 /// in bytes. The rest is cut at a character boundary.
 const MAX_TEXT_BYTES: usize = 4096;
+
+/// The default number of scrollback lines (roadmap M1 item 6).
+pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
+
+/// Bytes of scrollback memory that [`Screen`] allows per line of the line
+/// limit. libghostty-vt stores 8 bytes per cell, so 4 KiB covers a line of
+/// 512 columns; styles, hyperlinks and graphemes add to that, and the
+/// engine prunes whole pages (about 400 KB) only. The byte limit must be
+/// large, because libghostty-vt's own default (10,000 bytes, one page)
+/// would cut the history to a few hundred lines. With a narrower terminal
+/// the line limit decides; the byte limit only bounds a wide terminal
+/// with many styles (10,000 lines: about 41 MB at most, plus one page).
+const SCROLLBACK_BYTES_PER_LINE: usize = 4096;
+
+/// The engine prunes whole pages and can keep fewer lines than its limit
+/// (measured: 9,900 to 9,980 of 10,000 at 80 to 300 columns). The screen
+/// gives it a limit that is larger by `1 / SCROLLBACK_MARGIN_DIVISOR`, so
+/// that it keeps at least the requested lines at 20 columns and wider
+/// (measured with limits of 10,000 to 11,000).
+const SCROLLBACK_MARGIN_DIVISOR: usize = 10;
+
+/// Settings that a [`Screen`] gets when it is created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenOptions {
+    /// The least lines that the primary screen keeps above the visible
+    /// rows, for limits of several thousand lines at 20 columns and wider.
+    /// The screen allows 10 % more, and the engine prunes whole pages, so
+    /// it keeps about that many; small limits are rounded to a page (a
+    /// limit of 200 keeps about 110 lines at 200 columns). `0` turns the
+    /// scrollback off.
+    pub scrollback_lines: usize,
+}
+
+impl Default for ScreenOptions {
+    fn default() -> Self {
+        Self {
+            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+        }
+    }
+}
+
+/// Where the viewport is in the scrollable area (scrollback plus the
+/// active area), in rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollPosition {
+    /// Rows above the top of the viewport. `0` is the oldest row.
+    pub offset: u64,
+    /// All rows: scrollback plus the active area.
+    pub total: u64,
+    /// The rows of the viewport.
+    pub visible: u64,
+}
+
+impl ScrollPosition {
+    /// True when the viewport shows the active area (the bottom).
+    pub fn at_bottom(&self) -> bool {
+        self.offset.saturating_add(self.visible) >= self.total
+    }
+}
 
 /// Progress state of an OSC 9;4 report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,7 +276,18 @@ impl Screen {
     /// libghostty-vt's default palette. The cell size is unknown until
     /// [`Screen::resize`] sets it.
     pub fn new(cols: u16, rows: u16) -> Result<Self, Error> {
+        Self::with_options(cols, rows, ScreenOptions::default())
+    }
+
+    /// Like [`Screen::new`], with `options`.
+    pub fn with_options(cols: u16, rows: u16, options: ScreenOptions) -> Result<Self, Error> {
         let mut terminal = Terminal::new(cols, rows)?;
+        let lines = options.scrollback_lines;
+        terminal
+            .set_scrollback_max_lines(Some(
+                lines.saturating_add(lines / SCROLLBACK_MARGIN_DIVISOR),
+            ))?
+            .set_scrollback_max_bytes(Some(lines.saturating_mul(SCROLLBACK_BYTES_PER_LINE)))?;
         let handler = Handler {
             events: Vec::new(),
             replies: Vec::new(),
@@ -272,6 +345,61 @@ impl Screen {
     /// Returns the number of rows.
     pub fn rows(&self) -> u16 {
         self.terminal.rows().unwrap_or(0)
+    }
+
+    /// Tells whether the alternate screen is active (full-screen programs
+    /// such as `less` and `vim`). It has no scrollback.
+    pub fn is_alternate_screen(&self) -> bool {
+        matches!(
+            self.terminal.active_screen(),
+            Ok(libghostty_vt::screen::Screen::Alternate)
+        )
+    }
+
+    /// Tells whether the program wants the wheel as arrow keys in the
+    /// alternate screen (alternate scroll, mode 1007; on by default).
+    pub fn alternate_scroll(&self) -> bool {
+        self.terminal.mode(Mode::ALT_SCROLL).unwrap_or(true)
+    }
+
+    /// Scrolls the viewport by `rows`: negative up (to older rows),
+    /// positive down. The viewport stops at the top and at the bottom.
+    pub fn scroll_rows(&mut self, rows: isize) {
+        self.scroll(ScrollViewport::Delta(rows));
+    }
+
+    /// Scrolls the viewport by `pages` of the visible rows: negative up,
+    /// positive down.
+    pub fn scroll_pages(&mut self, pages: isize) {
+        let page = isize::try_from(self.rows().max(1)).unwrap_or(1);
+        self.scroll_rows(pages.saturating_mul(page));
+    }
+
+    /// Scrolls the viewport to the oldest row.
+    pub fn scroll_to_top(&mut self) {
+        self.scroll(ScrollViewport::Top);
+    }
+
+    /// Scrolls the viewport to the active area. Does nothing when it is
+    /// there already.
+    pub fn scroll_to_bottom(&mut self) {
+        self.scroll(ScrollViewport::Bottom);
+    }
+
+    fn scroll(&mut self, to: ScrollViewport) {
+        if let Err(e) = self.terminal.scroll_viewport(to) {
+            log::debug!("cannot scroll the viewport: {e}");
+        }
+    }
+
+    /// The position of the viewport, `None` when the engine cannot tell.
+    pub fn scroll_position(&self) -> Option<ScrollPosition> {
+        let bar = self.terminal.scrollbar().ok()?;
+        Some(ScrollPosition {
+            offset: bar.offset,
+            total: bar.total,
+            visible: bar.len,
+        })
     }
 
     /// Returns and clears the queued events, oldest first.
@@ -339,11 +467,26 @@ impl Screen {
         buf.get(..n).map(<[u8]>::to_vec)
     }
 
-    /// Returns the text of the screen, without styles and without
-    /// trailing whitespace. Invalid UTF-8 becomes U+FFFD.
+    /// Returns the text of the viewport (the rows that the user sees:
+    /// scrolled back, they are not the active area), without styles and
+    /// without trailing whitespace. Invalid UTF-8 becomes U+FFFD.
     pub fn plain_text(&self) -> Result<String, Error> {
+        let last = Coordinate {
+            x: self.terminal.cols()?.saturating_sub(1),
+            y: u32::from(self.terminal.rows()?.saturating_sub(1)),
+        };
+        let first = Coordinate { x: 0, y: 0 };
+        let selection = Selection::new(
+            &self.terminal,
+            self.terminal.grid_ref(Point::Viewport(first))?,
+            self.terminal.grid_ref(Point::Viewport(last))?,
+            false,
+        );
         let mut formatter = Formatter::new(&self.terminal)?;
-        formatter.set_format(Format::Plain)?.set_trim(true)?;
+        formatter
+            .set_format(Format::Plain)?
+            .set_trim(true)?
+            .set_selection(Some(selection))?;
         let bytes = formatter.format_alloc(None)?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
     }
@@ -351,6 +494,8 @@ impl Screen {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     #[test]
@@ -458,5 +603,138 @@ mod tests {
         // Thumbs up with skin tone: one cluster, two cells.
         screen.feed("\u{1f44d}\u{1f3fd}x".as_bytes());
         assert_eq!(screen.terminal.cursor_x().unwrap(), 3);
+    }
+
+    /// Feeds the numbers `1..=n`, one per line.
+    fn feed_numbers(screen: &mut Screen, n: usize) {
+        let mut out = String::new();
+        for i in 1..=n {
+            let _ = write!(out, "{i}\r\n");
+        }
+        screen.feed(out.as_bytes());
+    }
+
+    #[test]
+    fn scrollback_keeps_at_least_the_default_lines() {
+        let mut screen = Screen::new(80, 24).unwrap();
+        feed_numbers(&mut screen, 12_000);
+        let pos = screen.scroll_position().unwrap();
+        assert!(pos.at_bottom());
+        assert!(pos.total >= 10_000 + 24, "only {} rows kept", pos.total);
+        screen.scroll_to_top();
+        let text = screen.plain_text().unwrap();
+        let first: usize = text.lines().next().unwrap().trim().parse().unwrap();
+        assert!(first <= 2001, "the oldest row is {first}");
+    }
+
+    #[test]
+    fn scrollback_of_wide_colored_lines_keeps_the_lines() {
+        let mut screen = Screen::new(200, 24).unwrap();
+        let mut out = String::new();
+        for i in 0..12_000 {
+            let _ = write!(out, "\x1b[3{}m{i} {}\x1b[0m\r\n", i % 8, "x".repeat(190));
+        }
+        screen.feed(out.as_bytes());
+        assert!(screen.scroll_position().unwrap().total >= 10_024);
+    }
+
+    #[test]
+    fn scrollback_line_limit_is_an_option() {
+        let mut screen = Screen::with_options(
+            80,
+            24,
+            ScreenOptions {
+                scrollback_lines: 100,
+            },
+        )
+        .unwrap();
+        feed_numbers(&mut screen, 20_000);
+        let total = screen.scroll_position().unwrap().total;
+        assert!((124..2000).contains(&total), "{total}");
+        let mut off = Screen::with_options(
+            80,
+            24,
+            ScreenOptions {
+                scrollback_lines: 0,
+            },
+        )
+        .unwrap();
+        feed_numbers(&mut off, 100);
+        assert_eq!(off.scroll_position().unwrap().total, 24);
+    }
+
+    #[test]
+    fn scrolling_moves_the_viewport() {
+        let mut screen = Screen::new(20, 5).unwrap();
+        feed_numbers(&mut screen, 100);
+        let bottom = screen.scroll_position().unwrap();
+        assert!(bottom.at_bottom());
+        assert_eq!(bottom.visible, 5);
+        let bottom_text = screen.plain_text().unwrap();
+        screen.scroll_rows(-3);
+        let up = screen.scroll_position().unwrap();
+        assert_eq!(up.offset, bottom.offset - 3);
+        assert!(!up.at_bottom());
+        assert_ne!(screen.plain_text().unwrap(), bottom_text);
+        screen.scroll_rows(1);
+        assert_eq!(screen.scroll_position().unwrap().offset, bottom.offset - 2);
+        screen.scroll_pages(-1);
+        assert_eq!(screen.scroll_position().unwrap().offset, bottom.offset - 7);
+        screen.scroll_pages(1);
+        assert_eq!(screen.scroll_position().unwrap().offset, bottom.offset - 2);
+        screen.scroll_to_top();
+        assert_eq!(screen.scroll_position().unwrap().offset, 0);
+        screen.scroll_rows(-10);
+        assert_eq!(screen.scroll_position().unwrap().offset, 0);
+        screen.scroll_to_bottom();
+        assert_eq!(screen.scroll_position().unwrap(), bottom);
+        assert_eq!(screen.plain_text().unwrap(), bottom_text);
+        screen.scroll_rows(50);
+        assert_eq!(screen.scroll_position().unwrap(), bottom);
+        screen.scroll_rows(isize::MIN);
+        screen.scroll_rows(isize::MAX);
+        assert!(screen.scroll_position().unwrap().at_bottom());
+    }
+
+    #[test]
+    fn output_keeps_the_viewport_on_what_the_user_reads() {
+        let mut screen = Screen::new(20, 5).unwrap();
+        feed_numbers(&mut screen, 100);
+        screen.scroll_rows(-20);
+        let text = screen.plain_text().unwrap();
+        feed_numbers(&mut screen, 30);
+        assert_eq!(screen.plain_text().unwrap(), text);
+        assert!(!screen.scroll_position().unwrap().at_bottom());
+    }
+
+    #[test]
+    fn alternate_screen_and_alternate_scroll() {
+        let mut screen = Screen::new(20, 5).unwrap();
+        assert!(!screen.is_alternate_screen());
+        assert!(screen.alternate_scroll());
+        screen.feed(b"\x1b[?1049h");
+        assert!(screen.is_alternate_screen());
+        screen.feed(b"\x1b[?1007l");
+        assert!(!screen.alternate_scroll());
+        screen.feed(b"\x1b[?1049l");
+        assert!(!screen.is_alternate_screen());
+    }
+
+    #[test]
+    fn scrolling_marks_the_screen_for_redraw() {
+        let mut screen = Screen::new(20, 5).unwrap();
+        feed_numbers(&mut screen, 100);
+        let mut frame = Frame::default();
+        screen.read_frame(&mut frame, |_, _| true).unwrap();
+        assert!(!screen.needs_redraw());
+        screen.scroll_rows(-2);
+        assert!(screen.needs_redraw());
+        let before: Vec<_> = frame.rows.iter().map(|r| r.key).collect();
+        screen.read_frame(&mut frame, |_, _| true).unwrap();
+        let after: Vec<_> = frame.rows.iter().map(|r| r.key).collect();
+        // Two rows scrolled in at the top; the others moved down and keep
+        // their keys.
+        assert_eq!(after.get(2..), before.get(..3));
+        assert!(frame.rows.iter().all(|r| r.has_cells));
     }
 }

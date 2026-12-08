@@ -50,3 +50,10 @@ IMEs) must work, and the owner types Croatian letters (č ć š đ ž).
 - Num lock is not reported: GDK 4 has no modifier mask for it.
 - Text that an input method commits is raw text, also when the kitty
   protocol asks to report all keys as escape codes.
+
+## Addendum: shortcuts (2026-12-08)
+
+`input::intercept(keyval, state)` returns an optional `Shortcut`. The view
+runs the shortcut; when it does not apply (Shift+PgUp/PgDn in the
+alternate screen), the key goes to the program as a normal key. Only
+exact modifiers match (Shift+PgUp, not Ctrl+Shift+PgUp).

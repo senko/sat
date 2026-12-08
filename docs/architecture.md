@@ -59,6 +59,15 @@ without a display (ground rules, requirement 14).
   colors (#ffffff on #282c34) and keeps libghostty-vt's palette. The `sat`
   crate does not use the libghostty-vt API.
 - `Session::feed`: output as if the child wrote it (automation).
+- Scrollback and viewport: `Screen` owns the scrollback (`ScreenOptions`,
+  default 10,000 lines; the engine gets the line count + 10 % and a byte
+  limit of 4 KiB per line, because libghostty-vt prunes whole pages and
+  its default byte limit is one page) and the viewport API
+  (`scroll_rows`, `scroll_pages`, `scroll_to_top`, `scroll_to_bottom`,
+  `scroll_position`, `is_alternate_screen`, `alternate_scroll`).
+  `plain_text` is the text of the viewport. `Session::write_input`
+  scrolls to the bottom first, so typing and pasting return there; output
+  while the user is scrolled up does not move the viewport.
 - `input`: `KeyEvent` in libghostty-vt's key model. `Screen::encode_key`
   encodes it with the options of the terminal's current modes;
   `Screen::encode_focus` encodes focus reports (mode 1004);
@@ -93,7 +102,13 @@ without a display (ground rules, requirement 14).
   size is 100×30 cells; the window's default size fits it.
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
-  the encoder.
+  the encoder (Shift+PgUp/PgDn so far).
+- Scrolling: a vertical `EventControllerScroll` on the view (3 rows per
+  wheel step; touchpad deltas accumulate). `scroll_target` is the one
+  place that decides where a scroll goes: the scrollback in the primary
+  screen; Up/Down arrow keys in the alternate screen when mode 1007 is on
+  (full-screen programs); later also mouse reports (T4). No scrollbar
+  (product requirement 7).
 - `render/`: the renderer: `model` (cell metrics in device pixels, color
   resolution, run merging), `text` (Pango glyph runs on the grid),
   `boxdraw` (U+2500–U+259F in code), `mod` (row node cache per row ID,

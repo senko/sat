@@ -71,7 +71,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 4. (done) Keyboard input: libghostty-vt key encoder, input method (compose, dead
    keys).
 5. (done) Resize: widget size to rows and columns, PTY and terminal resize.
-6. Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
+6. (done) Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
    input.
 7. Selection and clipboard.
 8. Config file. The GUI test harness then writes an explicit config
@@ -199,6 +199,13 @@ needs attention (bell or notification; stays until the tab is shown).
   `ScreenText` shows soft-wrapped rows as separate lines. A D-Bus signal
   or a server-side wait for a finished resize would replace the polling
   in the resize tests.
+- Scrollback: scroll to the previous or next prompt (libghostty-vt has
+  `DeltaPrompt`); limits of a few hundred lines or terminals narrower than
+  about 20 columns keep fewer rows than asked (libghostty-vt prunes whole
+  pages). The line count becomes a config option in item 8. Memory: the
+  byte limit allows up to about 41 MB per terminal (10,000 lines × 4 KiB);
+  at 80 columns a line takes about 640 bytes (6–7 MB). For M2 with many
+  tabs, check the real use and consider a smaller default.
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits; a mutable list of shells and

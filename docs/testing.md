@@ -110,6 +110,17 @@ gives the view an exact size; the golden tests use it, because the window
 follows the natural size of the view. After a resize bash redraws its
 prompt: run a command and wait for its output before feeding content.
 
+## Scroll tests
+
+`crates/sat/tests/scroll.rs` uses `Scroll` and `ScrollPosition`: wheel and
+touchpad steps, Shift+PgUp/PgDn by one page, typing back to the bottom,
+plain PgUp reaching the program, 12,000 lines keeping at least 10,000, the
+alternate screen (arrow keys instead of scrolling), output while scrolled
+up, and hostile `Scroll` arguments. `ScreenText` and `WaitForText` see the
+viewport only: a needle that scrolls out of view within one read is not
+seen, and output does not move a viewport that was scrolled up. Wait for
+the last line of a long output, or `Scroll` first.
+
 ## Keyboard tests
 
 `crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a

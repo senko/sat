@@ -605,6 +605,27 @@ impl Sat {
             .expect("ViewGeometry replies (uuuu)")
     }
 
+    /// `Scroll(id, dy)`: a scroll of `dy` wheel steps (positive: down).
+    pub(crate) fn scroll(&self, id: u64, dy: f64) {
+        self.try_scroll(id, dy).expect("Scroll");
+    }
+
+    /// `Scroll(id, dy)`, with the error.
+    pub(crate) fn try_scroll(&self, id: u64, dy: f64) -> Result<(), glib::Error> {
+        self.call("Scroll", Some(&(id, dy).to_variant()), CALL_TIMEOUT)
+            .map(|_| ())
+    }
+
+    /// `ScrollPosition(id)`: offset, total rows and visible rows.
+    pub(crate) fn scroll_position(&self, id: u64) -> (u64, u64, u64) {
+        let reply = self
+            .call("ScrollPosition", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .expect("ScrollPosition");
+        reply
+            .get::<(u64, u64, u64)>()
+            .expect("ScrollPosition replies (ttt)")
+    }
+
     /// `SetSidebarWidth(width)`.
     pub(crate) fn set_sidebar_width(&self, width: i32) {
         self.call(

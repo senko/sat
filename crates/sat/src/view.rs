@@ -25,6 +25,14 @@
 //! protocol asks. Focus changes go to the input method, to the shell (mode
 //! 1004) and to the cursor shape. The preedit text of the input method is
 //! drawn at the cursor.
+//!
+//! Scrolling: a vertical scroll controller takes the wheel (steps, 3 rows
+//! each) and the touchpad (fractions; the remainder carries over to the
+//! next event). [`scroll_target`] decides where a scroll goes: the
+//! scrollback in the primary screen, Up and Down arrow keys in the
+//! alternate screen (alternate scroll, mode 1007). Shift+PageUp and
+//! Shift+PageDown ([`input::intercept`]) scroll one page in the primary
+//! screen. Input to the shell scrolls to the bottom (in `sat_term::Session`).
 
 use std::path::Path;
 
@@ -32,15 +40,64 @@ use anyhow::{Context as _, anyhow};
 use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 
 use crate::{
-    input::{self, Input},
+    input::{self, Input, Shortcut},
     render::CellMetrics,
     terminal::Terminal,
 };
-use sat_term::Action;
+use sat_term::{Action, Key, KeyEvent, ScrollPosition};
+
+/// Rows that one notch of a mouse wheel scrolls (the same count as the
+/// arrow keys that it sends in the alternate screen).
+pub(crate) const ROWS_PER_WHEEL_STEP: f64 = 3.0;
+
+/// The most arrow keys that one scroll event sends in the alternate
+/// screen. A huge delta (the automation interface takes any) must not
+/// flood the program.
+const MAX_WHEEL_KEYS: usize = 100;
+
+/// Where a scroll of the wheel or the touchpad goes. [`scroll_target`] is
+/// the one place that decides; mouse reporting to programs (backlog T4)
+/// adds a case there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScrollTarget {
+    /// The scrollback of the primary screen.
+    Scrollback,
+    /// Up and Down arrow keys for the program (alternate scroll, mode
+    /// 1007, in the alternate screen).
+    ArrowKeys,
+    /// Nobody: the alternate screen without alternate scroll.
+    Nothing,
+}
+
+/// Chooses the target from the state of the terminal.
+fn scroll_target(alternate_screen: bool, alternate_scroll: bool) -> ScrollTarget {
+    match (alternate_screen, alternate_scroll) {
+        (false, _) => ScrollTarget::Scrollback,
+        (true, true) => ScrollTarget::ArrowKeys,
+        (true, false) => ScrollTarget::Nothing,
+    }
+}
+
+/// Takes the whole rows out of `pending` (fractional rows that earlier
+/// scroll events left) after adding `delta`. A change of direction drops
+/// the old remainder, so that a reversal reacts at once.
+fn take_rows(pending: &mut f64, delta: f64) -> isize {
+    if !delta.is_finite() {
+        return 0;
+    }
+    if delta != 0.0 && (*pending * delta) < 0.0 {
+        *pending = 0.0;
+    }
+    *pending += delta;
+    let whole = pending.trunc();
+    *pending -= whole;
+    // Saturating float to integer conversion.
+    whole as isize
+}
 
 mod imp {
     use std::{
-        cell::{OnceCell, RefCell},
+        cell::{Cell, OnceCell, RefCell},
         collections::HashSet,
         time::Instant,
     };
@@ -66,6 +123,8 @@ mod imp {
         /// Hardware keycodes whose press was sent and not yet released
         /// (a second press of one of them is an auto-repeat).
         pub(super) down: RefCell<HashSet<u32>>,
+        /// Fractional rows of scrolling that no whole row has used yet.
+        pub(super) wheel_rows: Cell<f64>,
         /// The handler of the scale changes of the surface.
         pub(super) surface_scale: RefCell<Option<glib::SignalHandlerId>>,
     }
@@ -297,6 +356,23 @@ impl TerminalView {
         });
         self.add_controller(click);
 
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        let weak = self.downgrade();
+        scroll.connect_scroll(move |controller, _, dy| {
+            let Some(view) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            // A wheel reports steps; a touchpad reports its own unit, in
+            // pixels of the surface, when GDK knows it.
+            let steps = match controller.unit() {
+                gdk::ScrollUnit::Surface => view.pixels_to_steps(dy),
+                _ => dy,
+            };
+            view.on_scroll(steps);
+            glib::Propagation::Stop
+        });
+        self.add_controller(scroll);
+
         let keys = gtk::EventControllerKey::new();
         keys.set_im_context(Some(im));
         let weak = self.downgrade();
@@ -364,7 +440,10 @@ impl TerminalView {
         group: i32,
         released: bool,
     ) -> glib::Propagation {
-        if !released && input::intercept(keyval, state) {
+        if !released
+            && let Some(shortcut) = input::intercept(keyval, state)
+            && self.run_shortcut(shortcut)
+        {
             return glib::Propagation::Stop;
         }
         let action = {
@@ -399,8 +478,88 @@ impl TerminalView {
         match input {
             Input::Key(event) => terminal.send_key(event)?,
             Input::Text(text) => terminal.send_text(text)?,
+            Input::Shortcut { shortcut, fallback } => {
+                if !self.run_shortcut(*shortcut) {
+                    for input in fallback {
+                        self.send_input(input)?;
+                    }
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Runs a shortcut that sat takes. Returns false when it does not
+    /// apply, so that the key goes to the program.
+    fn run_shortcut(&self, shortcut: Shortcut) -> bool {
+        let Some(terminal) = self.terminal() else {
+            return false;
+        };
+        match shortcut {
+            Shortcut::ScrollPages(pages) => {
+                let (alternate, _) = terminal.wheel_modes();
+                if alternate {
+                    return false;
+                }
+                terminal.scroll_pages(pages);
+                true
+            }
+        }
+    }
+
+    /// Converts a scroll delta in surface pixels to wheel steps.
+    fn pixels_to_steps(&self, pixels: f64) -> f64 {
+        let Some(metrics) = self.metrics() else {
+            return 0.0;
+        };
+        // The cell height is in device pixels, the delta in logical ones.
+        let row_px = f64::from(metrics.height.max(1)) / metrics.scale.max(1.0);
+        pixels / row_px / ROWS_PER_WHEEL_STEP
+    }
+
+    /// Handles a scroll of `steps` wheel steps (positive: down; a
+    /// touchpad sends fractions). The controller and the automation
+    /// method `Scroll` both call this.
+    pub(crate) fn on_scroll(&self, steps: f64) {
+        let Some(terminal) = self.terminal() else {
+            return;
+        };
+        let (alternate, alternate_scroll) = terminal.wheel_modes();
+        let wheel_rows = &self.imp().wheel_rows;
+        let mut pending = wheel_rows.get();
+        let rows = take_rows(&mut pending, steps * ROWS_PER_WHEEL_STEP);
+        wheel_rows.set(pending);
+        if rows == 0 {
+            return;
+        }
+        match scroll_target(alternate, alternate_scroll) {
+            ScrollTarget::Scrollback => terminal.scroll_rows(rows),
+            ScrollTarget::ArrowKeys => {
+                let key = if rows < 0 {
+                    Key::ArrowUp
+                } else {
+                    Key::ArrowDown
+                };
+                let count = rows.unsigned_abs().min(MAX_WHEEL_KEYS);
+                for _ in 0..count {
+                    for action in [Action::Press, Action::Release] {
+                        let mut event = KeyEvent::press(key);
+                        event.action = action;
+                        if let Err(e) = self.send_input(&Input::Key(event)) {
+                            log::warn!("cannot send input: {e}");
+                            return;
+                        }
+                    }
+                }
+            }
+            ScrollTarget::Nothing => {}
+        }
+    }
+
+    /// The position of the viewport in the scrollback. For the
+    /// automation interface.
+    pub(crate) fn scroll_position(&self) -> Option<ScrollPosition> {
+        self.terminal()?.scroll_position()
     }
 
     /// Sends GTK accelerators ("<Control>c", "Up", "ccaron") as key presses
@@ -487,4 +646,40 @@ fn key_group(controller: &gtk::EventControllerKey) -> i32 {
         .and_then(|e| e.downcast::<gdk::KeyEvent>().ok())
         .and_then(|e| i32::try_from(e.layout()).ok())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_accumulate_and_reverse() {
+        let mut pending = 0.0;
+        assert_eq!(take_rows(&mut pending, 0.9), 0);
+        assert_eq!(take_rows(&mut pending, 0.9), 1);
+        assert_eq!(take_rows(&mut pending, 3.0), 3);
+        assert_eq!(take_rows(&mut pending, -2.0), -2);
+        assert_eq!(take_rows(&mut pending, -0.4), 0);
+        assert_eq!(take_rows(&mut pending, -0.7), -1);
+    }
+
+    #[test]
+    fn rows_ignore_hostile_deltas() {
+        let mut pending = 0.0;
+        for delta in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(take_rows(&mut pending, delta), 0);
+        }
+        assert_eq!(pending, 0.0);
+        // A huge but finite delta saturates instead of wrapping.
+        assert_eq!(take_rows(&mut pending, 1e300), isize::MAX);
+        assert_eq!(take_rows(&mut 0.0, -1e300), isize::MIN);
+    }
+
+    #[test]
+    fn the_wheel_goes_where_the_screen_says() {
+        assert_eq!(scroll_target(false, true), ScrollTarget::Scrollback);
+        assert_eq!(scroll_target(false, false), ScrollTarget::Scrollback);
+        assert_eq!(scroll_target(true, true), ScrollTarget::ArrowKeys);
+        assert_eq!(scroll_target(true, false), ScrollTarget::Nothing);
+    }
 }

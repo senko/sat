@@ -45,6 +45,9 @@ const MAX_KEYS: usize = 1000;
 /// The most bytes that one `FeedOutput` call takes (16 MiB).
 const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
 
+/// The largest `dy` that `Scroll` takes, in wheel steps.
+const MAX_SCROLL_STEPS: f64 = 10_000.0;
+
 /// The largest width or height in pixels that `SetSidebarWidth` and
 /// `SetWindowSize` take.
 const MAX_PIXELS: i32 = 16_384;
@@ -110,6 +113,16 @@ const INTROSPECTION_XML: &str = r#"
     <method name="SetWindowSize">
       <arg direction="in" name="width" type="i"/>
       <arg direction="in" name="height" type="i"/>
+    </method>
+    <method name="Scroll">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="dy" type="d"/>
+    </method>
+    <method name="ScrollPosition">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="offset" type="t"/>
+      <arg direction="out" name="total" type="t"/>
+      <arg direction="out" name="visible" type="t"/>
     </method>
     <method name="Quit"/>
   </interface>
@@ -257,6 +270,7 @@ fn handle_call(
             let size = (target.window.width(), target.window.height());
             invocation.return_value(Some(&size.to_variant()));
         }
+        "Scroll" | "ScrollPosition" => scroll_call(target, method, params, invocation),
         "GridSize" | "ViewGeometry" => view_info(target, method, params, invocation),
         "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
         "Quit" => {
@@ -280,6 +294,41 @@ fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
             match view.send_accelerators(&keys) {
                 Ok(()) => invocation.return_value(None),
                 Err(e) => invocation.return_dbus_error(INVALID, &format!("{e:#}")),
+            }
+        }),
+        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
+    }
+}
+
+/// `Scroll(id, dy)` and `ScrollPosition(id)`. `Scroll` is a scroll as the
+/// scroll controller of the view gets it: `dy` in wheel steps, positive
+/// down, through the same code.
+fn scroll_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    if method == "Scroll" {
+        return match params.get::<(u64, f64)>() {
+            Some((_, dy)) if !dy.is_finite() || dy.abs() > MAX_SCROLL_STEPS => {
+                invocation.return_dbus_error(INVALID, "dy must be finite, at most 10000 steps");
+            }
+            Some((id, dy)) => with_view(target, id, invocation, |view, invocation| {
+                view.on_scroll(dy);
+                invocation.return_value(None);
+            }),
+            None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
+        };
+    }
+    match params.get::<(u64,)>() {
+        Some((id,)) => with_view(target, id, invocation, |view, invocation| {
+            match view.scroll_position() {
+                Some(p) => {
+                    invocation.return_value(Some(&(p.offset, p.total, p.visible).to_variant()));
+                }
+                None => invocation.return_dbus_error(ERR_FAILED, "the scroll position is unknown"),
             }
         }),
         None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),

@@ -41,14 +41,44 @@ pub(crate) enum Input {
     /// Text that has no physical key here (committed by an input method,
     /// or a character that the current layout cannot type).
     Text(String),
+    /// A key that sat takes ([`intercept`]), for `SendKeys`. When the
+    /// shortcut does not apply (for example in the alternate screen), the
+    /// view sends `fallback`, the key presses, to the program.
+    Shortcut {
+        /// What sat does with the key.
+        shortcut: Shortcut,
+        /// The key press and release for the program.
+        fallback: Vec<Input>,
+    },
 }
 
-/// Keys that sat handles itself, before the encoder. Returns true when sat
-/// took the key. No bindings exist yet: Ctrl+Shift+C/V (copy and paste),
-/// Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 (zoom) and Shift+PageUp/PageDown
-/// (scrollback) arrive with roadmap items 6, 7 and 9 and go here.
-pub(crate) fn intercept(_keyval: gdk::Key, _state: gdk::ModifierType) -> bool {
-    false
+/// What sat does with a key that it takes before the encoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shortcut {
+    /// Scroll the scrollback by this many pages (negative: up). Applies in
+    /// the primary screen only: full-screen programs get the key.
+    ScrollPages(isize),
+}
+
+/// Keys that sat handles itself, before the encoder. Returns the shortcut
+/// when sat takes the key. Bindings: Shift+PageUp and Shift+PageDown
+/// scroll the scrollback by one page (ground rules, decision of
+/// 2026-12-07; plain `PageUp` and `PageDown` always go to the program). The
+/// modifiers must be exactly Shift; Caps lock and Num lock do not count.
+/// Ctrl+Shift+C/V (copy and paste) and Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0
+/// (zoom) arrive with roadmap items 7 and 9 and go here.
+pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Shortcut> {
+    use gdk::ModifierType as M;
+    let held =
+        state & (M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK);
+    if held != M::SHIFT_MASK {
+        return None;
+    }
+    match keyval {
+        gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(Shortcut::ScrollPages(-1)),
+        gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(Shortcut::ScrollPages(1)),
+        _ => None,
+    }
 }
 
 /// The libghostty-vt key for a Linux evdev code.
@@ -312,10 +342,17 @@ pub(crate) fn from_accelerator(
     let keyval = display
         .translate_key(keycode, state, group)
         .map_or(keyval, |(k, _, _, _)| k);
-    Ok([Action::Press, Action::Release]
+    let keys: Vec<Input> = [Action::Press, Action::Release]
         .into_iter()
         .map(|action| Input::Key(key_event(display, keyval, keycode, state, group, action)))
-        .collect())
+        .collect();
+    Ok(match intercept(keyval, state) {
+        Some(shortcut) => vec![Input::Shortcut {
+            shortcut,
+            fallback: keys,
+        }],
+        None => keys,
+    })
 }
 
 #[cfg(test)]
@@ -376,8 +413,37 @@ mod tests {
     }
 
     #[test]
-    fn no_binding_intercepts_yet() {
-        assert!(!intercept(gdk::Key::c, gdk::ModifierType::CONTROL_MASK));
+    fn shift_page_keys_scroll_by_pages() {
+        use gdk::ModifierType as M;
+        assert_eq!(
+            intercept(gdk::Key::Page_Up, M::SHIFT_MASK),
+            Some(Shortcut::ScrollPages(-1))
+        );
+        assert_eq!(
+            intercept(gdk::Key::Page_Down, M::SHIFT_MASK | M::LOCK_MASK),
+            Some(Shortcut::ScrollPages(1))
+        );
+        assert_eq!(
+            intercept(gdk::Key::KP_Page_Up, M::SHIFT_MASK | M::BUTTON1_MASK),
+            Some(Shortcut::ScrollPages(-1))
+        );
+    }
+
+    #[test]
+    fn other_keys_are_not_intercepted() {
+        use gdk::ModifierType as M;
+        assert_eq!(intercept(gdk::Key::Page_Up, M::empty()), None);
+        assert_eq!(intercept(gdk::Key::Page_Down, M::CONTROL_MASK), None);
+        assert_eq!(
+            intercept(gdk::Key::Page_Up, M::SHIFT_MASK | M::ALT_MASK),
+            None
+        );
+        assert_eq!(
+            intercept(gdk::Key::Page_Up, M::SHIFT_MASK | M::CONTROL_MASK),
+            None
+        );
+        assert_eq!(intercept(gdk::Key::Home, M::SHIFT_MASK), None);
+        assert_eq!(intercept(gdk::Key::c, M::CONTROL_MASK), None);
     }
 
     #[test]
