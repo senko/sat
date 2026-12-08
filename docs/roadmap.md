@@ -55,18 +55,19 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
    `fixtures/pty/`; util-linux `script` adds a header line to its log, so
    it does not fit) and the first hostile-input set
    (`fixtures/hostile/`).
-2. Automation API (`--automation`, D-Bus) and the GUI test harness. The
-   harness starts its own display server and D-Bus session, and clears
-   `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS`, so that
-   `cargo test` never opens windows on the owner's session. GUI tests use
-   a fixed font set (own fontconfig file) and an explicit sat config, so
-   that screenshots do not depend on the machine. First methods: start a
-   shell, send input, read screen text, window title.
+2. (done) A shell session in the window (I/O and child watch as in ADR 0007),
+   the automation API (`--automation`, D-Bus) and the GUI test harness.
+   The harness starts its own Xvfb and D-Bus session and gives sat a
+   cleared environment, so that `cargo test` never opens windows on the
+   owner's session. First methods: list shells, send text, read screen
+   text, wait for text, window title, quit. Window title from the
+   terminal title; the window closes when the shell exits. The terminal
+   pane stays a placeholder until item 3.
 3. **hard** Terminal widget and renderer: font, cell size, colors, text
    attributes, wide characters, emoji, box drawing, cursor; dirty-row
-   redraw; screenshot method in the automation API; golden screenshots.
-   Window title from the terminal title; the window closes when the shell
-   exits.
+   redraw; screenshot method in the automation API; golden screenshots
+   with a fixed font set (own fontconfig file) and an explicit sat
+   config, so that they do not depend on the machine.
 4. Keyboard input: libghostty-vt key encoder, input method (compose, dead
    keys).
 5. Resize: widget size to rows and columns, PTY and terminal resize.
@@ -176,6 +177,12 @@ needs attention (bell or notification; stays until the tab is shown).
   until sat exits, unless the GUI's child watch reaps it.
 - Effects not registered yet: clipboard (OSC 52, M1 feature 7), color
   scheme query, kitty graphics.
+- When the shell cannot start, the window shows no message (M1 has the
+  error only in the log).
+- Automation: a signal when a shell exits; a mutable list of shells and
+  create/close methods (M2).
+- The shell inherits sat's environment as is (including `GDK_*` and
+  `GSK_*` when they are set); decide whether to remove toolkit variables.
 - Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the
   row cache does not help during output; a content check per row could
   (ADR 0006). Also check the survey result that a newline inside a scroll

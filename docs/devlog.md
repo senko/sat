@@ -3,6 +3,30 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 2, shell in the window and automation
+
+- The window runs one shell session (`terminal.rs`) with the I/O of
+  ADR 0007: read watch at `DEFAULT_IDLE`, write watch while input is
+  pending, reaping only by the child watch. The window title follows the
+  terminal title (control characters removed, at most 200 characters).
+  When the shell exits, the window closes and sat quits (works items 10
+  and 11). The terminal pane is still a placeholder: the renderer is
+  item 3.
+- Automation interface (ADR 0009), only with `--automation`: `Shells`,
+  `ScreenText`, `SendText`, `WaitForText` (server-side wait),
+  `WindowTitle`, `Quit`.
+- GUI test harness: per test a private Xvfb, `dbus-daemon` and sat with a
+  cleared environment; processes stopped by PID, also on a panic. 12 GUI
+  tests run in about 1 s.
+
+Review (clean context): 5 of 5 repeated GUI runs passed. Fixed: titles
+also lose bidi controls and other invisible format characters (a program
+could reorder the title with U+202E); a second `--automation` instance on
+the same bus, or a shell that cannot start, now quits with status 1
+instead of hanging; a write error on the PTY no longer makes the write
+watch spin; waiter timers are always removed; the harness keeps its
+socket paths short and checks the length.
+
 ## 2026-12-08: M1 feature 1, PTY sessions
 
 `sat-term` can now run a shell on a PTY (ADR 0007). Still no GUI change.

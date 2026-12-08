@@ -1,0 +1,161 @@
+//! GUI tests: sat on a private Xvfb display and a private D-Bus session,
+//! driven through the automation interface (ADR 0005, ADR 0009). See
+//! `support/mod.rs` for the harness.
+
+mod support;
+
+use std::time::Duration;
+
+use gtk::{gio, glib::prelude::*};
+use support::Sat;
+
+/// Time that the shell may take to show something. A failing test waits
+/// this long; a passing one does not.
+const WAIT: Duration = Duration::from_secs(30);
+
+const SHELL: u64 = 1;
+
+#[test]
+fn shell_starts_and_shows_a_prompt() {
+    let sat = Sat::start("prompt");
+    // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
+    sat.expect_text(SHELL, "$", WAIT);
+}
+
+#[test]
+fn typed_command_runs() {
+    let sat = Sat::start("echo");
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.send_text(SHELL, "echo hi-$((40+2))\n");
+    sat.expect_text(SHELL, "hi-42", WAIT);
+    assert!(sat.screen_text(SHELL).contains("hi-42"));
+}
+
+#[test]
+fn terminal_title_sets_the_window_title() {
+    let sat = Sat::start("title");
+    sat.expect_text(SHELL, "$", WAIT);
+    assert_eq!(sat.window_title(), "sat");
+    sat.send_text(SHELL, "printf '\\033]2;my title\\007'\n");
+    // The title arrives with the output of printf; wait for the prompt
+    // after it (the command line itself is on the screen already).
+    sat.send_text(SHELL, "echo done-$((1+1))\n");
+    sat.expect_text(SHELL, "done-2", WAIT);
+    assert_eq!(sat.window_title(), "my title");
+}
+
+#[test]
+fn control_characters_in_the_title_are_removed() {
+    let sat = Sat::start("title-clean");
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.send_text(
+        SHELL,
+        "printf '\\033]2;a\\001b\\002c\\033\\\\'; echo ok-$((2+2))\n",
+    );
+    sat.expect_text(SHELL, "ok-4", WAIT);
+    assert_eq!(sat.window_title(), "abc");
+}
+
+#[test]
+fn exit_closes_the_window_and_ends_sat() {
+    let mut sat = Sat::start("exit");
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.send_text(SHELL, "exit\n");
+    let status = sat.wait_exit(WAIT).expect("sat did not exit in time");
+    assert!(status.success(), "exit status {status:?}\n{}", sat.log());
+}
+
+#[test]
+fn shells_lists_one_shell() {
+    let sat = Sat::start("shells");
+    assert_eq!(sat.shells(), vec![SHELL]);
+}
+
+#[test]
+fn wait_for_text_times_out_with_false() {
+    let sat = Sat::start("timeout");
+    sat.expect_text(SHELL, "$", WAIT);
+    let reply = sat
+        .call(
+            "WaitForText",
+            Some(&(SHELL, "never-on-the-screen-\u{1F600}", 300u32).to_variant()),
+            WAIT,
+        )
+        .expect("WaitForText");
+    assert_eq!(reply.get::<(bool,)>(), Some((false,)));
+}
+
+#[test]
+fn unknown_shell_is_a_dbus_error() {
+    let sat = Sat::start("unknown");
+    let err = sat
+        .try_screen_text(99)
+        .expect_err("shell 99 does not exist");
+    assert_eq!(
+        gio::DBusError::remote_error(&err).as_deref(),
+        Some("net.senko.Sat.Error.UnknownShell"),
+        "{err}"
+    );
+    for (method, params) in [
+        ("SendText", (99u64, "x").to_variant()),
+        ("WaitForText", (99u64, "x", 10u32).to_variant()),
+    ] {
+        let err = sat
+            .call(method, Some(&params), WAIT)
+            .expect_err("shell 99 does not exist");
+        assert_eq!(
+            gio::DBusError::remote_error(&err).as_deref(),
+            Some("net.senko.Sat.Error.UnknownShell"),
+            "{method}: {err}"
+        );
+    }
+}
+
+#[test]
+fn wrong_arguments_are_a_dbus_error() {
+    let sat = Sat::start("badargs");
+    let err = sat
+        .call("ScreenText", Some(&("one",).to_variant()), WAIT)
+        .expect_err("a string is not an ID");
+    assert!(gio::DBusError::is_remote_error(&err), "{err}");
+}
+
+#[test]
+fn quit_ends_sat() {
+    let mut sat = Sat::start("quit");
+    sat.call("Quit", None, WAIT).expect("Quit");
+    let status = sat.wait_exit(WAIT).expect("sat did not exit in time");
+    assert!(status.success(), "{status:?}");
+}
+
+#[test]
+fn interface_is_absent_without_the_flag() {
+    let sat = Sat::start_plain("plain");
+    // A normal sat owns its application name once it runs.
+    assert!(
+        sat.wait_name_owner("net.senko.Sat", WAIT),
+        "sat did not appear on the bus\n{}",
+        sat.log()
+    );
+    assert!(!sat.name_has_owner("net.senko.Sat.Automation"));
+    // The call fails, or the answer has no automation interface.
+    if let Ok(xml) = sat.introspect_automation_path("net.senko.Sat") {
+        assert!(
+            !xml.contains("net.senko.Sat.Automation"),
+            "the automation object exists without --automation:\n{xml}"
+        );
+    }
+}
+
+#[test]
+fn second_automation_instance_on_the_same_bus_quits_with_an_error() {
+    let sat = Sat::start("second");
+    let status = sat.run_second_instance(WAIT);
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(1),
+        "the second instance did not quit with status 1: {status:?}"
+    );
+    // The first instance still answers.
+    assert_eq!(sat.shells().len(), 1);
+}

@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events; the fixture recorder `sat-record`. | `Screen`, `Session`, helpers (M1 feature 1). |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window layout only. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window layout, one shell session without a renderer, automation interface (M1 feature 2). |
 | `sat-core` | no | Planned (M1/M2): config file, projects and shells model, saved state. | Not created yet. |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -51,6 +51,18 @@ without a display (ground rules, requirement 14).
   `xterm-ghostty` exist), `env` (the child environment, ADR 0007).
 - `sat-record` (binary) records the PTY output of a non-interactive
   command into `fixtures/pty/`.
+
+## sat
+
+- `main.rs`: the application, the `--automation` flag, the window.
+- `terminal.rs`: `Terminal`, one per shell, with a `ShellId`. It owns a
+  `sat_term::Session` and its GLib watches: the PTY read watch at
+  `DEFAULT_IDLE`, a write watch while input is pending, and the child
+  watch that reaps the shell. After each read it drains the screen events
+  (the title goes through `sanitize_title`) and answers `WaitForText`
+  waiters. EOF or the child watch ends the shell once (`exited` callback;
+  in M1 the window closes).
+- `automation.rs`: the D-Bus interface of ADR 0009.
 
 ## External components
 
@@ -94,7 +106,10 @@ it is implemented.
 - **Config.** `$XDG_CONFIG_HOME/sat/config` (`~/.config/sat/config`), in
   Ghostty's syntax: `key = value` lines, `#` comments. Unknown keys and
   bad values give a warning and use the default.
-- **Automation.** With `--automation`, sat exports the D-Bus interface
-  `net.senko.Sat.Automation` on its application bus name. Tests use it to
-  create projects and shells, send input, read screen text and tab states,
-  and take screenshots. Without the flag, the interface does not exist.
+- **Automation** ([ADR 0009](adr/0009-automation-interface.md)). With
+  `--automation`, sat is `NON_UNIQUE` and exports the D-Bus interface
+  `net.senko.Sat.Automation` at `/net/senko/Sat/Automation`, under its own
+  bus name `net.senko.Sat.Automation`. Tests use it to send input, read
+  screen text and the window title, and wait for text; later milestones
+  add projects, shells, screenshots and tab states. Without the flag, the
+  interface does not exist.

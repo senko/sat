@@ -53,7 +53,9 @@ The priority of the watch decides responsiveness, not the thread. Details:
   `Session::try_wait` returns the exit status; the `sat` crate reaps the
   child with a GLib child watch and makes its own event from it. The GUI
   uses only the child watch, never `try_wait` too: both reap with
-  `waitpid`, and the second one finds no child.
+  `waitpid`, and the second one finds no child. When a session is dropped
+  (sat quits), `Session` makes one last non-blocking reap after the GUI
+  has removed its child watch; that does not conflict.
 - **Input:** `Session::write_input` buffers at most 16 MiB. The GUI splits
   larger pastes and queues the rest when the PTY takes input again.
 - **Dependencies:** `pty-process` and `rustix` (non-blocking mode, poll;

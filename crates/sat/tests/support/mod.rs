@@ -1,0 +1,508 @@
+//! The GUI test harness (ADR 0005, ADR 0008).
+//!
+//! Each test gets a private Xvfb display, a private `dbus-daemon` session
+//! bus and a sat process with a cleared environment. The caller's
+//! `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS` are never
+//! passed on, so `cargo test` opens no window on the user's session, from
+//! any terminal. The tests call sat through its D-Bus automation interface.
+//!
+//! Every wait has a deadline and no wait is a sleep: the harness waits on
+//! pipes, process IDs (pidfd) and D-Bus signals. A guard stops the
+//! processes (SIGTERM, then SIGKILL) when it is dropped, also when the test
+//! panics.
+
+use std::{
+    io::{BufRead, BufReader, Read},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+use gtk::{
+    gio::{self, prelude::*},
+    glib,
+};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    io::Errno,
+    process::{Pid, PidfdFlags, Signal, kill_process, pidfd_open},
+};
+
+/// The bus name, interface and object path of the automation interface.
+const BUS_NAME: &str = "net.senko.Sat.Automation";
+const INTERFACE: &str = "net.senko.Sat.Automation";
+const OBJECT_PATH: &str = "/net/senko/Sat/Automation";
+
+/// The line that sat prints when the automation interface is ready.
+const READY_LINE: &str = "sat-automation-ready";
+
+/// How long Xvfb, dbus-daemon and sat may take to start.
+pub(crate) const START_DEADLINE: Duration = Duration::from_secs(60);
+
+/// The deadline for one D-Bus call that does not wait for the screen.
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// How long a stopped process may take to exit after SIGTERM.
+const TERM_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Creates a fresh directory for one test run under `CARGO_TARGET_TMPDIR`.
+/// The longest path that a Unix socket address can hold (`sun_path`,
+/// 108 bytes with the terminating NUL), minus room for the socket names
+/// that the bus and GTK create in the runtime directory.
+const MAX_RUNTIME_DIR_LEN: usize = 80;
+
+/// A fresh directory for one test. The name stays short, because the
+/// runtime directory inside it holds Unix sockets (see
+/// [`MAX_RUNTIME_DIR_LEN`]); `name` only helps to find the directory.
+fn fresh_dir(name: &str) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let short: String = name.chars().take(8).collect();
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("g{}-{n}-{short}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the test directory");
+    dir.canonicalize().expect("canonicalize the test directory")
+}
+
+fn pid_of(child: &Child) -> Option<Pid> {
+    Pid::from_raw(i32::try_from(child.id()).ok()?)
+}
+
+/// Waits until `child` exits, at most `timeout`. Returns `None` on timeout.
+/// Waits on a pidfd, so it neither sleeps nor spins.
+pub(crate) fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+    if let Ok(Some(status)) = child.try_wait() {
+        return Some(status);
+    }
+    let pidfd = pidfd_open(pid_of(child)?, PidfdFlags::empty()).ok()?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let spec = Timespec {
+            tv_sec: i64::try_from(left.as_secs()).unwrap_or(i64::MAX),
+            tv_nsec: i64::from(left.subsec_nanos()),
+        };
+        let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
+        match poll(&mut fds, Some(&spec)) {
+            Ok(0) => return None,
+            Ok(_) => return child.wait().ok(),
+            Err(Errno::INTR) => {}
+            Err(_) => return child.try_wait().ok().flatten(),
+        }
+    }
+}
+
+/// A child process that the guard stops when dropped.
+struct Proc {
+    name: &'static str,
+    child: Child,
+}
+
+impl Proc {
+    fn pid(&self) -> u32 {
+        self.child.id()
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        if let Ok(Some(_)) = self.child.try_wait() {
+            return;
+        }
+        if let Some(pid) = pid_of(&self.child) {
+            let _ = kill_process(pid, Signal::TERM);
+        }
+        if wait_exit(&mut self.child, TERM_DEADLINE).is_none() {
+            eprintln!(
+                "{} (pid {}) ignored SIGTERM; killing it",
+                self.name,
+                self.pid()
+            );
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// Sends each line of `stream` to a channel, from a thread that ends with
+/// the stream. Lets the caller wait for a line with a deadline.
+fn lines_of(stream: impl Read + Send + 'static) -> mpsc::Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    rx
+}
+
+/// Waits for a line that satisfies `accept`; panics on end of stream or
+/// at the deadline.
+fn wait_line(rx: &mpsc::Receiver<String>, what: &str, accept: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + START_DEADLINE;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left) {
+            Ok(line) if accept(&line) => return line,
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("timeout waiting for {what}"),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                panic!("the process ended before {what}")
+            }
+        }
+    }
+}
+
+fn start_xvfb() -> (Proc, String) {
+    let mut child = Command::new("Xvfb")
+        .args([
+            "-displayfd",
+            "1",
+            "-screen",
+            "0",
+            "1920x1080x24",
+            "-nolisten",
+            "tcp",
+        ])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start Xvfb (is it installed?)");
+    let stdout = child.stdout.take().expect("Xvfb stdout is piped");
+    let proc = Proc {
+        name: "Xvfb",
+        child,
+    };
+    let number = wait_line(&lines_of(stdout), "the Xvfb display number", |l| {
+        l.trim().parse::<u32>().is_ok()
+    });
+    (proc, format!(":{}", number.trim()))
+}
+
+fn start_bus(runtime: &Path) -> (Proc, String) {
+    let mut child = Command::new("dbus-daemon")
+        .args(["--session", "--nofork", "--print-address=1"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_RUNTIME_DIR", runtime)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start dbus-daemon (is it installed?)");
+    let stdout = child.stdout.take().expect("dbus-daemon stdout is piped");
+    let proc = Proc {
+        name: "dbus-daemon",
+        child,
+    };
+    let address = wait_line(&lines_of(stdout), "the dbus-daemon address", |l| {
+        l.starts_with("unix:")
+    });
+    (proc, address.trim().to_owned())
+}
+
+/// A running sat with its private display and bus.
+pub(crate) struct Sat {
+    // Field order is drop order: the client first, then sat, bus, display.
+    client: gio::DBusConnection,
+    process: Proc,
+    _bus: Proc,
+    _xvfb: Proc,
+    dir: PathBuf,
+    display: String,
+    address: String,
+}
+
+/// The sat command with the cleared test environment of `dir`.
+fn sat_command(dir: &Path, display: &str, address: &str, automation: bool) -> Command {
+    let home = dir.join("home");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sat"));
+    if automation {
+        command.arg("--automation");
+    }
+    command
+        .env_clear()
+        .env("DISPLAY", display)
+        .env("DBUS_SESSION_BUS_ADDRESS", address)
+        .env("GDK_BACKEND", "x11")
+        .env("GSK_RENDERER", "cairo")
+        .env("GSETTINGS_BACKEND", "memory")
+        .env("GTK_A11Y", "none")
+        .env("NO_AT_BRIDGE", "1")
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_DATA_HOME", home.join(".data"))
+        .env("XDG_CACHE_HOME", home.join(".cache"))
+        .env("XDG_STATE_HOME", home.join(".state"))
+        .env("XDG_RUNTIME_DIR", dir.join("r"))
+        .env("SHELL", "/bin/bash")
+        .env("PATH", "/usr/bin:/bin")
+        .env("LANG", "C.UTF-8")
+        .env("PS1", "$ ")
+        .stdin(Stdio::null());
+    command
+}
+
+impl Sat {
+    /// Starts sat with `--automation` and waits until it is ready.
+    pub(crate) fn start(name: &str) -> Self {
+        let (sat, ready) = Self::start_inner(name, true);
+        let rx = ready.expect("automation mode reads stdout");
+        wait_line(&rx, READY_LINE, |l| l == READY_LINE);
+        sat
+    }
+
+    /// Starts sat without `--automation`. The caller must stop it by
+    /// dropping the value.
+    pub(crate) fn start_plain(name: &str) -> Self {
+        Self::start_inner(name, false).0
+    }
+
+    fn start_inner(name: &str, automation: bool) -> (Self, Option<mpsc::Receiver<String>>) {
+        let dir = fresh_dir(name);
+        let runtime = dir.join("r");
+        assert!(
+            runtime.as_os_str().len() <= MAX_RUNTIME_DIR_LEN,
+            "the runtime directory path is too long for Unix sockets: {}",
+            runtime.display()
+        );
+        std::fs::create_dir_all(&runtime).expect("create the runtime directory");
+        std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))
+            .expect("set the mode of the runtime directory");
+        let (xvfb, display) = start_xvfb();
+        let (bus, address) = start_bus(&runtime);
+        let client = gio::DBusConnection::for_address_sync(
+            &address,
+            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
+                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
+            None,
+            gio::Cancellable::NONE,
+        )
+        .expect("connect to the private bus");
+
+        let home = dir.join("home");
+        let dirs = ["config", "data", "cache", "state"].map(|d| home.join(".").join(d));
+        std::fs::create_dir_all(&home).expect("create HOME");
+        for d in &dirs {
+            std::fs::create_dir_all(d).expect("create an XDG directory");
+        }
+        let log = std::fs::File::create(dir.join("sat.log")).expect("create the log file");
+        let mut child = sat_command(&dir, &display, &address, automation)
+            .stdout(Stdio::piped())
+            .stderr(log)
+            .spawn()
+            .expect("start sat");
+        let stdout = child.stdout.take().expect("sat stdout is piped");
+        let sat = Proc { name: "sat", child };
+        // Always drain stdout, so that sat never blocks on a full pipe.
+        let rx = lines_of(stdout);
+        (
+            Self {
+                client,
+                process: sat,
+                _bus: bus,
+                _xvfb: xvfb,
+                dir,
+                display,
+                address,
+            },
+            Some(rx),
+        )
+    }
+
+    /// Starts a second sat with `--automation` on the same display and bus,
+    /// and waits until it exits. Returns its exit status, or `None` if it
+    /// still ran at the deadline (it is stopped then).
+    pub(crate) fn run_second_instance(&self, timeout: Duration) -> Option<ExitStatus> {
+        let log = std::fs::File::create(self.dir.join("sat-2.log")).expect("create the log file");
+        let child = sat_command(&self.dir, &self.display, &self.address, true)
+            .stdout(Stdio::null())
+            .stderr(log)
+            .spawn()
+            .expect("start the second sat");
+        let mut second = Proc {
+            name: "second sat",
+            child,
+        };
+        wait_exit(&mut second.child, timeout)
+    }
+
+    /// The contents of sat's log (stderr), for failure messages.
+    pub(crate) fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("sat.log")).unwrap_or_default()
+    }
+
+    /// Waits until the sat process exits.
+    pub(crate) fn wait_exit(&mut self, timeout: Duration) -> Option<ExitStatus> {
+        wait_exit(&mut self.process.child, timeout)
+    }
+
+    /// Calls a method of the automation interface.
+    pub(crate) fn call(
+        &self,
+        method: &str,
+        params: Option<&glib::Variant>,
+        timeout: Duration,
+    ) -> Result<glib::Variant, glib::Error> {
+        self.client.call_sync(
+            Some(BUS_NAME),
+            OBJECT_PATH,
+            INTERFACE,
+            method,
+            params,
+            None,
+            gio::DBusCallFlags::NONE,
+            i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX),
+            gio::Cancellable::NONE,
+        )
+    }
+
+    /// `Shells()`.
+    pub(crate) fn shells(&self) -> Vec<u64> {
+        let reply = self.call("Shells", None, CALL_TIMEOUT).expect("Shells");
+        reply.get::<(Vec<u64>,)>().expect("Shells replies (at)").0
+    }
+
+    /// `ScreenText(id)`.
+    pub(crate) fn screen_text(&self, id: u64) -> String {
+        self.try_screen_text(id).expect("ScreenText")
+    }
+
+    /// `ScreenText(id)`, with the error.
+    pub(crate) fn try_screen_text(&self, id: u64) -> Result<String, glib::Error> {
+        let reply = self.call("ScreenText", Some(&(id,).to_variant()), CALL_TIMEOUT)?;
+        Ok(reply.get::<(String,)>().expect("ScreenText replies (s)").0)
+    }
+
+    /// `SendText(id, text)`.
+    pub(crate) fn send_text(&self, id: u64, text: &str) {
+        self.call("SendText", Some(&(id, text).to_variant()), CALL_TIMEOUT)
+            .expect("SendText");
+    }
+
+    /// `WaitForText(id, needle, timeout)`. Panics, with the screen text and
+    /// the log of sat, when the text does not show up.
+    pub(crate) fn expect_text(&self, id: u64, needle: &str, timeout: Duration) {
+        let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
+        let reply = self
+            .call(
+                "WaitForText",
+                Some(&(id, needle, ms).to_variant()),
+                timeout + CALL_TIMEOUT,
+            )
+            .expect("WaitForText");
+        let found = reply.get::<(bool,)>().expect("WaitForText replies (b)").0;
+        assert!(
+            found,
+            "text {needle:?} did not show up within {timeout:?}.\nscreen:\n{}\nlog:\n{}",
+            self.try_screen_text(id).unwrap_or_default(),
+            self.log()
+        );
+    }
+
+    /// `WindowTitle()`.
+    pub(crate) fn window_title(&self) -> String {
+        let reply = self
+            .call("WindowTitle", None, CALL_TIMEOUT)
+            .expect("WindowTitle");
+        reply.get::<(String,)>().expect("WindowTitle replies (s)").0
+    }
+
+    /// `org.freedesktop.DBus.NameHasOwner(name)` on the private bus.
+    pub(crate) fn name_has_owner(&self, name: &str) -> bool {
+        name_has_owner(&self.client, name)
+    }
+
+    /// Waits until `name` has an owner on the private bus. Uses the
+    /// `NameOwnerChanged` signal and a private main context.
+    pub(crate) fn wait_name_owner(&self, name: &str, timeout: Duration) -> bool {
+        let ctx = glib::MainContext::new();
+        let result = ctx.with_thread_default(|| {
+            let seen = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&seen);
+            let subscription = self.client.subscribe_to_signal(
+                Some("org.freedesktop.DBus"),
+                Some("org.freedesktop.DBus"),
+                Some("NameOwnerChanged"),
+                Some("/org/freedesktop/DBus"),
+                Some(name),
+                gio::DBusSignalFlags::NONE,
+                move |signal| {
+                    if signal
+                        .parameters
+                        .get::<(String, String, String)>()
+                        .is_some_and(|(_, _, new)| !new.is_empty())
+                    {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                },
+            );
+            let timed_out = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&timed_out);
+            let timer =
+                glib::timeout_source_new(timeout, None, glib::Priority::DEFAULT, move || {
+                    flag.store(true, Ordering::SeqCst);
+                    glib::ControlFlow::Break
+                });
+            timer.attach(Some(&ctx));
+            // Check after subscribing, so that no change is missed.
+            while !seen.load(Ordering::SeqCst)
+                && !name_has_owner(&self.client, name)
+                && !timed_out.load(Ordering::SeqCst)
+            {
+                ctx.iteration(true);
+            }
+            drop(subscription);
+            timer.destroy();
+            seen.load(Ordering::SeqCst) || name_has_owner(&self.client, name)
+        });
+        result.expect("acquire the private main context")
+    }
+
+    /// Calls `Introspect` on the automation object path of `bus_name` and
+    /// returns the XML.
+    pub(crate) fn introspect_automation_path(&self, bus_name: &str) -> Result<String, glib::Error> {
+        self.client
+            .call_sync(
+                Some(bus_name),
+                OBJECT_PATH,
+                "org.freedesktop.DBus.Introspectable",
+                "Introspect",
+                None,
+                None,
+                gio::DBusCallFlags::NONE,
+                i32::try_from(CALL_TIMEOUT.as_millis()).unwrap_or(i32::MAX),
+                gio::Cancellable::NONE,
+            )
+            .map(|reply| reply.get::<(String,)>().map(|r| r.0).unwrap_or_default())
+    }
+}
+
+fn name_has_owner(client: &gio::DBusConnection, name: &str) -> bool {
+    client
+        .call_sync(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "NameHasOwner",
+            Some(&(name,).to_variant()),
+            None,
+            gio::DBusCallFlags::NONE,
+            i32::try_from(CALL_TIMEOUT.as_millis()).unwrap_or(i32::MAX),
+            gio::Cancellable::NONE,
+        )
+        .ok()
+        .and_then(|v| v.get::<(bool,)>())
+        .is_some_and(|(owned,)| owned)
+}

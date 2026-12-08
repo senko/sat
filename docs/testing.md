@@ -78,6 +78,21 @@ holds malformed inputs; each feature that reads such input adds cases.
   (default 20) of `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1
   exit test runs 1000 × 1048576.
 
+## GUI tests
+
+`crates/sat/tests/gui.rs`, with the harness in
+`crates/sat/tests/support/mod.rs`. Each test starts its own `Xvfb`
+(`-displayfd`), its own `dbus-daemon --session`, and sat with
+`--automation` and a cleared environment (private `HOME` and XDG
+directories, `GDK_BACKEND=x11`, `GSK_RENDERER=cairo`,
+`GSETTINGS_BACKEND=memory`, `SHELL=/bin/bash`). A guard stops the three
+processes by PID when the test ends, also on a panic. Waits use the
+server-side `WaitForText`, pipes with a deadline, and a pidfd for process
+exit; no sleeps. The tests need `Xvfb` and `dbus-daemon`.
+
+Debian's `/etc/bash.bashrc` sets its own `PS1`, so tests do not depend on
+the prompt text beyond `$`.
+
 ## Session tests
 
 `crates/sat-term/tests/session.rs` runs `bash --norc --noprofile` with an

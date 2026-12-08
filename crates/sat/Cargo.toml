@@ -12,8 +12,12 @@ publish = false
 sat-term.workspace = true
 adw.workspace = true
 env_logger.workspace = true
+glib-unix.workspace = true
 gtk.workspace = true
 log.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true
 
 [lints]
 workspace = true

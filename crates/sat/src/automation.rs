@@ -1,0 +1,189 @@
+//! The D-Bus automation interface `net.senko.Sat.Automation` (ADR 0005,
+//! docs/adr/0009-automation-interface.md).
+//!
+//! It exists only when sat starts with `--automation`. The object is
+//! exported with GIO's own D-Bus API on the session bus, at
+//! `/net/senko/Sat/Automation`, under the bus name
+//! `net.senko.Sat.Automation`. D-Bus specification:
+//! <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+//!
+//! After the name is owned and the object is exported, sat prints one line,
+//! [`READY_LINE`], to stdout, so that a test harness knows it can call.
+
+use std::{io::Write, rc::Rc, time::Duration};
+
+use gtk::{
+    gio::{self, prelude::*},
+    glib,
+    prelude::*,
+};
+
+use crate::terminal::{ShellId, Terminal};
+
+/// The bus name, the interface name and the object path (with `/`).
+pub(crate) const BUS_NAME: &str = "net.senko.Sat.Automation";
+/// The object path.
+pub(crate) const OBJECT_PATH: &str = "/net/senko/Sat/Automation";
+
+/// The line that sat prints once the interface is ready.
+pub(crate) const READY_LINE: &str = "sat-automation-ready";
+
+/// The error name for an ID that names no shell.
+const ERR_UNKNOWN_SHELL: &str = "net.senko.Sat.Error.UnknownShell";
+/// The error name for a failed operation on a shell.
+const ERR_FAILED: &str = "net.senko.Sat.Error.Failed";
+
+/// The longest `WaitForText` timeout that sat accepts (10 minutes).
+const MAX_WAIT_MS: u32 = 600_000;
+
+const INTROSPECTION_XML: &str = r#"
+<node>
+  <interface name="net.senko.Sat.Automation">
+    <method name="Shells">
+      <arg direction="out" name="ids" type="at"/>
+    </method>
+    <method name="ScreenText">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="text" type="s"/>
+    </method>
+    <method name="SendText">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="text" type="s"/>
+    </method>
+    <method name="WaitForText">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="needle" type="s"/>
+      <arg direction="in" name="timeout_ms" type="u"/>
+      <arg direction="out" name="found" type="b"/>
+    </method>
+    <method name="WindowTitle">
+      <arg direction="out" name="title" type="s"/>
+    </method>
+    <method name="Quit"/>
+  </interface>
+</node>
+"#;
+
+/// What the methods act on.
+pub(crate) struct Target {
+    /// The shells, in order of creation.
+    pub(crate) shells: Vec<Terminal>,
+    /// The main window.
+    pub(crate) window: gtk::Window,
+    /// The application, for `Quit`.
+    pub(crate) app: gtk::Application,
+}
+
+/// Exports the interface on the session bus and prints [`READY_LINE`] when
+/// clients can call it.
+pub(crate) fn export(target: Target) -> Result<(), glib::Error> {
+    let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE)?;
+    let node = gio::DBusNodeInfo::for_xml(INTROSPECTION_XML)?;
+    let interface = node
+        .lookup_interface(BUS_NAME)
+        .ok_or_else(|| glib::Error::new(gio::IOErrorEnum::Failed, "interface not in XML"))?;
+    let app = target.app.clone();
+    let target = Rc::new(target);
+    connection
+        .register_object(OBJECT_PATH, &interface)
+        .method_call(move |_, _, _, _, method, params, invocation| {
+            handle_call(&target, method, &params, invocation);
+        })
+        .build()?;
+    // The ownership lives as long as the process; the ID is not needed.
+    let _owner = gio::bus_own_name_on_connection(
+        &connection,
+        BUS_NAME,
+        gio::BusNameOwnerFlags::DO_NOT_QUEUE,
+        |_, name| {
+            log::info!("automation interface ready on {name}");
+            let mut out = std::io::stdout().lock();
+            if writeln!(out, "{READY_LINE}")
+                .and_then(|()| out.flush())
+                .is_err()
+            {
+                log::warn!("cannot write the ready line to stdout");
+            }
+        },
+        move |_, name| {
+            // Another automation instance owns the name (or the bus went
+            // away): clients would talk to the other instance, so stop.
+            log::error!("cannot own the bus name {name}; quitting");
+            crate::fail();
+            app.quit();
+        },
+    );
+    Ok(())
+}
+
+fn handle_call(
+    target: &Rc<Target>,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let bad_args = |invocation: gio::DBusMethodInvocation| {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "wrong arguments for this method",
+        );
+    };
+    match method {
+        "Shells" => {
+            let ids: Vec<u64> = target.shells.iter().map(Terminal::id).collect();
+            invocation.return_value(Some(&(ids,).to_variant()));
+        }
+        "ScreenText" => match params.get::<(u64,)>() {
+            Some((id,)) => with_shell(target, id, invocation, |shell, invocation| {
+                match shell.screen_text() {
+                    Ok(text) => invocation.return_value(Some(&(text,).to_variant())),
+                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+                }
+            }),
+            None => bad_args(invocation),
+        },
+        "SendText" => match params.get::<(u64, String)>() {
+            Some((id, text)) => with_shell(target, id, invocation, |shell, invocation| match shell
+                .send_text(&text)
+            {
+                Ok(()) => invocation.return_value(None),
+                Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+            }),
+            None => bad_args(invocation),
+        },
+        "WaitForText" => match params.get::<(u64, String, u32)>() {
+            Some((id, needle, timeout_ms)) => {
+                with_shell(target, id, invocation, |shell, invocation| {
+                    let timeout = Duration::from_millis(u64::from(timeout_ms.min(MAX_WAIT_MS)));
+                    shell.wait_for_text(needle, timeout, move |found| {
+                        invocation.return_value(Some(&(found,).to_variant()));
+                    });
+                });
+            }
+            None => bad_args(invocation),
+        },
+        "WindowTitle" => {
+            let title = target.window.title().map(String::from).unwrap_or_default();
+            invocation.return_value(Some(&(title,).to_variant()));
+        }
+        "Quit" => {
+            invocation.return_value(None);
+            target.app.quit();
+        }
+        _ => invocation
+            .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "unknown method"),
+    }
+}
+
+/// Runs `f` with the shell `id`, or answers with an error.
+fn with_shell(
+    target: &Target,
+    id: ShellId,
+    invocation: gio::DBusMethodInvocation,
+    f: impl FnOnce(&Terminal, gio::DBusMethodInvocation),
+) {
+    match target.shells.iter().find(|s| s.id() == id) {
+        Some(shell) => f(shell, invocation),
+        None => invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}")),
+    }
+}

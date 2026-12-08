@@ -1,0 +1,48 @@
+# ADR 0009: Automation interface
+
+Date: 2026-12-08. Status: accepted.
+
+## Context
+
+ADR 0005 decided that sat exports a D-Bus interface for GUI tests, only
+when it starts with `--automation`, and left the method list to M1.
+ADR 0008 decided that GUI tests run on Xvfb with a private D-Bus session.
+
+## Decision
+
+- **Name and path.** Bus name `net.senko.Sat.Automation`, object
+  `/net/senko/Sat/Automation`, interface `net.senko.Sat.Automation`, on
+  the session bus. sat uses gio's D-Bus API (no extra crate).
+- **Off by default.** Only with `--automation`. In that mode the
+  application is `NON_UNIQUE`: it never attaches to another sat instance,
+  and no other instance reaches it. A `NON_UNIQUE` GApplication has no bus
+  connection of its own, so the automation module connects to the session
+  bus itself and owns the name. When the name is owned and the object is
+  exported, sat prints one line, `sat-automation-ready`, to stdout. If
+  another instance owns the name already, sat quits with status 1.
+- **Shell IDs** are `u64` and are not reused within one run. M1 has one
+  shell, ID 1.
+- **Methods (M1):**
+  - `Shells() -> at`
+  - `ScreenText(t id) -> s`: plain text of the visible screen.
+  - `SendText(t id, s text)`: bytes to the PTY, as typed (no key
+    encoding).
+  - `WaitForText(t id, s needle, u timeout_ms) -> b`: replies `true` as
+    soon as the screen contains the needle (checked at once and after each
+    read), `false` at the timeout (at most 600 s) or when the shell ends.
+    Tests wait on the server side; they do not poll.
+  - `WindowTitle() -> s`
+  - `Quit()`
+- **Errors** are D-Bus errors: `net.senko.Sat.Error.UnknownShell`,
+  `net.senko.Sat.Error.Failed`, `org.freedesktop.DBus.Error.InvalidArgs`.
+- **Growth.** Later milestones add methods to the same interface
+  (projects, shells, key events, screenshots, tab states). A method is not
+  removed or changed without a new ADR.
+
+## Consequences
+
+- Other programs on the owner's session bus cannot send input to shells:
+  the interface does not exist unless sat starts with `--automation`.
+- The GUI test harness (`crates/sat/tests/support/`) starts Xvfb, a
+  private `dbus-daemon` and sat with a cleared environment for each test.
+  The tests need `Xvfb` and `dbus-daemon` installed.
