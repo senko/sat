@@ -5,6 +5,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # Prefer the rustup toolchain over the older system cargo in /usr/bin.
 export PATH := env_var('HOME') + "/.cargo/bin:" + env_var('PATH')
 
+# The PATH that just started with, for `run`: sat and its shells must not see the cargo directory in front.
+original_path := env_var('PATH')
+
 default: check
 
 # Run every check that must pass before a commit. The tests run last, so a failing test does not skip the other steps.
@@ -45,7 +48,7 @@ build: deps
 
 # Build and run sat. The binary runs directly, not through cargo, so that sat and its shells get neither cargo's environment (.cargo/config.toml) nor the memory limit of the test runner.
 run *ARGS: build
-    target/release/sat {{ARGS}}
+    env PATH={{quote(original_path)}} target/release/sat {{ARGS}}
 
 # Validate the desktop file template (offline; writes only to tmp/).
 desktop-check:

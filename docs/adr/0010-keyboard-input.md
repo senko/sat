@@ -72,3 +72,24 @@ or KP_0 (reset); Ctrl+Shift only with `+` or KP_Add (Shift+`=` gives `+`
 on a US layout; Ctrl+Shift with `=`, `-`, `_` or `0` does not match,
 because on a German layout Shift+0 gives `=`). Alt, Super and Meta never
 match. The keys are taken in the alternate screen too.
+
+## Addendum: Ctrl+[, Ctrl+i and Ctrl+m (2026-12-08)
+
+libghostty-vt's legacy encoder leaves these three keys out of its C0 table
+on purpose (fixterms) and sends CSI u (`ESC [ 91 ; 5 u`, `ESC [ 105 ; 5 u`,
+`ESC [ 109 ; 5 u`). bash and readline do not understand this: Ctrl+[ does
+not work as Escape or as the Meta prefix, and Ctrl+i and Ctrl+m do not work
+as Tab and Enter. xterm, VTE and kitty (legacy mode) send 0x1b, 0x09 and
+0x0d. Rule (`sat-term` `input::legacy_c0_override`, after the encoder
+call): in the legacy mode sat sends the C0 byte for Ctrl+[, Ctrl+i and
+Ctrl+m, with an ESC prefix when Alt is down too. Ctrl+Shift, Super and
+releases stay as the encoder makes them. The character comes from
+single-byte text, else from the physical key, as in the encoder's
+`ctrlSeq`.
+
+Legacy mode means: no kitty keyboard flags, and `modifyOtherKeys` state 2
+off. The terminal API (libghostty-rs) reads the kitty flags
+(`Terminal::kitty_keyboard_flags`) but not the `modifyOtherKeys` state. So
+sat applies the rule only when the encoder output is the plain CSI u form;
+with `modifyOtherKeys` 2 the encoder writes `ESC [ 27 ; 5 ; 91 ~`, which
+stays (as in xterm).

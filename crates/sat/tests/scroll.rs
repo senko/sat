@@ -269,3 +269,25 @@ fn scroll_rejects_hostile_arguments() {
     sat.scroll(SHELL, 10_000.0);
     assert!(at_bottom(&sat));
 }
+
+/// `scrollback-lines = 100` in the config file limits the scrollback: after
+/// 600 lines the history holds far fewer than 600 rows (libghostty-vt limits
+/// by bytes, so it may keep somewhat more than 100), but at least 100. A
+/// default sat keeps all of them (`the_scrollback_holds_at_least_10000_lines`).
+#[test]
+fn scrollback_lines_from_the_config_file_limits_the_history() {
+    let sat = Sat::start_with_config(
+        "scroll-cfg",
+        &[],
+        "font-family = DejaVu Sans Mono\nfont-size = 11\nscrollback-lines = 100\n",
+    );
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.send_text(SHELL, "seq 1 600\n");
+    sat.expect_text(SHELL, "\n600\n", WAIT);
+    let (_, total, visible) = sat.scroll_position(SHELL);
+    let history = total - visible;
+    assert!(
+        (100..300).contains(&history),
+        "history {history} rows (total {total}, visible {visible})"
+    );
+}

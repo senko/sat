@@ -80,6 +80,7 @@ const MAX_ENCODED: usize = 4096;
 /// Encodes `event` with `encoder`, whose options are set already.
 pub(crate) fn encode(
     encoder: &mut libghostty_vt::key::Encoder<'_>,
+    kitty_flags: libghostty_vt::key::KittyKeyFlags,
     event: &KeyEvent,
 ) -> Result<Vec<u8>, crate::Error> {
     let mut e = libghostty_vt::key::Event::new()?;
@@ -95,7 +96,90 @@ pub(crate) fn encode(
     let mut out = Vec::with_capacity(32);
     encoder.encode_to_vec(&e, &mut out)?;
     out.truncate(MAX_ENCODED);
+    if let Some(c0) = legacy_c0_override(event, kitty_flags, &out) {
+        return Ok(c0);
+    }
     Ok(out)
+}
+
+/// The C0 byte (with an ESC prefix for Alt) for Ctrl+[, Ctrl+i and Ctrl+m in
+/// the legacy encoding, which the encoder sends as CSI u instead.
+///
+/// libghostty-vt leaves these three out of its C0 table on purpose
+/// (fixterms, <https://www.leonerd.org.uk/hacks/fixterms/>). Shells and
+/// readline do not understand `ESC [ 91 ; 5 u`: Ctrl+[ would not work as
+/// Escape or as the Meta prefix, and Ctrl+i and Ctrl+m would not work as Tab
+/// and Enter. xterm, VTE and kitty (legacy mode) send 0x1b, 0x09 and 0x0d
+/// (xterm: <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html>, the
+/// Ctrl key rules of the legacy mode).
+///
+/// The rule applies only in the legacy mode: no kitty keyboard flags, and
+/// `modifyOtherKeys` state 2 off. The terminal API does not expose the
+/// second one, so the rule also requires that the encoder produced the
+/// plain CSI u form (`ESC [ cp ; mods u`); with `modifyOtherKeys` 2 it
+/// produces `ESC [ 27 ; mods ; cp ~`, which stays. Only Ctrl, with Alt
+/// optionally, is a binding modifier (Ctrl+Shift stays as the encoder makes
+/// it). The character is picked the way the encoder's `ctrlSeq` does:
+/// single-byte text, else the physical key.
+fn legacy_c0_override(
+    event: &KeyEvent,
+    kitty_flags: libghostty_vt::key::KittyKeyFlags,
+    encoded: &[u8],
+) -> Option<Vec<u8>> {
+    if !kitty_flags.is_empty()
+        || event.action == Action::Release
+        || event.composing
+        || !is_csi_u(encoded)
+    {
+        return None;
+    }
+    let binding = event.mods & (Mods::SHIFT | Mods::ALT | Mods::CTRL | Mods::SUPER);
+    if binding & !Mods::ALT != Mods::CTRL {
+        return None;
+    }
+    let from_text = event
+        .text
+        .as_deref()
+        .filter(|t| t.len() == 1)
+        .and_then(|t| t.bytes().next());
+    let mut ch = match from_text {
+        Some(b) => b,
+        None => match event.key {
+            Key::BracketLeft => b'[',
+            Key::I => b'i',
+            Key::M => b'm',
+            _ => return None,
+        },
+    };
+    if ch.is_ascii_uppercase()
+        && let Some(u) = event.unshifted.and_then(|c| u8::try_from(c).ok())
+    {
+        ch = u;
+    }
+    let c0 = match ch {
+        b'[' => 0x1b,
+        b'i' => 0x09,
+        b'm' => 0x0d,
+        _ => return None,
+    };
+    let mut out = Vec::with_capacity(2);
+    if binding.contains(Mods::ALT) {
+        out.push(0x1b);
+    }
+    out.push(c0);
+    Some(out)
+}
+
+/// True for exactly one `ESC [ digits ; digits u` sequence.
+fn is_csi_u(bytes: &[u8]) -> bool {
+    bytes
+        .strip_prefix(b"\x1b[")
+        .and_then(|b| b.strip_suffix(b"u"))
+        .is_some_and(|b| {
+            !b.is_empty()
+                && b.iter()
+                    .all(|c| c.is_ascii_digit() || *c == b';' || *c == b':')
+        })
 }
 
 #[cfg(test)]
@@ -231,6 +315,69 @@ mod tests {
             ..KeyEvent::press(Key::Semicolon)
         };
         assert_eq!(enc(&mut s, &ev), "č".as_bytes());
+    }
+
+    #[test]
+    fn legacy_ctrl_bracket_i_m_send_c0_bytes() {
+        let mut s = screen();
+        let ctrl = Mods::CTRL;
+        let ca = Mods::CTRL | Mods::ALT;
+        let cases = [
+            (Key::BracketLeft, '[', 0x1b),
+            (Key::I, 'i', 0x09),
+            (Key::M, 'm', 0x0d),
+        ];
+        for (k, c, byte) in cases {
+            assert_eq!(enc(&mut s, &letter(k, c, ctrl)), [byte]);
+            assert_eq!(enc(&mut s, &letter(k, c, ca)), [0x1b, byte]);
+            // Caps lock does not matter.
+            let caps = KeyEvent {
+                unshifted: Some(c),
+                text: Some(c.to_ascii_uppercase().to_string()),
+                ..letter(k, c, ctrl | Mods::CAPS_LOCK)
+            };
+            assert_eq!(enc(&mut s, &caps), [byte]);
+            // Ctrl+Shift stays as the encoder makes it.
+            let cs = enc(&mut s, &letter(k, c, ctrl | Mods::SHIFT));
+            assert!(cs.ends_with(b";6u"), "{}", cs.escape_ascii());
+            // A release sends nothing.
+            let rel = KeyEvent {
+                action: Action::Release,
+                ..letter(k, c, ctrl)
+            };
+            assert_eq!(enc(&mut s, &rel), b"");
+        }
+        // Other Ctrl keys are not touched.
+        assert_eq!(enc(&mut s, &letter(Key::J, 'j', ctrl)), b"\n");
+    }
+
+    #[test]
+    fn ctrl_on_the_bracket_key_of_a_croatian_layout_sends_escape() {
+        // The key that gives `[` on a US layout gives `š` on the Croatian
+        // layout (two bytes of UTF-8): the physical key decides.
+        let mut s = screen();
+        let ev = KeyEvent {
+            mods: Mods::CTRL,
+            text: Some("š".into()),
+            unshifted: Some('š'),
+            ..KeyEvent::press(Key::BracketLeft)
+        };
+        assert_eq!(enc(&mut s, &ev), [0x1b]);
+    }
+
+    #[test]
+    fn ctrl_bracket_i_m_stay_with_kitty_flags_or_modify_other_keys() {
+        let mut s = screen();
+        s.feed(b"\x1b[>1u");
+        let ev = letter(Key::BracketLeft, '[', Mods::CTRL);
+        let m = letter(Key::M, 'm', Mods::CTRL);
+        assert_eq!(enc(&mut s, &ev), b"\x1b[91;5u");
+        assert_eq!(enc(&mut s, &m), b"\x1b[109;5u");
+        s.feed(b"\x1b[<u");
+        assert_eq!(enc(&mut s, &ev), b"\x1b");
+        s.feed(b"\x1b[>4;2m");
+        assert_eq!(enc(&mut s, &ev), b"\x1b[27;5;91~");
+        assert_eq!(enc(&mut s, &m), b"\x1b[27;5;109~");
     }
 
     #[test]

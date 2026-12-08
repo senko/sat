@@ -82,7 +82,8 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
     file, so that the owner starts sat from GNOME, not from `cargo`.
 11. (in progress) Exit test (including the throughput measurement and the
     random-stream test), maintenance pass. Done: selection clearing (owner
-    decision), the throughput test.
+    decision), the throughput test, tests for the gaps of the coverage map
+    (Ctrl+[, Ctrl+i, Ctrl+m now send C0 bytes).
 
 ### Works list (confirmed by the owner, 2026-12-08)
 
@@ -209,6 +210,8 @@ needs attention (bell or notification; stays until the tab is shown).
   widget origin); preedit with per-segment attributes; Num lock is not
   reported (no GDK 4 mask); JIS and Hangul/Hanja keys (evdev 85, 89–95,
   122, 123) map to `Unidentified` (their text is still sent) (ADR 0010).
+  With `?1036l` (no ESC prefix for Alt), Ctrl+Alt+[ / i / m still get
+  the prefix (sat's legacy C0 rule, ADR 0010 addendum).
 - Resize: no debounce; a drag sends one SIGWINCH and one reflow per frame
   (check with a large scrollback). The window size is not saved.
   `ScreenText` shows soft-wrapped rows as separate lines. A D-Bus signal

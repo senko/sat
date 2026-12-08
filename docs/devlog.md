@@ -3,7 +3,39 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M1 exit test, part 1: throughput test
+## 2026-12-08: M1 exit test, part 2: works-list gaps, Ctrl+[
+
+- Tests for the gaps of the coverage map: `infocmp "$TERM"` and
+  `tput colors` = 256 (item 9); sat runs `$SHELL` (a wrapper script, not
+  the `/bin/bash` fallback) in `$HOME`, interactive and not a login shell
+  (item 1); tables of Ctrl, Alt and F1-F12 keys through `SendKeys` (item
+  3); `scrollback-lines` from the config file (item 8); `font-family` from
+  the config file, with a check that an unknown family falls back to the
+  same cell, so that the test cannot pass by fallback (item 2); the
+  desktop template's `StartupWMClass` equals the application ID (item 15).
+- Found by the key tables: libghostty-vt's legacy encoder sends CSI u for
+  Ctrl+[, Ctrl+i and Ctrl+m (`ESC[91;5u`, fixterms). bash does not
+  understand that, so Ctrl+[ did not work as Escape or Meta prefix. sat
+  now sends 0x1b, 0x09 and 0x0d (with ESC for Alt) when no kitty keyboard
+  flags are set and `modifyOtherKeys` 2 is off, as xterm and VTE do. With
+  the kitty protocol the encoder decides (ADR 0010 addendum). On the
+  Croatian layout Ctrl+š (the `[` key) also sends ESC, as the encoder
+  treats other Ctrl keys by their physical key.
+- `just run` starts sat with the `PATH` that `just` got; before, the
+  shells got the justfile's `PATH` with `~/.cargo/bin` in front.
+- Review (clean context): no bugs; mutation checks showed that the new
+  tests fail when their claim is false. Added from it: a unit test for
+  Ctrl+š on the Croatian layout. Open nit: with `?1036l` (no ESC prefix
+  for Alt) Ctrl+Alt+[ still gets the prefix (backlog).
+- A test race, found by the review (1 failure in 20 runs):
+  `input_scrolls_the_viewport_to_the_bottom` sent Ctrl+U while bash still
+  ran the previous command. Then the terminal is in canonical mode, the
+  line discipline takes Ctrl+U as its kill character and erases nothing
+  (the text before it came in before the mode change), and bash ran
+  `ypastetrue`. The test now waits for the text at the prompt; 100 runs
+  green. The session helper prints the screen when bash exits with an
+  error.
+
 
 - `FrameStats` in the automation interface: draws of a view and the
   longest gap between two draws since a reset (ADR 0009 addendum). The

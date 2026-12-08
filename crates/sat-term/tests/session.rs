@@ -152,7 +152,12 @@ impl Shell {
         self.send("exit\n");
         self.wait_eof();
         let pid = Pid::from_raw(i32::try_from(self.session.pid()).expect("pid fits")).expect("pid");
-        assert!(self.wait_exit().success());
+        let status = self.wait_exit();
+        assert!(
+            status.success(),
+            "bash exited with {status:?}; screen:\n{}",
+            self.text()
+        );
         assert!(test_kill_process(pid).is_err(), "the child is still there");
     }
 }
@@ -207,6 +212,11 @@ fn input_scrolls_the_viewport_to_the_bottom() {
         }
         assert!(at_bottom(&shell), "step {step}");
     }
+    // Ctrl+U must reach readline. While bash runs `x`, the terminal is in
+    // canonical mode, and its line discipline would take Ctrl+U as the kill
+    // character: input that came before the mode change would stay, and
+    // bash would run `ypastetrue`.
+    shell.wait_until("the typed text at the prompt", |s| s.has_line("$ ypaste"));
     shell.send("\x15true\n");
     shell.finish();
 }
@@ -266,6 +276,16 @@ fn child_environment() {
     shell.wait_until("TERM", |s| {
         s.has_line("term=xterm-256color") || s.has_line("term=xterm-ghostty")
     });
+    shell.finish();
+}
+
+#[test]
+fn the_term_entry_exists_and_has_256_colors() {
+    let mut shell = Shell::start("terminfo");
+    // The exit status of infocmp, not its output: the entry of the TERM that
+    // sat chose must be found through the child's environment.
+    shell.send("infocmp \"$TERM\" >/dev/null 2>&1; echo infocmp=$? colors=$(tput colors)\n");
+    shell.wait_until("infocmp and tput", |s| s.has_line("infocmp=0 colors=256"));
     shell.finish();
 }
 

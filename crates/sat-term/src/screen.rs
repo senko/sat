@@ -592,7 +592,13 @@ impl Screen {
     /// example a release in the legacy encoding, or a composing key).
     pub fn encode_key(&mut self, event: &KeyEvent) -> Result<Vec<u8>, Error> {
         self.encoder.set_options_from_terminal(&self.terminal);
-        crate::input::encode(&mut self.encoder, event)
+        // When the flags cannot be read, assume the kitty protocol: the
+        // legacy C0 rule then stays off.
+        let kitty_flags = self
+            .terminal
+            .kitty_keyboard_flags()
+            .unwrap_or(libghostty_vt::key::KittyKeyFlags::ALL);
+        crate::input::encode(&mut self.encoder, kitty_flags, event)
     }
 
     /// The focus report for gained or lost focus (`CSI I`, `CSI O`), or

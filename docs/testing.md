@@ -94,7 +94,12 @@ server-side `WaitForText`, pipes with a deadline, and a pidfd for process
 exit; no sleeps. The tests need `Xvfb` and `dbus-daemon`.
 
 Debian's `/etc/bash.bashrc` sets its own `PS1`, so tests do not depend on
-the prompt text beyond `$`.
+the prompt text beyond `$`. `gui.rs` also checks the shell itself: sat starts
+with `SHELL` set to a wrapper script that sets a marker and runs bash, and
+the shell is in `$HOME`, interactive and not a login shell. `render.rs`
+checks that the config `font-family` changes the cell size (and that an
+unknown family gives the default font's cell, because Pango falls back
+silently).
 
 In a checkout with a long path (an agent's worktree), the runtime
 directory with the bus socket moves to `$XDG_RUNTIME_DIR/sat-test-*`,
@@ -118,7 +123,8 @@ prompt: run a command and wait for its output before feeding content.
 `crates/sat/tests/scroll.rs` uses `Scroll` and `ScrollPosition`: wheel and
 touchpad steps, Shift+PgUp/PgDn by one page, typing back to the bottom,
 plain PgUp reaching the program, 12,000 lines keeping at least 10,000, the
-alternate screen (arrow keys instead of scrolling), output while scrolled
+alternate screen (arrow keys instead of scrolling), `scrollback-lines = 100`
+from the config file limiting the history, output while scrolled
 up, and hostile `Scroll` arguments. `ScreenText` and `WaitForText` see the
 viewport only: a needle that scrolls out of view within one read is not
 seen, and output does not move a viewport that was scrolled up. Wait for
@@ -151,7 +157,12 @@ of `just check`) validates the desktop file with `desktop-file-validate`.
 
 `crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a
 terminal set with `stty -icanon -echo -icrnl -isig`; each case types `|`,
-the keys and `|`, and looks for `|expected|`. `SetFocus` with
+the keys and `|`, and looks for `|expected|`. Table-driven tests send many
+keys to one sat (Ctrl with punctuation and digits, Alt with digits,
+punctuation, Backspace, Enter and arrows, F1-F12) and list every wrong row.
+Ctrl+[, Ctrl+i and Ctrl+m send 0x1b, 0x09 and 0x0d as in xterm: sat
+overrides the encoder, which sends CSI u for them (fixterms; ADR 0010
+addendum). `SetFocus` with
 `FeedOutput` of `CSI ? 1004 h` tests focus reports. Xvfb has a US layout:
 Croatian letters go through the text fallback of `SendKeys` (ADR 0010).
 
@@ -191,8 +202,8 @@ snapshot_time -- --ignored --nocapture`.
 ## Session tests
 
 `crates/sat-term/tests/session.rs` runs `bash --norc --noprofile` with an
-explicit environment. The tests need `bash`, `sh` and `tput` (ncurses) on
-`PATH`. Each test waits with `poll` and a 30 s deadline (no
+explicit environment. The tests need `bash`, `sh`, `tput` and `infocmp`
+(ncurses) on `PATH`. Each test waits with `poll` and a 30 s deadline (no
 sleeps), ends with exit, EOF and reap, and checks that the process is
 gone.
 

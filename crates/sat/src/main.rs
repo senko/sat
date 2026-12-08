@@ -195,3 +195,25 @@ fn build_window(
         .build();
     (window, paned, sidebar)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::APP_ID;
+
+    /// GNOME on Wayland matches a window to its launcher by the application
+    /// ID, X11 by the window class: both must equal `APP_ID`, and the
+    /// installed file must be named `APP_ID.desktop`.
+    #[test]
+    fn the_launcher_matches_the_application_id() {
+        let template = include_str!("../../../data/net.senko.Sat.desktop.in");
+        let class = template
+            .lines()
+            .find_map(|l| l.strip_prefix("StartupWMClass="));
+        assert_eq!(class, Some(APP_ID));
+        let justfile = include_str!("../../../justfile");
+        assert!(
+            justfile.contains(&format!("\"$apps_dir/{APP_ID}.desktop\"")),
+            "the justfile does not install {APP_ID}.desktop"
+        );
+    }
+}

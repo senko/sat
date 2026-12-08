@@ -435,6 +435,33 @@ fn config_font_size_changes_the_grid() {
     );
 }
 
+/// The config `font-family` reaches the view. Pango falls back to the default
+/// font without an error, so the test also checks the fallback: an unknown
+/// family gives the cell of `DejaVu Sans Mono` (the fonts.conf default), and
+/// only a family that exists in the test font set and is not that one
+/// changes the cell.
+#[test]
+fn config_font_family_changes_the_cell() {
+    let cell = |family: &str, name: &str| {
+        let config = format!("font-family = {family}\nfont-size = 11\n");
+        let sat = Sat::start_with_config(name, &[], &config);
+        sat.expect_text(SHELL, "$", WAIT);
+        let (w, h, ..) = sat.view_geometry(SHELL);
+        (w, h)
+    };
+    let dejavu = cell("DejaVu Sans Mono", "fam-dejavu");
+    let unknown = cell("No Such Family For Sat", "fam-unknown");
+    let droid = cell("Droid Sans Fallback", "fam-droid");
+    assert_eq!(
+        unknown, dejavu,
+        "an unknown family falls back to DejaVu Sans Mono"
+    );
+    assert_ne!(
+        droid, dejavu,
+        "Droid Sans Fallback gives another cell size than DejaVu Sans Mono"
+    );
+}
+
 #[test]
 fn missing_config_file_is_fine() {
     // XDG_CONFIG_HOME points at a directory without a sat config.

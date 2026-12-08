@@ -8,7 +8,11 @@
 )]
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use gtk::{gio, glib::prelude::*};
 use support::Sat;
@@ -24,6 +28,44 @@ fn shell_starts_and_shows_a_prompt() {
     let sat = Sat::start("prompt");
     // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
     sat.expect_text(SHELL, "$", WAIT);
+}
+
+/// The shell is `$SHELL` (a wrapper that sets a marker and runs bash, not the
+/// `/bin/bash` fallback), starts in `$HOME`, and is interactive and not a
+/// login shell.
+#[test]
+fn the_shell_is_shell_in_home_interactive_and_not_a_login_shell() {
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("shellwrap-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create the wrapper directory");
+    let wrapper = dir.join("wrapper-shell");
+    std::fs::write(
+        &wrapper,
+        "#!/bin/sh\nSAT_WRAPPER=wrapped\nexport SAT_WRAPPER\nexec /bin/bash \"$@\"\n",
+    )
+    .expect("write the wrapper");
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
+        .expect("make the wrapper executable");
+    let wrapper = wrapper.to_str().expect("UTF-8 path");
+    let sat = Sat::start_with_env("shell-env", &[("SHELL", wrapper)]);
+    sat.expect_text(SHELL, "$", WAIT);
+    let home = sat.dir().join("home");
+    let home = home.to_str().expect("UTF-8 path");
+    // The results differ from the echoed command line, so a match is output.
+    sat.send_text(
+        SHELL,
+        &format!(
+            "[ \"$PWD\" = '{home}' ] && echo cwd-ok-$((6*7)); \
+             case $- in *i*) echo interactive-$((6*7));; esac; \
+             shopt -q login_shell || echo not-login-$((6*7)); \
+             echo marker-$SAT_WRAPPER-$((6*7))\n"
+        ),
+    );
+    sat.expect_text(SHELL, "marker-wrapped-42", WAIT);
+    let screen = sat.screen_text(SHELL);
+    for line in ["cwd-ok-42", "interactive-42", "not-login-42"] {
+        assert!(screen.contains(line), "{line} is missing:\n{screen}");
+    }
 }
 
 #[test]

@@ -67,6 +67,101 @@ fn printable_keys_and_modifiers() {
     check(&sat, &["F1", "F2"], "^[OP^[OQ");
 }
 
+/// Keys with their legacy bytes in xterm's conventions (as `cat -v` prints
+/// them). One sat runs all the rows; the test reports every row that
+/// differs, not only the first.
+fn check_table(name: &str, rows: &[(&[&str], &str)]) {
+    let sat = start_cat(name);
+    let mut wrong = Vec::new();
+    for (keys, expected) in rows {
+        sat.feed_output(SHELL, CLEAR.as_bytes());
+        let mut all = vec!["bar"];
+        all.extend_from_slice(keys);
+        // The three q mark the end: no row produces `|qqq` by itself.
+        all.extend_from_slice(&["bar", "q", "q", "q"]);
+        sat.send_keys(SHELL, &all);
+        sat.expect_text(SHELL, "|qqq", WAIT);
+        let screen = sat.screen_text(SHELL);
+        let line = screen.lines().next().unwrap_or_default();
+        let want = format!("|{expected}|qqq");
+        if line != want {
+            wrong.push(format!("{keys:?}: got {line:?}, want {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong bytes:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn control_keys_beyond_the_letters() {
+    check_table(
+        "k-ctrl",
+        &[
+            // The encoder sends these three as CSI u (fixterms); sat sends
+            // the C0 bytes as xterm does (ADR 0010 addendum).
+            (&["<Control>bracketleft"], "^["),
+            (&["<Control><Alt>bracketleft"], "^[^["),
+            (&["<Control>i"], "^I"),
+            (&["<Control>m"], "^M"),
+            (&["<Control>backslash"], "^\\"),
+            (&["<Control>bracketright"], "^]"),
+            (&["<Control><Shift>asciicircum"], "^^"),
+            (&["<Control><Shift>underscore"], "^_"),
+            (&["<Control>slash"], "^_"),
+            (&["<Control>space"], "^@"),
+            (&["<Control>2"], "^@"),
+            (&["<Control>3"], "^["),
+            (&["<Control>4"], "^\\"),
+            (&["<Control>5"], "^]"),
+            (&["<Control>6"], "^^"),
+            (&["<Control>7"], "^_"),
+            (&["<Control>8"], "^?"),
+        ],
+    );
+}
+
+#[test]
+fn alt_keys_have_an_escape_prefix() {
+    check_table(
+        "k-alt",
+        &[
+            (&["<Alt>1"], "^[1"),
+            (&["<Alt>0"], "^[0"),
+            (&["<Alt>period"], "^[."),
+            (&["<Alt>comma"], "^[,"),
+            (&["<Alt>slash"], "^[/"),
+            (&["<Alt>minus"], "^[-"),
+            (&["<Alt>semicolon"], "^[;"),
+            (&["<Alt>BackSpace"], "^[^?"),
+            (&["<Alt>Return"], "^[^M"),
+            (&["<Alt>Up"], "^[[1;3A"),
+            (&["<Alt>Down"], "^[[1;3B"),
+            (&["<Alt>Right"], "^[[1;3C"),
+            (&["<Alt>Left"], "^[[1;3D"),
+        ],
+    );
+}
+
+#[test]
+fn all_function_keys() {
+    check_table(
+        "k-fkeys",
+        &[
+            (&["F1"], "^[OP"),
+            (&["F2"], "^[OQ"),
+            (&["F3"], "^[OR"),
+            (&["F4"], "^[OS"),
+            (&["F5"], "^[[15~"),
+            (&["F6"], "^[[17~"),
+            (&["F7"], "^[[18~"),
+            (&["F8"], "^[[19~"),
+            (&["F9"], "^[[20~"),
+            (&["F10"], "^[[21~"),
+            (&["F11"], "^[[23~"),
+            (&["F12"], "^[[24~"),
+        ],
+    );
+}
+
 #[test]
 fn navigation_and_function_keys() {
     let sat = start_cat("k-nav");
