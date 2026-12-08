@@ -198,6 +198,10 @@ needs attention (bell or notification; stays until the tab is shown).
   (show it in the UI).
 - When the shell cannot start, the window shows no message (M1 has the
   error only in the log).
+- Throughput with GTK's GL renderer on llvmpipe: 2.4-2.9 s for the 100 MB
+  corpus, the M1 spike 1.2 s (cairo: 1.1-1.2 s). Find the cause (window
+  size with sidebar and header bar, node count of box drawing, other) if
+  the owner's GPU check shows a problem (ADR 0008 addendum).
 - Renderer: scale emoji and other wide fallback glyphs to the cell height
   (Noto Color Emoji is a little taller than the cell); a shaping cache for
   frames with many style runs (5.7 ms full rebuild with a color change on

@@ -226,7 +226,24 @@ virtual screen, `Sat::start_on_screen`), `cat corpus` must finish in
 In a second case Ctrl+C during a flood must bring the shell's next output
 into the terminal within 0.5 s. Works item 12 makes the Ctrl+C limit an
 owner check on the desktop; this case is an extra check under Xvfb. The
-test prints its numbers.
+test prints its numbers. It uses the cairo renderer;
+`SAT_TEST_GSK_RENDERER=ngl` selects GTK's GL renderer (ADR 0008
+addendum).
+
+## Install check
+
+The exit test runs `just install`, a second `just install` over the
+installed files, and `just uninstall` with a temporary home in `tmp/`, so
+that the owner's `~/.local` does not change. Keep the dependency cache and
+the toolchain of the real home; otherwise `just deps` downloads again and
+links `deps/` into the temporary home:
+
+    env HOME=$PWD/tmp/install-test XDG_DATA_HOME=$PWD/tmp/install-test/share \
+        SAT_DEPS_CACHE=$HOME/.cache/sat RUSTUP_HOME=$HOME/.rustup \
+        CARGO_HOME=$HOME/.cargo PATH=$HOME/.cargo/bin:/usr/bin:/bin just install
+
+Check the modes (755 and 644), that the binary equals
+`target/release/sat`, and the `Exec` and `StartupWMClass` lines.
 
 ## Flaky tests
 

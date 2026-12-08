@@ -41,3 +41,17 @@ GPU path is an owner check at the end of a milestone; no system changes.
   not the exact pixels on the owner's screen.
 - If the owner later installs a compositor that runs headless and isolated
   (for example weston), a new ADR can move some owner checks into tests.
+
+## Addendum (2026-12-08): renderer of the throughput test
+
+The throughput test (M1 works item 12) uses cairo by default, not `ngl`
+as the decision above says. Measured on the same machine (release build,
+200x60, 100 MB corpus, 3 runs each): cairo 1.09-1.20 s with a longest gap
+of 23 ms; `ngl` on Mesa's llvmpipe 2.42-2.89 s with a longest gap of
+62 ms. Both are within the limits (3.0 s, 150 ms). The cairo numbers vary
+less, so a regression shows up more clearly. Neither renderer is the GPU
+path of the desktop: that stays an owner check.
+`SAT_TEST_GSK_RENDERER=ngl` runs the test with the GL renderer.
+
+In the M1 survey, the spike needed 1.2 s with `ngl`; sat needs about
+twice that. The cause is not known yet (backlog).

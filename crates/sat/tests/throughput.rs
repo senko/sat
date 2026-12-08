@@ -62,7 +62,15 @@ fn corpus_file() -> PathBuf {
 
 /// Starts sat with a view of exactly [`GRID`] cells.
 fn start(name: &str) -> Sat {
-    let sat = Sat::start_on_screen(name, &[], support::TEST_CONFIG, SCREEN);
+    // The harness's cairo renderer by default (stable numbers, ADR 0008
+    // addendum); SAT_TEST_GSK_RENDERER=ngl measures GTK's GL renderer.
+    let renderer = std::env::var("SAT_TEST_GSK_RENDERER").unwrap_or_else(|_| "cairo".into());
+    let sat = Sat::start_on_screen(
+        name,
+        &[("GSK_RENDERER", renderer.as_str())],
+        support::TEST_CONFIG,
+        SCREEN,
+    );
     sat.expect_text(SHELL, "$", WAIT);
     let (cw, ch, _, _) = sat.view_geometry(SHELL);
     sat.fit_view(SHELL, (GRID.0 * cw, GRID.1 * ch), 1, 0);

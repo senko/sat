@@ -3,7 +3,38 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M1 exit test, part 2: works-list gaps, Ctrl+[
+## 2026-12-08: M1 exit test, part 3: results
+
+Measured on 8b37ad8, nothing else running, release build, Xvfb with
+GTK's software renderer:
+
+- Works item 12, throughput test, 3 runs: `cat` of the 100 MB corpus
+  1.09 / 1.19 / 1.20 s (limit 3.0 s), longest gap between draws 23 ms in
+  each run (limit 150 ms); Ctrl+C to the next output 0.6 / 0.8 / 1.3 ms
+  (limit 0.5 s).
+- Works item 14: 1,000 seeded random streams of 1 MiB each (now with
+  selections), no panic, 48 s; the hostile-input set passes in
+  `just check`.
+- Works item 15: `just install` with a temporary home (docs/testing.md
+  "Install check"): binary 755 and equal to the release build, desktop
+  file 644 with `Exec=<absolute path>` and
+  `StartupWMClass=net.senko.Sat`; a second install over it works;
+  `just uninstall` removes both files. First attempt without
+  `SAT_DEPS_CACHE` downloaded the dependencies again into the temporary
+  home and linked `deps/` there; `just deps` restored the links, and the
+  testing doc now gives the full command.
+- All other automated works items: the tests in `just check` (coverage
+  map in part 2).
+- Renderer: the throughput numbers above are with cairo, the harness's
+  renderer. ADR 0008 said performance tests use `ngl`; with `ngl` (Mesa
+  llvmpipe) the same test gave 2.42-2.89 s and a longest gap of 62 ms,
+  also within the limits but with a small margin. The test stays on cairo
+  (stable numbers) with `SAT_TEST_GSK_RENDERER=ngl` as an option (ADR 0008
+  addendum). The spike of the survey needed 1.2 s with `ngl`; why sat
+  needs twice that is a backlog item. The GPU path is an owner check.
+- Maintenance pass: two read-only reviewers (sat-term and sat-core; sat);
+  cleanup in the next commit.
+
 
 - Tests for the gaps of the coverage map: `infocmp "$TERM"` and
   `tput colors` = 256 (item 9); sat runs `$SHELL` (a wrapper script, not
