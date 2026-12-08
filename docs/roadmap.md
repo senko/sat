@@ -189,7 +189,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
    indicator, autoscroll; a seam that the drop handler and an automation
    method share; XTest tests of the real gesture (x11rb, ADR 0004 check),
    paced by frames, not sleeps.
-5. Project edit dialog: name and start directory (entry and folder
+5. (done) Project edit dialog: name and start directory (entry and folder
    chooser), Save and Cancel, Delete with confirmation; generic automation
    methods that set text in and click named widgets.
 6. Exit test, maintenance pass.
@@ -359,6 +359,10 @@ needs attention (bell or notification; stays until the tab is shown).
   open (sat spawns only from the main thread).
 - Sidebar: no key moves the focus from a terminal into the sidebar (now
   a click on a project row); no keyboard way to move a project.
+- Edit dialog: no keyboard shortcut opens it; Ctrl+Shift+V does not
+  paste in its entries (GTK's entry binds only Ctrl+V); the directory
+  check runs `stat` on each keystroke, which would block on a hung
+  network mount.
 - Sidebar: the wheel quirk of the M2 survey (GTK sets the scroll position
   back for 1-3 s after wheel events; autoscroll then does not move);
   cause not known.

@@ -236,3 +236,29 @@ input through XTest (ADR 0015):
   paces its events with it.
 - The scrolled window of the sidebar has the widget name `sidebar-list`
   (for `WidgetBounds`).
+
+## Addendum (2026-12-08): widgets in dialogs, entry text (M2 feature 5)
+
+For the project edit dialog (ADR 0016):
+
+- `ActivateWidget(s name)` now also finds widgets outside the main window's
+  own content: it searches the main window's tree first (an `AdwDialog` is
+  part of it) and then every other toplevel (for example a file chooser
+  window). The strict rules stay: only a widget with a name that sat set
+  (not GTK's default class name), shown and sensitive; a button is
+  clicked; anything else must be activatable. An unknown name is
+  `InvalidArgs`; an insensitive or hidden widget, or one without an own
+  name, is `net.senko.Sat.Error.Failed`.
+- `SetWidgetText(s name, s text)`: sets the text of a named `GtkEditable`
+  (an `AdwEntryRow`, `GtkEntry`) as if the user typed it: the `changed`
+  signal runs. Same lookup and strict rules as `ActivateWidget`; the
+  widget must be shown, sensitive and editable, else `Failed` ("not an
+  editable text" for a widget of another type). The text may have at most
+  64 KiB (`LimitsExceeded`). Control and bidi characters are not filtered
+  here: the dialog cleans them when it saves.
+- `WidgetState(s name) -> (b visible, b sensitive, s text)`: read-only;
+  the text of an editable, else empty. Same lookup rules. Tests use it to
+  check that Save and Delete are sensitive or not without pressing them.
+- `LiveDialogs() -> t`: the number of dialogs that sat opened (edit
+  dialogs, confirmations) and that still exist as objects. Tests use it to
+  check that a closed dialog is freed (ADR 0016, "Lifetimes").

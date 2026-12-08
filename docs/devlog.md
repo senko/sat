@@ -3,7 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 feature 4, drag and drop
+## 2026-12-08: M2 feature 5, project edit dialog
+
+- An edit button on each project row opens an AdwDialog (ADR 0016) with
+  the name and the start directory (an entry and a folder chooser),
+  Cancel and Save, and Delete. Save needs a name that is not empty after
+  cleaning and an absolute, existing directory; `~` and `~/x` mean
+  `$HOME` and are stored expanded. A folder that is not UTF-8 or not a
+  local file is refused with a message.
+- Delete is possible only while the project has no shells (it follows
+  shells that open or end while the dialog is open) and asks first
+  (owner decision of 2026-12-07). Deleting the last project leaves an
+  empty sidebar, and the next start keeps it empty.
+- The window keys do nothing while the dialog is open. Automation:
+  `SetWidgetText`, `WidgetState`, `LiveDialogs`; `ActivateWidget` also
+  finds widgets in dialogs. 10 GUI tests; the leak test edits one project
+  and deletes another.
+- Found: GTK 4.18's entry has no Ctrl+Shift+V binding (Ctrl+V pastes);
+  without a window manager on the test display, printable keys reach an
+  entry only after a click (a harness effect, docs/testing.md).
+- Owner check: the folder chooser on the desktop.
+- Review (clean context): no bugs. Fixed from it: a project whose
+  directory was moved or deleted could not even be renamed, because Save
+  needed an existing directory. Now the directory as stored, left
+  unchanged, never blocks Save (warning style; new shells start in
+  `$HOME`). This relaxes works item 5 for that case (ADR 0016); new GUI
+  test. Kept: the window keys are swallowed while the dialog is open
+  (Ctrl+Shift+Q does not quit then); the synchronous `stat` per keystroke
+  is in the backlog.
+
 
 - Drag and drop in the sidebar (ADR 0015): a drag source per row, one
   drop target on the list that takes only the sidebar's own drags. A

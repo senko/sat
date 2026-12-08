@@ -426,6 +426,15 @@ pub(crate) struct Alert {
     pub(crate) responses: Vec<String>,
 }
 
+/// A widget as `WidgetState()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WidgetState {
+    pub(crate) visible: bool,
+    pub(crate) sensitive: bool,
+    /// The text of an editable, else empty.
+    pub(crate) text: String,
+}
+
 /// The bounds of a widget as `WidgetBounds()` reports them: logical
 /// pixels in the window's X surface.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -866,6 +875,68 @@ impl Sat {
     pub(crate) fn try_activate_widget(&self, name: &str) -> Result<(), glib::Error> {
         self.call("ActivateWidget", Some(&(name,).to_variant()), CALL_TIMEOUT)
             .map(|_| ())
+    }
+
+    /// `SetWidgetText(name, text)`.
+    pub(crate) fn set_widget_text(&self, name: &str, text: &str) {
+        self.try_set_widget_text(name, text)
+            .unwrap_or_else(|e| panic!("SetWidgetText({name}): {e}\nlog:\n{}", self.log()));
+    }
+
+    /// `SetWidgetText(name, text)`, with the error.
+    pub(crate) fn try_set_widget_text(&self, name: &str, text: &str) -> Result<(), glib::Error> {
+        self.call(
+            "SetWidgetText",
+            Some(&(name, text).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// `WidgetState(name)`, with the error.
+    pub(crate) fn try_widget_state(&self, name: &str) -> Result<WidgetState, glib::Error> {
+        let reply = self.call("WidgetState", Some(&(name,).to_variant()), CALL_TIMEOUT)?;
+        let (visible, sensitive, text) = reply
+            .get::<(bool, bool, String)>()
+            .expect("WidgetState replies (bbs)");
+        Ok(WidgetState {
+            visible,
+            sensitive,
+            text,
+        })
+    }
+
+    /// `WidgetState(name)`.
+    pub(crate) fn widget_state(&self, name: &str) -> WidgetState {
+        self.try_widget_state(name)
+            .unwrap_or_else(|e| panic!("WidgetState({name}): {e}\nlog:\n{}", self.log()))
+    }
+
+    /// Waits until the widget `name` exists, and returns its state.
+    pub(crate) fn wait_widget(&self, name: &str) -> WidgetState {
+        self.wait_for(
+            &format!("the widget {name}"),
+            |sat| sat.try_widget_state(name).ok(),
+            Option::is_some,
+        )
+        .expect("a widget")
+    }
+
+    /// Waits until the widget `name` is gone.
+    pub(crate) fn wait_no_widget(&self, name: &str) {
+        self.wait_for(
+            &format!("the widget {name} to go"),
+            |sat| sat.try_widget_state(name).is_err(),
+            |gone| *gone,
+        );
+    }
+
+    /// `LiveDialogs()`: the dialogs that sat opened and that still exist.
+    pub(crate) fn live_dialogs(&self) -> u64 {
+        let reply = self
+            .call("LiveDialogs", None, CALL_TIMEOUT)
+            .expect("LiveDialogs");
+        reply.get::<(u64,)>().expect("LiveDialogs replies (t)").0
     }
 
     /// `WidgetBounds(name)`, after two frames: a change of the rows (a new

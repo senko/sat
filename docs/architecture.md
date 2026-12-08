@@ -147,13 +147,19 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   not draw, and its terminal gets the pane's size only when it is shown
   (`GtkStack` allocates the visible child only).
 - `sidebar.rs` (ADR 0014): one flat `GtkListBox` (project header rows
-  with a "+" button, shell rows with the title or the program name),
+  with an edit button and a "+" button, shell rows with the title or the program name),
   ordered by a sort function over `Model::rows()`; rows are kept across
   syncs. Widget names `project-ID`, `shell-ID`, `new-shell-ID`,
-  `new-project`. The selected row is the visible shell. The scrolled window
+  `edit-project-ID`, `new-project`. The selected row is the visible shell. The scrolled window
   has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
   The sidebar reports user actions to `App` through callbacks; it does not
   own the model.
+- `app/dialog.rs` ([ADR 0016](adr/0016-project-edit-dialog.md)): the project
+  edit dialog (`AdwDialog`: name and directory entries, folder chooser,
+  Cancel, Save, Delete). `App.edit` owns it while it is open; Save is
+  sensitive only for a valid name and an existing directory; Delete only
+  without shells, after a confirmation (`App::ask`). The window keys do
+  nothing while it is open.
 - `sidebar/dnd.rs` ([ADR 0015](adr/0015-drag-and-drop.md)): drag and drop.
   A `GtkDragSource` per row (content: the row name; icon: a paintable of
   the row), one `GtkDropTarget` on the list that takes only the sidebar's
@@ -240,7 +246,7 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `automation.rs` is the full method list (input, screen text, waits,
   screenshots, geometry and resize, scrolling, pointer, clipboards, font
   size, frame statistics, projects and shells, sidebar rows, widget
-  activation by name, live-object counts, drops and the drag state,
+  activation by name, entry text and widget state, live-object and dialog counts, drops and the drag state,
   widget bounds, the focus widget and frame waits for real-input tests).
   Without the flag, the interface does not exist.
 

@@ -256,6 +256,29 @@ fn close_button_closes_a_shell() {
     assert!(sat.try_activate_widget("close-shell-1").is_err());
 }
 
+/// A project that is edited (saved) and one that is deleted (after a
+/// confirmation) leave no dialog and no object of their shells behind
+/// (the edit dialog, ADR 0016). Starts and ends with no shell open.
+fn edit_and_delete_projects(sat: &Sat) {
+    let (second, shell) = sat.new_project();
+    sat.expect_text(shell, "$", WAIT);
+    sat.send_text(shell, "exit\n");
+    wait_gone(sat, shell);
+    sat.activate_widget("edit-project-1");
+    sat.wait_widget("dialog-save");
+    sat.set_widget_text("project-name", "Edited");
+    sat.activate_widget("dialog-save");
+    sat.wait_no_widget("dialog-save");
+    sat.activate_widget(&format!("edit-project-{second}"));
+    sat.wait_widget("dialog-save");
+    sat.activate_widget("delete-project");
+    sat.wait_alert();
+    sat.alert_respond("delete");
+    sat.wait_no_widget("dialog-save");
+    assert_eq!(sat.projects().len(), 1);
+    sat.wait_for("no dialog object", Sat::live_dialogs, |&n| n == 0);
+}
+
 /// Closed and ended shells free their terminal, view and PTY session,
 /// and sat's file descriptors return to their number before (ADR 0014
 /// addendum "Lifetimes"). Every way a shell goes: the close button, the
@@ -354,6 +377,7 @@ fn closed_and_ended_shells_free_their_terminals() {
     wait_gone(&sat, last);
     assert_eq!(sat.visible_shell(), (0, false));
     expect_no_children(&sat);
+    edit_and_delete_projects(&sat);
     sat.wait_for("no terminal, view or session", Sat::live_objects, |live| {
         *live == (0, 0, 0)
     });

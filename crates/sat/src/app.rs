@@ -24,6 +24,11 @@
 //! - Drag and drop in the sidebar (docs/adr/0015-drag-and-drop.md):
 //!   [`App::drop_on`] plans the move with `plan_drop`, applies it to the
 //!   model and saves; the visible shell, the selection and the focus stay.
+//! - Edit project (docs/adr/0016-project-edit-dialog.md, module
+//!   [`dialog`]): the edit button of a project row opens a dialog; Save
+//!   changes the name and the directory, Delete (only without shells, after
+//!   a confirmation) removes the project. While the dialog is open, the
+//!   window keys do nothing.
 //! - Window title: the title of the visible shell, else [`DEFAULT_TITLE`].
 //!   A shell row shows the title, else the shell's program name.
 //! - Saved state (ADR 0013): loaded at the start (no shell opens), saved
@@ -48,6 +53,8 @@ use sat_core::{
     state::{self, Origin, SavedProject},
     text::DEFAULT_PROJECT_NAME,
 };
+
+mod dialog;
 
 use crate::{
     clipboard,
@@ -119,6 +126,11 @@ pub(crate) struct App {
     alert: RefCell<Option<Alert>>,
     /// Set when the user confirmed the quit: the window then closes.
     quit_confirmed: Cell<bool>,
+    /// The project edit dialog that is open, if any (at most one).
+    edit: RefCell<Option<dialog::EditDialog>>,
+    /// Every dialog that sat opened, weakly, for the leak test
+    /// ([`App::live_dialogs`]).
+    dialogs: RefCell<Vec<glib::WeakRef<adw::Dialog>>>,
 }
 
 /// A confirmation dialog that is open.
@@ -171,6 +183,8 @@ impl App {
                 saver,
                 alert: RefCell::new(None),
                 quit_confirmed: Cell::new(false),
+                edit: RefCell::new(None),
+                dialogs: RefCell::default(),
             }
         });
         app.connect_window();
@@ -336,7 +350,7 @@ impl App {
 
     /// Runs a window key. Nothing happens while a dialog is open.
     fn run_shortcut(self: &Rc<Self>, shortcut: AppShortcut) {
-        if self.alert.borrow().is_some() {
+        if self.alert.borrow().is_some() || self.edit.borrow().is_some() {
             return;
         }
         let visible = self.visible.get();
@@ -523,7 +537,105 @@ impl App {
             responses: vec![CANCEL, confirm.0],
             shell,
         });
+        self.track_dialog(dialog.upcast_ref());
         dialog.present(Some(&self.window));
+    }
+
+    /// Remembers `dialog` weakly, so that [`App::live_dialogs`] can tell
+    /// whether it is still alive after it closed.
+    fn track_dialog(&self, dialog: &adw::Dialog) {
+        let mut dialogs = self.dialogs.borrow_mut();
+        dialogs.retain(|d| d.upgrade().is_some());
+        dialogs.push(dialog.downgrade());
+    }
+
+    /// The number of dialogs that sat opened and that still exist (open,
+    /// or closed and kept alive by a reference that should be gone). For
+    /// the automation interface.
+    pub(crate) fn live_dialogs(&self) -> usize {
+        self.dialogs
+            .borrow()
+            .iter()
+            .filter(|d| d.upgrade().is_some())
+            .count()
+    }
+
+    /// Opens the edit dialog of `project`. Ignored for an unknown project
+    /// and while an edit dialog or a confirmation is open.
+    pub(crate) fn edit_project(self: &Rc<Self>, project: ProjectId) {
+        if self.edit.borrow().is_some() || self.alert.borrow().is_some() {
+            log::debug!("edit project {project}: a dialog is already open");
+            return;
+        }
+        let Some(data) = self.model.borrow().project(project).cloned() else {
+            return;
+        };
+        let edit = dialog::open(self, &data);
+        self.track_dialog(edit.dialog());
+        *self.edit.borrow_mut() = Some(edit);
+    }
+
+    /// Closes the edit dialog, if one is open.
+    fn close_edit(&self) {
+        // Out of the cell first: the dialog's `closed` handler takes it.
+        let edit = self.edit.borrow_mut().take();
+        if let Some(edit) = edit {
+            edit.dialog().force_close();
+        }
+    }
+
+    /// Applies the edit dialog of `project`: the name and the start
+    /// directory (both already checked). False when the project is gone.
+    fn update_project(&self, project: ProjectId, name: &str, dir: Option<&str>) -> bool {
+        {
+            let mut model = self.model.borrow_mut();
+            if model.rename_project(project, name).is_err()
+                || dir.is_some_and(|dir| model.set_project_dir(project, dir).is_err())
+            {
+                return false;
+            }
+        }
+        self.sync_sidebar();
+        self.save();
+        true
+    }
+
+    /// Asks whether to delete `project`; on confirmation removes it (see
+    /// [`App::delete_project`]) and closes the edit dialog.
+    fn confirm_delete_project(self: &Rc<Self>, project: ProjectId) {
+        let name = {
+            let model = self.model.borrow();
+            match model.project(project) {
+                Some(p) if p.shells.is_empty() => p.name.clone(),
+                _ => return,
+            }
+        };
+        if self.alert.borrow().is_some() {
+            return;
+        }
+        self.ask(
+            None,
+            "Delete project?",
+            &format!("The project \"{name}\" is removed from the sidebar."),
+            ("delete", "Delete"),
+            move |app| {
+                if app.delete_project(project) {
+                    app.close_edit();
+                }
+            },
+        );
+    }
+
+    /// Removes a project from the model, the sidebar and the saved state.
+    /// Refused (false) while it has shells, and for an unknown project.
+    fn delete_project(&self, project: ProjectId) -> bool {
+        if let Err(e) = self.model.borrow_mut().remove_project(project) {
+            log::debug!("delete project {project} refused: {e}");
+            return false;
+        }
+        self.sync_sidebar();
+        self.save();
+        true
     }
 
     /// The open dialog, for the automation interface.
@@ -711,6 +823,13 @@ impl App {
         self.sidebar.sync(&model, |id| {
             shells.get(&id).map(Shell::label).unwrap_or_default()
         });
+        // The edit dialog follows shells that open or end.
+        if let Some(edit) = self.edit.borrow().as_ref() {
+            let has_shells = model
+                .project(edit.project())
+                .is_some_and(|p| !p.shells.is_empty());
+            edit.set_has_shells(has_shells);
+        }
     }
 
     /// Saves the projects if they changed since the last save.
@@ -747,7 +866,13 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
     let close_shell = weak.clone();
     let drop_line = weak.clone();
     let drop = weak.clone();
+    let edit_project = weak.clone();
     Actions {
+        edit_project: Box::new(move |project| {
+            if let Some(app) = edit_project.upgrade() {
+                app.edit_project(project);
+            }
+        }),
         drop_line: Box::new(move |dragged, target, half| {
             drop_line
                 .upgrade()

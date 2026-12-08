@@ -1,16 +1,18 @@
 //! The sidebar: the projects and their shells as one flat `GtkListBox`
 //! (docs/adr/0014-sidebar-and-shells.md).
 //!
-//! - Rows: a header row per project (its name and a "+" button), then one
-//!   row per shell (the terminal title, or the shell's name). Each row is
+//! - Rows: a header row per project (its name, an edit button and a "+"
+//!   button), then one row per shell (the terminal title, or the shell's
+//!   name). Each row is
 //!   created once and kept; [`Sidebar::sync`] adds and removes rows so that
 //!   they match the model, and a sort function orders them by their index
 //!   in [`Model::rows`]. A change of order is `invalidate_sort()`: the row
 //!   widgets, the focus and the selection stay.
 //! - Widget names: `project-ID`, `shell-ID`, `new-shell-ID` (the "+"
-//!   button), `close-shell-ID` (the close button of a shell row) and
-//!   `new-project`. The sort function reads the row from the
-//!   name; the automation interface finds widgets by it.
+//!   button), `edit-project-ID` (the edit button), `close-shell-ID` (the
+//!   close button of a shell row) and `new-project`. The sort function
+//!   reads the row from the name; the automation interface finds widgets
+//!   by it.
 //! - Selection: the row of the visible shell is the selected row. Selecting
 //!   a shell row (keyboard) shows its shell; activating it (click, Enter)
 //!   also gives its terminal the focus. Project rows cannot be selected or
@@ -65,6 +67,11 @@ pub(crate) fn close_button_name(shell: ShellId) -> String {
     format!("close-shell-{shell}")
 }
 
+/// The widget name of the edit button of a project row.
+pub(crate) fn edit_button_name(project: ProjectId) -> String {
+    format!("edit-project-{project}")
+}
+
 /// Style of the close buttons (small, and visible only on the hovered and
 /// the selected row) and of the drop line (a line in the accent color at
 /// the upper or lower edge of a row, [`dnd`]).
@@ -112,6 +119,8 @@ pub(crate) type DropLine = (Row, Half);
 pub(crate) struct Actions {
     /// Show this shell; with `true`, also give its terminal the focus.
     pub(crate) show_shell: Box<dyn Fn(ShellId, bool)>,
+    /// The edit button of a project: its edit dialog.
+    pub(crate) edit_project: Box<dyn Fn(ProjectId)>,
     /// The "+" button of a project: a new shell in it.
     pub(crate) new_shell: Box<dyn Fn(ProjectId)>,
     /// The "New Project" button.
@@ -395,6 +404,7 @@ impl Sidebar {
                 widget.set_selectable(false);
                 widget.set_activatable(false);
                 label.add_css_class("heading");
+                content.append(&self.edit_button(id));
                 content.append(&self.new_shell_button(id));
             }
             Row::Shell(id) => {
@@ -422,6 +432,25 @@ impl Sidebar {
         button.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
                 (inner.actions.close_shell)(shell);
+            }
+        });
+        button
+    }
+
+    /// The edit button of a project row.
+    fn edit_button(&self, project: ProjectId) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .name(edit_button_name(project))
+            .icon_name("document-edit-symbolic")
+            .tooltip_text("Edit Project")
+            .css_classes(["flat"])
+            .focus_on_click(false)
+            .valign(gtk::Align::Center)
+            .build();
+        let weak = Rc::downgrade(&self.0);
+        button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                (inner.actions.edit_project)(project);
             }
         });
         button

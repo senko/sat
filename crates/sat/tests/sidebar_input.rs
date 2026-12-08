@@ -78,6 +78,11 @@ fn tab_reaches_the_new_shell_button_and_space_presses_it() {
     sat.wait_for("the focus on project 2", Sat::focused_widget, |f| {
         f == "project-2"
     });
+    // The edit button comes first (ADR 0016), then the "+" button.
+    x.key(&[], keysym::TAB);
+    sat.wait_for("the focus on the edit button", Sat::focused_widget, |f| {
+        f == "edit-project-2"
+    });
     x.key(&[], keysym::TAB);
     sat.wait_for("the focus on the + button", Sat::focused_widget, |f| {
         f == "new-shell-2"

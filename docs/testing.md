@@ -198,7 +198,36 @@ and waits until `LiveObjects`
 sat (`Sat::open_fds`, `/proc/PID/fd`) are back at the values for the
 remaining shells. A shell has two file descriptors in sat (the PTY master
 and the pidfd of the child watch). Add a case to it when a new way to
-close or replace a shell comes (ADR 0014 addendum "Lifetimes").
+close or replace a shell comes (ADR 0014 addendum "Lifetimes"). It also
+edits and deletes a project at the end and checks `LiveDialogs` (ADR 0016).
+
+## Project edit dialog tests
+
+`crates/sat/tests/project_dialog.rs` ([ADR 0016](adr/0016-project-edit-dialog.md))
+drives the dialog with `ActivateWidget` (`edit-project-ID`, `dialog-save`,
+`dialog-cancel`, `delete-project`), `SetWidgetText` (`project-name`,
+`project-dir`) and `WidgetState` (visible, sensitive, text): rename and a
+new directory (also `~/dir`), then the row label, `Projects`, the state file
+and a new shell's working directory; Cancel discards; Save is insensitive
+for an empty, blank or invisible-only name and for a missing directory, a
+file, a relative path and `~user`; Delete follows the shells (insensitive
+with one, usable when they end, and again after a new one); the delete
+confirmation (Cancel keeps, Delete removes and updates the state, the next
+start shows the remaining project, deleting the last project gives an
+empty state that stays empty); typing, Ctrl+V, Return and Escape with real
+keys; the window keys do nothing with the dialog open (real keys and
+`SendKeys`); the dialog survives shells and projects that change under it;
+hostile arguments (unknown, class-named and non-editable widgets, 64 KiB
+limit, control characters in the text); and the leak check
+(`closed_dialogs_are_freed`, `LiveDialogs`, and a segment of
+`closed_and_ended_shells_free_their_terminals`). The folder chooser
+(`choose-folder`) is not tested: it is an owner check on the desktop.
+
+Notes for tests with real keys in the dialog: the test display has no window
+manager, so a click on a widget of the window comes first (it gives the
+window the keyboard; printable keys before the first click do not reach
+an entry). After a real Ctrl+PageDown, GTK has a wrong modifier state for
+printable keys until the next pointer event: click again before typing.
 
 ## Real input (XTest) and drag and drop
 

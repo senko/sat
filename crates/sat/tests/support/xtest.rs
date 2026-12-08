@@ -49,6 +49,16 @@ pub(crate) mod keysym {
     pub(crate) const PAGE_DOWN: u32 = 0xff56;
     pub(crate) const CONTROL_L: u32 = 0xffe3;
     pub(crate) const SPACE: u32 = 0x0020;
+    pub(crate) const ESCAPE: u32 = 0xff1b;
+    pub(crate) const SHIFT_L: u32 = 0xffe1;
+    /// Lower-case letters are their ASCII codes: `b'a'`... as `u32`.
+    pub(crate) const T: u32 = 0x74;
+    pub(crate) const W: u32 = 0x77;
+    pub(crate) const V: u32 = 0x76;
+    pub(crate) const Q: u32 = 0x71;
+    pub(crate) const A: u32 = 0x61;
+    pub(crate) const X: u32 = 0x78;
+    pub(crate) const Y: u32 = 0x79;
 }
 
 /// The number of pointer motions of a drag from its start to its end.

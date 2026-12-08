@@ -66,6 +66,9 @@ const MAX_SCROLL_STEPS: f64 = 10_000.0;
 /// The most frames that one `WaitFrames` call waits for.
 const MAX_WAIT_FRAMES: u32 = 1000;
 
+/// The most bytes of text that one `SetWidgetText` call takes (64 KiB).
+const MAX_WIDGET_TEXT: usize = 64 * 1024;
+
 /// The largest width or height in pixels that `SetSidebarWidth` and
 /// `SetWindowSize` take.
 const MAX_PIXELS: i32 = 16_384;
@@ -211,6 +214,16 @@ const INTROSPECTION_XML: &str = r#"
     <method name="ActivateWidget">
       <arg direction="in" name="name" type="s"/>
     </method>
+    <method name="SetWidgetText">
+      <arg direction="in" name="name" type="s"/>
+      <arg direction="in" name="text" type="s"/>
+    </method>
+    <method name="WidgetState">
+      <arg direction="in" name="name" type="s"/>
+      <arg direction="out" name="visible" type="b"/>
+      <arg direction="out" name="sensitive" type="b"/>
+      <arg direction="out" name="text" type="s"/>
+    </method>
     <method name="WidgetBounds">
       <arg direction="in" name="name" type="s"/>
       <arg direction="out" name="x" type="d"/>
@@ -251,6 +264,9 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="out" name="terminals" type="t"/>
       <arg direction="out" name="views" type="t"/>
       <arg direction="out" name="sessions" type="t"/>
+    </method>
+    <method name="LiveDialogs">
+      <arg direction="out" name="dialogs" type="t"/>
     </method>
     <method name="Quit"/>
   </interface>
@@ -324,6 +340,11 @@ fn handle_call(
         }
         "SidebarRows" | "SidebarWidth" | "SidebarScroll" | "ActivateWidget" => {
             sidebar_call(target, method, params, invocation);
+        }
+        "SetWidgetText" | "WidgetState" => named_widget_call(target, method, params, invocation),
+        "LiveDialogs" => {
+            let count = u64::try_from(target.app.live_dialogs()).unwrap_or(u64::MAX);
+            invocation.return_value(Some(&(count,).to_variant()));
         }
         "WidgetBounds" | "FocusedWidget" | "WaitFrames" => {
             widget_call(target, method, params, invocation);
@@ -805,8 +826,7 @@ fn sidebar_call(
             invocation.return_value(Some(&sidebar.scroll_state().to_variant()));
         }
         _ => with_args(params, invocation, |(name,): (String,), invocation| {
-            let root: &gtk::Widget = target.app.window().upcast_ref();
-            match find_widget(root, &name) {
+            match find_widget_anywhere(target.app.window(), &name) {
                 None => invocation
                     .return_dbus_error(ERR_INVALID_ARGS, &format!("no widget named {name:?}")),
                 Some(widget) if !widget.is_sensitive() || !widget.is_visible() => invocation
@@ -819,6 +839,87 @@ fn sidebar_call(
             }
         }),
     }
+}
+
+/// `SetWidgetText(name, text)` and `WidgetState(name)`: the entries and
+/// buttons of the dialogs (ADR 0016). The same strict rules as
+/// `ActivateWidget` (ADR 0009): only a widget that sat named counts.
+/// `SetWidgetText` sets the text of an editable as typing would (its
+/// `changed` signal runs) and needs it shown and sensitive; `WidgetState`
+/// reads whether the widget is shown and sensitive, and the text of an
+/// editable (else empty).
+fn named_widget_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let window = target.app.window();
+    let find = |name: &str| match find_widget_anywhere(window, name) {
+        None => Err((ERR_INVALID_ARGS, format!("no widget named {name:?}"))),
+        Some(w) if !has_own_name(&w) => Err((
+            ERR_FAILED,
+            format!("the widget {name:?} has no name that sat set"),
+        )),
+        Some(w) => Ok(w),
+    };
+    if method == "WidgetState" {
+        return with_args(params, invocation, |(name,): (String,), invocation| {
+            let widget = match find(&name) {
+                Ok(widget) => widget,
+                Err((code, message)) => return invocation.return_dbus_error(code, &message),
+            };
+            let text = widget
+                .dynamic_cast_ref::<gtk::Editable>()
+                .map(|e| e.text().to_string())
+                .unwrap_or_default();
+            let state = (widget.is_visible(), widget.is_sensitive(), text);
+            invocation.return_value(Some(&state.to_variant()));
+        });
+    }
+    with_args(
+        params,
+        invocation,
+        |(name, text): (String, String), invocation| {
+            if text.len() > MAX_WIDGET_TEXT {
+                return invocation
+                    .return_dbus_error(ERR_LIMITS, "SetWidgetText takes at most 64 KiB of text");
+            }
+            let widget = match find(&name) {
+                Ok(widget) => widget,
+                Err((code, message)) => return invocation.return_dbus_error(code, &message),
+            };
+            let editable = widget
+                .dynamic_cast_ref::<gtk::Editable>()
+                .filter(|e| e.is_editable());
+            match editable {
+                Some(_) if !widget.is_sensitive() || !widget.is_visible() => invocation
+                    .return_dbus_error(ERR_FAILED, &format!("the widget {name:?} is not usable")),
+                Some(editable) => {
+                    editable.set_text(&text);
+                    invocation.return_value(None);
+                }
+                None => invocation.return_dbus_error(
+                    ERR_FAILED,
+                    &format!("the widget {name:?} is not an editable text"),
+                ),
+            }
+        },
+    );
+}
+
+/// The window's widget tree first, then the other toplevels (a file
+/// chooser, a dialog that is a window of its own). An `AdwDialog` is in
+/// the window's tree.
+fn find_widget_anywhere(window: &adw::ApplicationWindow, name: &str) -> Option<gtk::Widget> {
+    let main: &gtk::Widget = window.upcast_ref();
+    if let Some(found) = find_widget(main, name) {
+        return Some(found);
+    }
+    gtk::Window::list_toplevels()
+        .iter()
+        .filter(|top| *top != main)
+        .find_map(|top| find_widget(top, name))
 }
 
 /// `WidgetBounds(name)`, `FocusedWidget()` and `WaitFrames(count)`: what
