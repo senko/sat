@@ -379,6 +379,49 @@ impl Model {
         all.get(target).copied()
     }
 
+    /// Where the sidebar draws the drop line for the move `m`: an edge of
+    /// a row in the order before the move. The line is where the moved row
+    /// lands: above the row that will follow it, else below the row that
+    /// will precede it. `None` for an unknown project.
+    ///
+    /// This is not always the row under the pointer: a project dropped on
+    /// a shell of another project lands after that project's last shell.
+    pub fn drop_line(&self, m: Move) -> Option<(Row, Half)> {
+        match m {
+            Move::Shell {
+                shell,
+                project,
+                index,
+            } => {
+                let others: Vec<ShellId> = self
+                    .project(project)?
+                    .shells
+                    .iter()
+                    .copied()
+                    .filter(|&s| s != shell)
+                    .collect();
+                Some(match (others.get(index), others.last()) {
+                    (Some(&next), _) => (Row::Shell(next), Half::Above),
+                    (None, Some(&last)) => (Row::Shell(last), Half::Below),
+                    (None, None) => (Row::Project(project), Half::Below),
+                })
+            }
+            Move::Project { project, index } => {
+                let others: Vec<&Project> =
+                    self.projects.iter().filter(|p| p.id != project).collect();
+                if let Some(next) = others.get(index) {
+                    return Some((Row::Project(next.id), Half::Above));
+                }
+                let last = others.last()?;
+                let row = last
+                    .shells
+                    .last()
+                    .map_or(Row::Project(last.id), |&s| Row::Shell(s));
+                Some((row, Half::Below))
+            }
+        }
+    }
+
     /// The move that shifts `shell` one place up or down within its
     /// project, or `None` at the end of the list or for an unknown shell.
     pub fn plan_shift(&self, shell: ShellId, dir: Direction) -> Option<Move> {
@@ -697,6 +740,64 @@ mod tests {
         let s = one.add_shell(p).expect("shell");
         assert_eq!(one.adjacent_shell(Some(s), Direction::Next), Some(s));
         assert_eq!(one.adjacent_shell(Some(s), Direction::Previous), Some(s));
+    }
+
+    /// The drop line of the drop `dragged` on `target` (`half`).
+    fn line(m: &Model, dragged: Row, target: Row, half: Half) -> Option<(Row, Half)> {
+        plan_drop(m, dragged, target, half).and_then(|mv| m.drop_line(mv))
+    }
+
+    #[test]
+    fn drop_line_shows_where_a_shell_lands() {
+        let m = model();
+        // Rows: P1 S1 S2 S3 P2 S4 P3.
+        assert_eq!(line(&m, S(3), S(1), Half::Above), Some((S(1), Half::Above)));
+        assert_eq!(line(&m, S(3), P(1), Half::Above), Some((S(1), Half::Above)));
+        assert_eq!(line(&m, S(1), S(3), Half::Below), Some((S(3), Half::Below)));
+        // The lower half of S2 is the upper edge of S3.
+        assert_eq!(line(&m, S(1), S(2), Half::Below), Some((S(3), Half::Above)));
+        // Refused and no-op drops have no line.
+        assert_eq!(line(&m, S(1), S(4), Half::Above), None);
+        assert_eq!(line(&m, S(1), S(1), Half::Below), None);
+        // A shell into an empty project (not allowed by the rules yet).
+        let mv = Move::Shell {
+            shell: 4,
+            project: 3,
+            index: 0,
+        };
+        assert_eq!(m.drop_line(mv), Some((P(3), Half::Below)));
+    }
+
+    #[test]
+    fn drop_line_shows_where_a_project_lands() {
+        let m = model();
+        assert_eq!(line(&m, P(3), P(1), Half::Above), Some((P(1), Half::Above)));
+        // A project dropped on a shell of another project lands after that
+        // project: above the next header, not at the shell.
+        assert_eq!(line(&m, P(3), S(2), Half::Above), Some((P(2), Half::Above)));
+        // At the end: below the last row of the last other project.
+        assert_eq!(line(&m, P(1), P(3), Half::Below), Some((P(3), Half::Below)));
+        assert_eq!(line(&m, P(2), P(3), Half::Below), Some((P(3), Half::Below)));
+        let mv = Move::Project {
+            project: 3,
+            index: 9,
+        };
+        assert_eq!(m.drop_line(mv), Some((S(4), Half::Below)));
+        assert_eq!(line(&m, P(1), S(3), Half::Below), None);
+        // Unknown projects and a model with one project.
+        let mv = Move::Shell {
+            shell: 1,
+            project: 9,
+            index: 0,
+        };
+        assert_eq!(m.drop_line(mv), None);
+        let mut one = Model::new();
+        let p = one.add_project("a", "/");
+        let mv = Move::Project {
+            project: p,
+            index: 0,
+        };
+        assert_eq!(one.drop_line(mv), None);
     }
 
     #[test]

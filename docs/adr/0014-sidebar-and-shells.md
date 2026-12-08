@@ -252,3 +252,20 @@ with one shell.
 Sources: GTK 4 documentation of `gtk_im_context_set_client_widget` and
 `gtk_window_set_focus`; the realize/unrealize use of the client widget in
 GTK's `GtkTextView` (idea only). No code from other projects.
+
+## Addendum: drag and drop (2026-12-08)
+
+Drag and drop (M2 feature 4) follows the design above; details in
+[ADR 0015](0015-drag-and-drop.md). Changes to the sidebar:
+
+- Each row gets a `GtkDragSource`, the list one `GtkDropTarget`
+  (`crate::sidebar::dnd`). The drop rules stay in the application:
+  `Actions` has two more callbacks, `drop_line` (where the drop line goes,
+  or none) and `drop` (`App::drop_on`). A move goes through
+  `App::apply_move`, which the move keys (Ctrl+Shift+PgUp/PgDn) use too:
+  the model changes, `Sidebar::sync` sorts again, and the state is saved.
+- CSS classes `drop-above` and `drop-below` on a row draw the drop line.
+- The scrolled window has the widget name `sidebar-list`.
+- Keyboard: a click on a project row gives it the focus (it is not
+  selected and not activated); from there the arrow keys move through
+  the rows and Tab reaches the "+" button (tested with real key events).

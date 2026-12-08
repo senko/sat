@@ -21,6 +21,9 @@
 //!   a confirmation dialog.
 //! - Keys ([`AppShortcut`]): window actions `win.<name>`; a key controller
 //!   of the window and the terminal views both run them.
+//! - Drag and drop in the sidebar (docs/adr/0015-drag-and-drop.md):
+//!   [`App::drop_on`] plans the move with `plan_drop`, applies it to the
+//!   model and saves; the visible shell, the selection and the focus stay.
 //! - Window title: the title of the visible shell, else [`DEFAULT_TITLE`].
 //!   A shell row shows the title, else the shell's program name.
 //! - Saved state (ADR 0013): loaded at the start (no shell opens), saved
@@ -41,7 +44,7 @@ use adw::prelude::*;
 use anyhow::{Context as _, anyhow};
 use gtk::{gdk, gio, glib};
 use sat_core::{
-    model::{Direction, Model, Project, ProjectId, Row, ShellId},
+    model::{Direction, Half, Model, Move, Project, ProjectId, Row, ShellId, plan_drop},
     state::{self, Origin, SavedProject},
     text::DEFAULT_PROJECT_NAME,
 };
@@ -199,6 +202,15 @@ impl App {
     /// Whether a project with this ID exists.
     pub(crate) fn has_project(&self, project: ProjectId) -> bool {
         self.model.borrow().project(project).is_some()
+    }
+
+    /// Whether the sidebar has this row (a project or a shell that exists).
+    pub(crate) fn has_row(&self, row: Row) -> bool {
+        let model = self.model.borrow();
+        match row {
+            Row::Project(id) => model.project(id).is_some(),
+            Row::Shell(id) => model.project_of(id).is_some(),
+        }
     }
 
     /// The open shells in sidebar order.
@@ -385,12 +397,41 @@ impl App {
     fn shift_shell(&self, shell: Option<ShellId>, dir: Direction) {
         let Some(shell) = shell else { return };
         let plan = self.model.borrow().plan_shift(shell, dir);
-        if let Some(plan) = plan
-            && self.model.borrow_mut().apply(plan).is_ok()
-        {
-            self.sync_sidebar();
-            self.save();
+        if let Some(plan) = plan {
+            self.apply_move(plan);
         }
+    }
+
+    /// Drops the row `dragged` on the upper or lower half of the row
+    /// `target`: the sidebar's drop handler and the automation method
+    /// `DropRow` call this. `plan_drop` decides the move (or refuses it);
+    /// the model changes, the rows follow, and a project move is saved.
+    /// The visible shell, the selection and the focus stay. True when the
+    /// order changed.
+    pub(crate) fn drop_on(&self, dragged: Row, target: Row, half: Half) -> bool {
+        let plan = plan_drop(&self.model.borrow(), dragged, target, half);
+        plan.is_some_and(|m| self.apply_move(m))
+    }
+
+    /// Where the sidebar draws the drop line for a drop of `dragged` on
+    /// `target` (`half`); `None` when the drop changes nothing or is
+    /// refused.
+    pub(crate) fn drop_line(&self, dragged: Row, target: Row, half: Half) -> Option<(Row, Half)> {
+        let model = self.model.borrow();
+        plan_drop(&model, dragged, target, half).and_then(|m| model.drop_line(m))
+    }
+
+    /// Applies a move to the model, then syncs the rows and saves. The row
+    /// widgets, the selection and the focus stay (the sidebar only sorts
+    /// again). True when the model changed.
+    fn apply_move(&self, m: Move) -> bool {
+        if let Err(e) = self.model.borrow_mut().apply(m) {
+            log::debug!("move {m:?} refused: {e}");
+            return false;
+        }
+        self.sync_sidebar();
+        self.save();
+        true
     }
 
     /// Closes shell `id` as its close button does: at once at the prompt,
@@ -704,7 +745,18 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
     let new_shell = weak.clone();
     let new_project = weak.clone();
     let close_shell = weak.clone();
+    let drop_line = weak.clone();
+    let drop = weak.clone();
     Actions {
+        drop_line: Box::new(move |dragged, target, half| {
+            drop_line
+                .upgrade()
+                .and_then(|app| app.drop_line(dragged, target, half))
+        }),
+        drop: Box::new(move |dragged, target, half| {
+            drop.upgrade()
+                .is_some_and(|app| app.drop_on(dragged, target, half))
+        }),
         close_shell: Box::new(move |id| {
             if let Some(app) = close_shell.upgrade()
                 && let Err(e) = app.close_shell(id)

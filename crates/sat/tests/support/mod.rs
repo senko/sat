@@ -7,16 +7,18 @@
 //! any terminal. The tests call sat through its D-Bus automation interface.
 //!
 //! Every wait has a deadline and no wait is a sleep: the harness waits on
-//! pipes, process IDs (pidfd) and D-Bus signals. A guard stops the
-//! processes (SIGTERM, then SIGKILL) when it is dropped, also when the test
-//! panics.
+//! pipes, process IDs (pidfd), D-Bus signals and frames of sat's window
+//! (`WaitFrames`). A guard stops the processes (SIGTERM, then SIGKILL) when
+//! it is dropped, also when the test panics.
 //!
 //! sat gets a fixed font set: `FONTCONFIG_FILE` points to `fonts/fonts.conf`
 //! (see [`FONT_FILES`]), with the font cache in the test's directory.
-//! Golden screenshots are compared in [`golden`].
+//! Golden screenshots are compared in [`golden`]. Real pointer and key
+//! input goes through [`xtest`] (ADR 0015).
 
 pub(crate) mod corpus;
 pub(crate) mod golden;
+pub(crate) mod xtest;
 
 use std::{
     io::{BufRead, BufReader, Read},
@@ -424,6 +426,49 @@ pub(crate) struct Alert {
     pub(crate) responses: Vec<String>,
 }
 
+/// The bounds of a widget as `WidgetBounds()` reports them: logical
+/// pixels in the window's X surface.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bounds {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) width: f64,
+    pub(crate) height: f64,
+}
+
+impl Bounds {
+    /// The point at the fractions `fx` of the width and `fy` of the height
+    /// (0.5, 0.5: the middle).
+    pub(crate) fn at(&self, fx: f64, fy: f64) -> (f64, f64) {
+        (self.x + self.width * fx, self.y + self.height * fy)
+    }
+
+    /// A point in the upper half (a quarter of the height from the top),
+    /// a third of the width from the left (away from the row's buttons).
+    pub(crate) fn upper(&self) -> (f64, f64) {
+        self.at(0.33, 0.25)
+    }
+
+    /// A point in the lower half, as [`Bounds::upper`].
+    pub(crate) fn lower(&self) -> (f64, f64) {
+        self.at(0.33, 0.75)
+    }
+}
+
+/// The drag state of the sidebar as `DragState()` reports it: row names,
+/// empty when there is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DragState {
+    /// The row that is dragged.
+    pub(crate) dragged: String,
+    /// The row under the pointer.
+    pub(crate) hover: String,
+    /// The row with the drop line.
+    pub(crate) line: String,
+    /// The edge of that row: `above` or `below`.
+    pub(crate) half: String,
+}
+
 /// One sidebar row as `SidebarRows()` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RowInfo {
@@ -821,6 +866,85 @@ impl Sat {
     pub(crate) fn try_activate_widget(&self, name: &str) -> Result<(), glib::Error> {
         self.call("ActivateWidget", Some(&(name,).to_variant()), CALL_TIMEOUT)
             .map(|_| ())
+    }
+
+    /// `WidgetBounds(name)`, after two frames: a change of the rows (a new
+    /// shell, a drop) is laid out in the next frame, after the tick that
+    /// ends the first `WaitFrames` frame; before that the bounds are stale
+    /// (a new row has none).
+    pub(crate) fn widget_bounds(&self, name: &str) -> Bounds {
+        self.wait_frames(2);
+        let reply = self
+            .call("WidgetBounds", Some(&(name,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("WidgetBounds({name}): {e}\nlog:\n{}", self.log()));
+        let (x, y, width, height) = reply
+            .get::<(f64, f64, f64, f64)>()
+            .expect("WidgetBounds replies (dddd)");
+        Bounds {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// `FocusedWidget()`: the name of the widget with the keyboard focus.
+    pub(crate) fn focused_widget(&self) -> String {
+        let reply = self
+            .call("FocusedWidget", None, CALL_TIMEOUT)
+            .expect("FocusedWidget");
+        reply
+            .get::<(String,)>()
+            .expect("FocusedWidget replies (s)")
+            .0
+    }
+
+    /// `WaitFrames(count)`: returns after `count` frames of the window.
+    pub(crate) fn wait_frames(&self, count: u32) {
+        self.call("WaitFrames", Some(&(count,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("WaitFrames({count}): {e}\nlog:\n{}", self.log()));
+    }
+
+    /// `DropRow(dragged, target, half)`: whether the order changed.
+    pub(crate) fn drop_row(&self, dragged: &str, target: &str, half: &str) -> bool {
+        self.try_drop_row(dragged, target, half)
+            .unwrap_or_else(|e| {
+                panic!(
+                    "DropRow({dragged}, {target}, {half}): {e}\nlog:\n{}",
+                    self.log()
+                )
+            })
+    }
+
+    /// `DropRow(dragged, target, half)`, with the error.
+    pub(crate) fn try_drop_row(
+        &self,
+        dragged: &str,
+        target: &str,
+        half: &str,
+    ) -> Result<bool, glib::Error> {
+        let reply = self.call(
+            "DropRow",
+            Some(&(dragged, target, half).to_variant()),
+            CALL_TIMEOUT,
+        )?;
+        Ok(reply.get::<(bool,)>().expect("DropRow replies (b)").0)
+    }
+
+    /// `DragState()`.
+    pub(crate) fn drag_state(&self) -> DragState {
+        let reply = self
+            .call("DragState", None, CALL_TIMEOUT)
+            .expect("DragState");
+        let (dragged, hover, line, half) = reply
+            .get::<(String, String, String, String)>()
+            .expect("DragState replies (ssss)");
+        DragState {
+            dragged,
+            hover,
+            line,
+            half,
+        }
     }
 
     /// `CloseShell(id)`.

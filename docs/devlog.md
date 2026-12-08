@@ -3,7 +3,37 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M2 feature 3, shell keys and confirmations; a leak fixed
+## 2026-12-08: M2 feature 4, drag and drop
+
+- Drag and drop in the sidebar (ADR 0015): a drag source per row, one
+  drop target on the list that takes only the sidebar's own drags. A
+  shell moves within its project, a project with its shells; a shell
+  dropped on another project does nothing (no line, no action). A drop
+  is two steps: `Sidebar::hit_test(y)` (row and half, the only
+  layout-dependent step) and `App::drop_on` (drop rules, model, rows,
+  saved state); the automation method `DropRow` calls the second. The
+  drop line is drawn where the row really lands (`Model::drop_line`).
+  Autoscroll within 40 px of the edges, up to 900 px/s.
+- Real input in tests through XTest (`x11rb`, a dev-dependency) on the
+  test's own Xvfb: drags, the wheel, arrow keys, Tab and a window key.
+  Paced by an X round trip and `WaitFrames` and by observable state
+  (`DragState`, the order, the scroll position, the focus); no fixed
+  pauses. This closes the test gaps of features 2 and 3 (keyboard in the
+  list, the window key controller with real keys, sidebar wheel).
+- Found: a new row has no bounds until the next layout; a click on a
+  project row gives it the keyboard focus, which is the only keyboard
+  way into the list now (backlog).
+- Tests: `dnd.rs` (6), `sidebar_input.rs` (5), and the leak test with a
+  dragged shell. Owner checks: the look of the drag icon and line,
+  Wayland, the touchpad, Escape to cancel a drag (an XTest Escape did not
+  end a drag in the review).
+- Review (clean context): no bugs; x11rb is not in the sat binary.
+  Fixed from it: the drop target now takes only in-app drags (GDK's
+  `GdkDrop::drag`), so a remembered dragged row can never let another
+  program's drag through. One unexplained timeout of a drag test (1 of
+  14 review runs) did not come back in 15 more runs; it is on a watch
+  list in docs/testing.md, not on the flaky list.
+
 
 - Keys (owner decision, as GNOME Terminal): Ctrl+Shift+T new shell in the
   visible shell's project (else the first project, else a new project),

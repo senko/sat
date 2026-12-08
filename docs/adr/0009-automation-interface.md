@@ -199,3 +199,40 @@ with `NewShell` (it gets ID 1).
   counters, ADR 0014 addendum "Lifetimes"). Tests use it to check that a
   closed or ended shell frees its terminal. Takes no arguments; it reads
   counters and changes nothing.
+
+## Addendum (2026-12-08): drag and drop, real input (M2 feature 4)
+
+Methods for drag and drop in the sidebar and for the tests with real
+input through XTest (ADR 0015):
+
+- `DropRow(s dragged, s target, s half) -> b moved`: drops the row
+  `dragged` on the upper (`above`) or lower (`below`) half of the row
+  `target`, through the same code as the drop handler after its hit test
+  (`App::drop_on`: `plan_drop`, the model, the rows, the saved state).
+  Row names as `SidebarRows` gives them. `moved` is false when the rules
+  refuse the drop or it changes nothing. A name that is not a row of the
+  sidebar now (also a shell that ended) or another half:
+  `org.freedesktop.DBus.Error.InvalidArgs`.
+- `DragState() -> (s dragged, s hover, s line, s half)`: the row that a
+  drag of the sidebar drags, the row under the pointer at the last drag
+  motion over the list, and the row with the drop line and its edge
+  (`above`, `below`). Empty strings for what is not there. Tests wait for
+  it before they release the button.
+- `WidgetBounds(s name) -> (d x, d y, d width, d height)`: the bounds of
+  the widget with this name in the main window, in logical pixels in the
+  window's surface (the X window under Xvfb): its bounds in the window
+  plus the shadow of the client-side decoration. No such widget:
+  `InvalidArgs`; a widget whose name is GTK's default (its class name) or
+  that is not mapped: `net.senko.Sat.Error.Failed`. The bounds are those
+  of the last layout: read them after a frame (`Sat::widget_bounds` waits
+  two).
+- `FocusedWidget() -> s`: the name of the main window's focus widget
+  (GTK's default name, the class name, when sat set none, for example
+  `SatTerminalView`); empty without a focus widget.
+- `WaitFrames(u count)`: replies after `count` (1 to 1000, else
+  `InvalidArgs`) frames of the main window's frame clock. A frame first
+  delivers the input events that GDK has read, so after the reply sat has
+  handled the input that reached it before the call. The XTest helper
+  paces its events with it.
+- The scrolled window of the sidebar has the widget name `sidebar-list`
+  (for `WidgetBounds`).

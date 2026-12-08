@@ -32,3 +32,4 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | [dbus-daemon(1)](https://dbus.freedesktop.org/doc/dbus-daemon.1.html) | The private test bus configuration without service directories. |
 | libadwaita `AdwAlertDialog` documentation; POSIX `tcgetpgrp(3)`; Linux `pty(7)` | The confirmation dialogs for closing a shell and the window; the foreground-program check; hang-up of a closed shell. |
 | GTK 4 `GtkTextView` (behaviour and documentation) | Set an input method's client widget in `realize` and clear it in `unrealize`, so that the input method does not keep the widget alive (ADR 0014, "Lifetimes"). No code copied. |
+| GTK 4 documentation (GtkDragSource, GtkDropTarget, GtkWidgetPaintable, GtkListBox `row_at_y`, GtkNative `surface_transform`, GdkFrameClock, `gtk_widget_add_tick_callback`); the X11 XTEST extension, x11rb and EWMH `_NET_WM_PID` | Drag and drop, autoscroll and real input in the GUI tests (ADR 0015). |

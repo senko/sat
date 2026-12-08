@@ -1,0 +1,254 @@
+//! Real pointer and key input for GUI tests: the X extension XTEST on the
+//! test's own Xvfb (docs/adr/0015-drag-and-drop.md, docs/testing.md).
+//!
+//! [`Xtest::connect`] opens a connection to the display that the harness
+//! started for this [`Sat`] (its Unix socket, without authorization and
+//! without `DISPLAY` or `XAUTHORITY`, so that no other display can be
+//! reached) and finds sat's window by `_NET_WM_PID` (EWMH). Positions are
+//! window surface coordinates as `WidgetBounds` reports them; without a
+//! window manager the window does not move, and the X focus follows the
+//! pointer.
+//!
+//! Pacing: after each event, one round trip to the X server (the server
+//! has handled the event and sent it on to sat), then `WaitFrames(1)`: a
+//! frame of sat's window first delivers the input that GDK has read, so
+//! sat has handled the event when the call returns. State that comes later
+//! (a drop line, the order after a drop, the scroll position) is waited
+//! for with [`Sat::wait_for`]. No fixed pauses.
+//!
+//! XTEST: <https://www.x.org/releases/current/doc/xextproto/xtest.html>;
+//! EWMH `_NET_WM_PID`:
+//! <https://specifications.freedesktop.org/wm-spec/latest/>.
+
+use std::os::unix::net::UnixStream;
+
+use x11rb::{
+    connection::Connection as _,
+    protocol::{
+        xproto::{self, ConnectionExt as _},
+        xtest::ConnectionExt as _,
+    },
+    rust_connection::{DefaultStream, RustConnection},
+};
+
+use super::Sat;
+
+/// Left mouse button.
+pub(crate) const LEFT: u8 = 1;
+/// Wheel up (X button 4).
+pub(crate) const WHEEL_UP: u8 = 4;
+/// Wheel down (X button 5).
+pub(crate) const WHEEL_DOWN: u8 = 5;
+
+/// Keysyms (X11 `keysymdef.h`).
+pub(crate) mod keysym {
+    pub(crate) const TAB: u32 = 0xff09;
+    pub(crate) const RETURN: u32 = 0xff0d;
+    pub(crate) const UP: u32 = 0xff52;
+    pub(crate) const DOWN: u32 = 0xff54;
+    pub(crate) const PAGE_DOWN: u32 = 0xff56;
+    pub(crate) const CONTROL_L: u32 = 0xffe3;
+    pub(crate) const SPACE: u32 = 0x0020;
+}
+
+/// The number of pointer motions of a drag from its start to its end.
+const DRAG_STEPS: u32 = 12;
+
+/// A connection to the test's Xvfb that sends input to sat's window.
+pub(crate) struct Xtest<'a> {
+    sat: &'a Sat,
+    conn: RustConnection,
+    root: xproto::Window,
+    /// The screen position of the window surface's origin.
+    origin: (i32, i32),
+}
+
+impl<'a> Xtest<'a> {
+    /// Connects to the display of `sat` and finds its window. Panics when
+    /// the display has no XTEST or no mapped window of sat.
+    pub(crate) fn connect(sat: &'a Sat) -> Self {
+        let number = sat
+            .display
+            .strip_prefix(':')
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            .unwrap_or_else(|| panic!("not a local display: {}", sat.display));
+        let socket = format!("/tmp/.X11-unix/X{number}");
+        let stream = UnixStream::connect(&socket)
+            .unwrap_or_else(|e| panic!("connect to the test's Xvfb at {socket}: {e}"));
+        let (stream, _) = DefaultStream::from_unix_stream(stream).expect("an X stream");
+        let conn = RustConnection::connect_to_stream(stream, 0).expect("the X connection setup");
+        let root = conn
+            .setup()
+            .roots
+            .first()
+            .expect("the display has a screen")
+            .root;
+        let version = conn
+            .xtest_get_version(2, 2)
+            .expect("XTEST request")
+            .reply()
+            .expect("the display has XTEST");
+        assert!(version.major_version >= 2, "XTEST {version:?}");
+        let window = find_window(&conn, root, sat.process.pid());
+        let at = conn
+            .translate_coordinates(window, root, 0, 0)
+            .expect("translate request")
+            .reply()
+            .expect("the window position");
+        Self {
+            sat,
+            conn,
+            root,
+            origin: (i32::from(at.dst_x), i32::from(at.dst_y)),
+        }
+    }
+
+    /// Moves the pointer to `(x, y)` in window surface coordinates.
+    pub(crate) fn move_to(&self, (x, y): (f64, f64)) {
+        let screen = |origin: i32, v: f64| {
+            let v = f64::from(origin) + v.round();
+            v.clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+        };
+        let (x, y) = (screen(self.origin.0, x), screen(self.origin.1, y));
+        self.fake(xproto::MOTION_NOTIFY_EVENT, 0, x, y);
+    }
+
+    /// Presses a mouse button.
+    pub(crate) fn press(&self, button: u8) {
+        self.fake(xproto::BUTTON_PRESS_EVENT, button, 0, 0);
+    }
+
+    /// Releases a mouse button.
+    pub(crate) fn release(&self, button: u8) {
+        self.fake(xproto::BUTTON_RELEASE_EVENT, button, 0, 0);
+    }
+
+    /// A click with the left button at `point`.
+    pub(crate) fn click(&self, point: (f64, f64)) {
+        self.move_to(point);
+        self.press(LEFT);
+        self.release(LEFT);
+    }
+
+    /// `steps` wheel steps (button [`WHEEL_UP`] or [`WHEEL_DOWN`]) at the
+    /// pointer's position.
+    pub(crate) fn wheel(&self, button: u8, steps: u32) {
+        for _ in 0..steps {
+            self.press(button);
+            self.release(button);
+        }
+    }
+
+    /// Presses and releases the key of `keysym` while the keys of
+    /// `modifiers` (keysyms, for example [`keysym::CONTROL_L`]) are down.
+    /// The pointer must be over the window (the X focus follows it).
+    pub(crate) fn key(&self, modifiers: &[u32], keysym: u32) {
+        let codes: Vec<u8> = modifiers.iter().map(|&m| self.keycode(m)).collect();
+        for &code in &codes {
+            self.fake(xproto::KEY_PRESS_EVENT, code, 0, 0);
+        }
+        let code = self.keycode(keysym);
+        self.fake(xproto::KEY_PRESS_EVENT, code, 0, 0);
+        self.fake(xproto::KEY_RELEASE_EVENT, code, 0, 0);
+        for &code in codes.iter().rev() {
+            self.fake(xproto::KEY_RELEASE_EVENT, code, 0, 0);
+        }
+    }
+
+    /// Starts a drag with the left button: press at `from`, then move to
+    /// `to` in steps. The button stays down: the caller checks the state
+    /// over the target and then calls [`Xtest::release`].
+    pub(crate) fn drag(&self, from: (f64, f64), to: (f64, f64)) {
+        self.move_to(from);
+        self.press(LEFT);
+        for i in 1..=DRAG_STEPS {
+            let t = f64::from(i) / f64::from(DRAG_STEPS);
+            self.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
+        }
+    }
+
+    /// The keycode that produces `keysym` in the server's keyboard map.
+    fn keycode(&self, keysym: u32) -> u8 {
+        let setup = self.conn.setup();
+        let (min, max) = (setup.min_keycode, setup.max_keycode);
+        let map = self
+            .conn
+            .get_keyboard_mapping(min, max - min + 1)
+            .expect("keyboard mapping request")
+            .reply()
+            .expect("the keyboard mapping");
+        let per = usize::from(map.keysyms_per_keycode).max(1);
+        let index = map
+            .keysyms
+            .chunks(per)
+            .position(|syms| syms.contains(&keysym))
+            .unwrap_or_else(|| panic!("no keycode for the keysym {keysym:#x}"));
+        u8::try_from(index)
+            .ok()
+            .and_then(|i| min.checked_add(i))
+            .expect("a keycode in range")
+    }
+
+    /// Sends one fake event and waits until sat has handled it (see the
+    /// module comment).
+    fn fake(&self, kind: u8, detail: u8, x: i16, y: i16) {
+        self.conn
+            .xtest_fake_input(kind, detail, 0, self.root, x, y, 0)
+            .expect("XTEST fake input");
+        // A request with a reply: the server has handled the event before.
+        self.conn
+            .get_input_focus()
+            .expect("round trip request")
+            .reply()
+            .expect("round trip");
+        self.sat.wait_frames(1);
+    }
+}
+
+/// The largest mapped top-level window of the process `pid`. (A drag adds
+/// a small window for the drag icon.)
+fn find_window(conn: &RustConnection, root: xproto::Window, pid: u32) -> xproto::Window {
+    let atom = conn
+        .intern_atom(false, b"_NET_WM_PID")
+        .expect("intern request")
+        .reply()
+        .expect("the _NET_WM_PID atom")
+        .atom;
+    let children = conn
+        .query_tree(root)
+        .expect("tree request")
+        .reply()
+        .expect("the window tree")
+        .children;
+    let mut best: Option<(xproto::Window, u32)> = None;
+    for window in children {
+        let owner = conn
+            .get_property(false, window, atom, xproto::AtomEnum::CARDINAL, 0, 1)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .and_then(|reply| reply.value32().and_then(|mut v| v.next()));
+        let viewable = conn
+            .get_window_attributes(window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|a| a.map_state == xproto::MapState::VIEWABLE);
+        if owner != Some(pid) || !viewable {
+            continue;
+        }
+        let Some(geometry) = conn
+            .get_geometry(window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        else {
+            continue;
+        };
+        let area = u32::from(geometry.width) * u32::from(geometry.height);
+        if best.is_none_or(|(_, a)| area > a) {
+            best = Some((window, area));
+        }
+    }
+    let Some((window, _)) = best else {
+        panic!("no mapped window of sat (pid {pid}) on the display");
+    };
+    window
+}

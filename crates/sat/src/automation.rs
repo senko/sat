@@ -10,7 +10,7 @@
 //! After the name is owned and the object is exported, sat prints one line,
 //! [`READY_LINE`], to stdout, so that a test harness knows it can call.
 
-use std::{io::Write, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, io::Write, path::Path, rc::Rc, time::Duration};
 
 use gtk::{
     gio::{self, prelude::*},
@@ -18,10 +18,12 @@ use gtk::{
     prelude::*,
 };
 
+use sat_core::model::{Half, Row};
+
 use crate::{
     app::App,
     clipboard, live,
-    sidebar::RowInfo,
+    sidebar::{self, RowInfo},
     terminal::{ShellId, Terminal},
     view::TerminalView,
 };
@@ -60,6 +62,9 @@ const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
 
 /// The largest `dy` that `Scroll` takes, in wheel steps.
 const MAX_SCROLL_STEPS: f64 = 10_000.0;
+
+/// The most frames that one `WaitFrames` call waits for.
+const MAX_WAIT_FRAMES: u32 = 1000;
 
 /// The largest width or height in pixels that `SetSidebarWidth` and
 /// `SetWindowSize` take.
@@ -206,6 +211,31 @@ const INTROSPECTION_XML: &str = r#"
     <method name="ActivateWidget">
       <arg direction="in" name="name" type="s"/>
     </method>
+    <method name="WidgetBounds">
+      <arg direction="in" name="name" type="s"/>
+      <arg direction="out" name="x" type="d"/>
+      <arg direction="out" name="y" type="d"/>
+      <arg direction="out" name="width" type="d"/>
+      <arg direction="out" name="height" type="d"/>
+    </method>
+    <method name="FocusedWidget">
+      <arg direction="out" name="name" type="s"/>
+    </method>
+    <method name="DropRow">
+      <arg direction="in" name="dragged" type="s"/>
+      <arg direction="in" name="target" type="s"/>
+      <arg direction="in" name="half" type="s"/>
+      <arg direction="out" name="moved" type="b"/>
+    </method>
+    <method name="DragState">
+      <arg direction="out" name="dragged" type="s"/>
+      <arg direction="out" name="hover" type="s"/>
+      <arg direction="out" name="line" type="s"/>
+      <arg direction="out" name="half" type="s"/>
+    </method>
+    <method name="WaitFrames">
+      <arg direction="in" name="count" type="u"/>
+    </method>
     <method name="CloseShell">
       <arg direction="in" name="id" type="t"/>
     </method>
@@ -295,6 +325,10 @@ fn handle_call(
         "SidebarRows" | "SidebarWidth" | "SidebarScroll" | "ActivateWidget" => {
             sidebar_call(target, method, params, invocation);
         }
+        "WidgetBounds" | "FocusedWidget" | "WaitFrames" => {
+            widget_call(target, method, params, invocation);
+        }
+        "DropRow" | "DragState" => drag_call(target, method, params, invocation),
         "ScreenText" | "SendText" | "WaitForText" | "FeedOutput" => {
             shell_call(target, method, params, invocation);
         }
@@ -787,6 +821,160 @@ fn sidebar_call(
     }
 }
 
+/// `WidgetBounds(name)`, `FocusedWidget()` and `WaitFrames(count)`: what
+/// tests with real input (`XTest`, ADR 0015) need to aim and to pace.
+fn widget_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let window = target.app.window();
+    match method {
+        "WidgetBounds" => with_args(params, invocation, |(name,): (String,), invocation| {
+            let root: &gtk::Widget = window.upcast_ref();
+            let widget = match find_widget(root, &name) {
+                None => {
+                    return invocation
+                        .return_dbus_error(ERR_INVALID_ARGS, &format!("no widget named {name:?}"));
+                }
+                Some(widget) if !has_own_name(&widget) => {
+                    return invocation.return_dbus_error(
+                        ERR_FAILED,
+                        &format!("the widget {name:?} has no name that sat set"),
+                    );
+                }
+                Some(widget) => widget,
+            };
+            match widget_bounds(window, &widget) {
+                Some(bounds) => invocation.return_value(Some(&bounds.to_variant())),
+                None => invocation
+                    .return_dbus_error(ERR_FAILED, &format!("the widget {name:?} is not shown")),
+            }
+        }),
+        "FocusedWidget" => {
+            let name = GtkWindowExt::focus(window)
+                .map(|w| w.widget_name().to_string())
+                .unwrap_or_default();
+            invocation.return_value(Some(&(name,).to_variant()));
+        }
+        _ => with_args(params, invocation, |(count,): (u32,), invocation| {
+            if !(1..=MAX_WAIT_FRAMES).contains(&count) {
+                return invocation.return_dbus_error(
+                    ERR_INVALID_ARGS,
+                    "WaitFrames takes a count from 1 to 1000",
+                );
+            }
+            wait_frames(window, count, invocation);
+        }),
+    }
+}
+
+/// The bounds of `widget` in the coordinates of the window's surface (the
+/// X window under Xvfb), in logical pixels: its bounds in the window plus
+/// the offset of the window in its surface (the shadow of the client-side
+/// decoration). `None` for a widget that is not shown.
+fn widget_bounds(
+    window: &adw::ApplicationWindow,
+    widget: &gtk::Widget,
+) -> Option<(f64, f64, f64, f64)> {
+    if !widget.is_mapped() {
+        return None;
+    }
+    let bounds = widget.compute_bounds(window)?;
+    let (dx, dy) = window.surface_transform();
+    Some((
+        f64::from(bounds.x()) + dx,
+        f64::from(bounds.y()) + dy,
+        f64::from(bounds.width()),
+        f64::from(bounds.height()),
+    ))
+}
+
+/// Answers `invocation` after `count` frames of the window's frame clock.
+/// A frame first delivers the input events that GDK has queued (the
+/// frame clock's flush-events phase), then runs the tick callbacks: after
+/// the reply, input that reached sat before the call is handled.
+fn wait_frames(window: &adw::ApplicationWindow, count: u32, invocation: gio::DBusMethodInvocation) {
+    let left = Cell::new(count);
+    let invocation = Cell::new(Some(invocation));
+    window.add_tick_callback(move |_, _| {
+        left.set(left.get().saturating_sub(1));
+        if left.get() > 0 {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(invocation) = invocation.take() {
+            invocation.return_value(None);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// `DropRow(dragged, target, half)` and `DragState()`: drag and drop in the
+/// sidebar (ADR 0015). `DropRow` calls the same code as the drop handler
+/// after its hit test (`App::drop_on`); row names are as `SidebarRows`
+/// gives them, the half is `above` or `below`.
+fn drag_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let app = &target.app;
+    if method == "DragState" {
+        let info = app.sidebar().drag_info();
+        let name = |row: Option<Row>| row.map(sidebar::row_name).unwrap_or_default();
+        let (line, half) = match info.line {
+            Some((row, half)) => (sidebar::row_name(row), half_name(half).to_owned()),
+            None => (String::new(), String::new()),
+        };
+        let reply = (name(info.dragged), name(info.hover), line, half);
+        return invocation.return_value(Some(&reply.to_variant()));
+    }
+    with_args(
+        params,
+        invocation,
+        |(dragged, row, half): (String, String, String), invocation| {
+            let parsed = (
+                sidebar::parse_row_name(&dragged).filter(|&r| app.has_row(r)),
+                sidebar::parse_row_name(&row).filter(|&r| app.has_row(r)),
+                parse_half(&half),
+            );
+            let (Some(dragged), Some(row), Some(half)) = parsed else {
+                return invocation.return_dbus_error(
+                    ERR_INVALID_ARGS,
+                    "DropRow takes two rows of the sidebar (project-ID, shell-ID) and above or below",
+                );
+            };
+            let moved = app.drop_on(dragged, row, half);
+            invocation.return_value(Some(&(moved,).to_variant()));
+        },
+    );
+}
+
+/// The name of a half in `DropRow` and `DragState`.
+fn half_name(half: Half) -> &'static str {
+    match half {
+        Half::Above => "above",
+        Half::Below => "below",
+    }
+}
+
+/// Parses [`half_name`].
+fn parse_half(text: &str) -> Option<Half> {
+    match text {
+        "above" => Some(Half::Above),
+        "below" => Some(Half::Below),
+        _ => None,
+    }
+}
+
+/// Whether sat set the name of `widget`: GTK's default name is the class
+/// name (for example `GtkPaned`).
+fn has_own_name(widget: &gtk::Widget) -> bool {
+    widget.widget_name() != widget.type_().name()
+}
+
 /// Acts on a widget as a click does: a button is clicked at once (GTK's
 /// own `activate` of a realized button clicks after a delay), an
 /// activatable list row is activated. Only widgets that sat named count: a
@@ -794,7 +982,7 @@ fn sidebar_call(
 /// `GtkPaned`) is refused, so that a typo in a test cannot act on some
 /// other widget. A widget that does not react to activation is an error.
 fn activate_widget(widget: &gtk::Widget) -> Result<(), &'static str> {
-    if widget.widget_name() == widget.type_().name() {
+    if !has_own_name(widget) {
         return Err("has no name that sat set");
     }
     if let Some(button) = widget.downcast_ref::<gtk::Button>() {

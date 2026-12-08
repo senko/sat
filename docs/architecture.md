@@ -28,7 +28,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | Done for M1. |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -113,6 +113,7 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   (`Move` is the value for both), so moving a shell to another project
   needs no model change. Pure functions for the GUI: `rows()`,
   `plan_drop()` (drop rules, `None` for a no-op or a refused drop),
+  `drop_line()` (the row edge where a move lands, for the drop line),
   `shell_after_removal()`, `adjacent_shell()` (wraps around),
   `plan_shift()`. The caller passes the defaults for a new project.
 - `state`: `state.json` under `$XDG_STATE_HOME/sat/` (`state_path`,
@@ -153,6 +154,15 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
   The sidebar reports user actions to `App` through callbacks; it does not
   own the model.
+- `sidebar/dnd.rs` ([ADR 0015](adr/0015-drag-and-drop.md)): drag and drop.
+  A `GtkDragSource` per row (content: the row name; icon: a paintable of
+  the row), one `GtkDropTarget` on the list that takes only the sidebar's
+  own drags. A drop is `Sidebar::hit_test(y)` (row and half; the only
+  layout-dependent step), then `App::drop_on` (`plan_drop`,
+  `Model::apply`, sync, save); `DropRow` in the automation interface calls
+  `drop_on` only. The drop line is a CSS class at the edge that
+  `Model::drop_line` names; autoscroll is a tick callback within 40 px of
+  the scrolled window's edges.
 - `terminal.rs`: `Terminal`, one per shell, with the model's `ShellId`. It
   owns a `sat_term::Session` and its GLib watches: the PTY read watch at
   `DEFAULT_IDLE`, a write watch while input is pending, and the child
@@ -230,7 +240,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `automation.rs` is the full method list (input, screen text, waits,
   screenshots, geometry and resize, scrolling, pointer, clipboards, font
   size, frame statistics, projects and shells, sidebar rows, widget
-  activation by name, live-object counts). Without the flag, the interface does not exist.
+  activation by name, live-object counts, drops and the drag state,
+  widget bounds, the focus widget and frame waits for real-input tests).
+  Without the flag, the interface does not exist.
 
 ## External components
 
@@ -247,11 +259,10 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 
 ## Planned (M2)
 
-The model, the saved state, the sidebar and the shell views are done (see
-`sat-core` and `sat`, ADR 0014). The rest follows from the M2 survey
+The model, the saved state, the sidebar, the shell views, the shell keys
+and confirmations, and drag and drop are done (see `sat-core` and `sat`,
+ADR 0014 and 0015). The rest follows from the M2 survey
 ([m2-survey.md](m2-survey.md)); each part gets an ADR when it is
 implemented.
 
-- **Drag and drop.** Turns into `plan_drop` and `Model::apply`; the
-  sidebar's sort function shows the new order.
-- **Shell keys, close and confirmations; the project edit dialog.**
+- **The project edit dialog.**

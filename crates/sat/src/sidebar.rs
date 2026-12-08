@@ -16,11 +16,15 @@
 //!   also gives its terminal the focus. Project rows cannot be selected or
 //!   activated.
 //! - No scrollbar: the vertical scrollbar policy is `EXTERNAL`; the wheel
-//!   and the touchpad still scroll (product requirement 7).
+//!   and the touchpad still scroll (product requirement 7). The scrolled
+//!   window has the widget name [`LIST_NAME`].
+//! - Drag and drop (docs/adr/0015-drag-and-drop.md, module [`dnd`]): a drag
+//!   source on each row, one drop target on the list, a drop line and
+//!   autoscroll.
 //!
 //! The sidebar does not own the model. The application calls
 //! [`Sidebar::sync`] after each model change and gets user actions through
-//! [`Actions`].
+//! [`Actions`]; the drop rules come from the application too.
 
 use std::{
     cell::{Cell, RefCell},
@@ -29,7 +33,9 @@ use std::{
 };
 
 use gtk::prelude::*;
-use sat_core::model::{Model, ProjectId, Row, ShellId};
+use sat_core::model::{Half, Model, ProjectId, Row, ShellId};
+
+mod dnd;
 
 /// The narrowest sidebar, in logical pixels.
 pub(crate) const MIN_WIDTH: i32 = 150;
@@ -41,6 +47,10 @@ const SHELL_INDENT: i32 = 12;
 
 /// The widget name of the "New Project" button.
 pub(crate) const NEW_PROJECT_BUTTON: &str = "new-project";
+
+/// The widget name of the scrolled window around the rows (tests find the
+/// edges of the scrolled area by it).
+pub(crate) const LIST_NAME: &str = "sidebar-list";
 
 /// The widget name of a row: `project-ID` or `shell-ID`.
 pub(crate) fn row_name(row: Row) -> String {
@@ -55,11 +65,14 @@ pub(crate) fn close_button_name(shell: ShellId) -> String {
     format!("close-shell-{shell}")
 }
 
-/// Style of the close buttons: small, and visible only on the hovered and
-/// the selected row.
+/// Style of the close buttons (small, and visible only on the hovered and
+/// the selected row) and of the drop line (a line in the accent color at
+/// the upper or lower edge of a row, [`dnd`]).
 const CSS: &str = "
 button.close-shell { min-width: 0; min-height: 0; padding: 2px; opacity: 0; }
 row:hover button.close-shell, row:selected button.close-shell { opacity: 1; }
+row.drop-above { box-shadow: inset 0 2px 0 0 var(--accent-bg-color); }
+row.drop-below { box-shadow: inset 0 -2px 0 0 var(--accent-bg-color); }
 ";
 
 /// Adds [`CSS`] for the display of `widget` (once per display is enough;
@@ -92,6 +105,9 @@ fn parse_id(text: &str) -> Option<u64> {
     text.parse().ok()
 }
 
+/// The place of the drop line: a row and the edge of it.
+pub(crate) type DropLine = (Row, Half);
+
 /// What the sidebar asks of the application.
 pub(crate) struct Actions {
     /// Show this shell; with `true`, also give its terminal the focus.
@@ -102,6 +118,13 @@ pub(crate) struct Actions {
     pub(crate) new_project: Box<dyn Fn()>,
     /// The close button of a shell row.
     pub(crate) close_shell: Box<dyn Fn(ShellId)>,
+    /// Where the drop line goes for a drop of the first row on the upper
+    /// or lower half of the second: a row and its edge. `None` when the
+    /// drop changes nothing or the rules refuse it.
+    pub(crate) drop_line: Box<dyn Fn(Row, Row, Half) -> Option<DropLine>>,
+    /// A drop of the first row on the upper or lower half of the second.
+    /// True when the order changed.
+    pub(crate) drop: Box<dyn Fn(Row, Row, Half) -> bool>,
 }
 
 /// One row as the automation interface reports it.
@@ -131,6 +154,8 @@ struct Inner {
     /// True while the sidebar changes the selection itself: the selection
     /// signal then calls no action.
     quiet: Cell<bool>,
+    /// The state of a drag ([`dnd`]).
+    drag: dnd::Drag,
     actions: Actions,
 }
 
@@ -147,6 +172,7 @@ impl Sidebar {
             .css_classes(["navigation-sidebar"])
             .build();
         let scrolled = gtk::ScrolledWindow::builder()
+            .name(LIST_NAME)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .vscrollbar_policy(gtk::PolicyType::External)
             .vexpand(true)
@@ -193,9 +219,11 @@ impl Sidebar {
             order,
             selected: Cell::new(None),
             quiet: Cell::new(false),
+            drag: dnd::Drag::default(),
             actions,
         }));
         sidebar.connect_signals(&new_project);
+        sidebar.add_drop_target();
         install_css(&sidebar.0.root);
         sidebar
     }
@@ -361,6 +389,7 @@ impl Sidebar {
             .name(row_name(row))
             .child(&content)
             .build();
+        self.add_drag_source(&widget, row);
         match row {
             Row::Project(id) => {
                 widget.set_selectable(false);

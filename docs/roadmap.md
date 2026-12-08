@@ -185,7 +185,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
    Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q; the
    foreground-program check in `sat-term`; the confirmation dialogs for
    closing a shell and the window.
-4. **hard** Drag and drop: reorder of shells and projects, drop
+4. (done) **hard** Drag and drop: reorder of shells and projects, drop
    indicator, autoscroll; a seam that the drop handler and an automation
    method share; XTest tests of the real gesture (x11rb, ADR 0004 check),
    paced by frames, not sleeps.
@@ -352,15 +352,16 @@ needs attention (bell or notification; stays until the tab is shown).
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits.
-- Tests: real key events (XTest) to test the window key controller on its
-  own (the shell keys are tested through `SendKeys`).
 - Closing a shell: a shell replaced with `exec prog` shows no foreground
   program, so sat closes it without asking.
 - pty-process sets close-on-exec on the PTY master after `openpt`, not in
   one step; a fork in another thread in between would keep the master
   open (sat spawns only from the main thread).
-- Sidebar: arrow keys on a shell row and Tab to the "+" button are not
-  tested (needs XTest, feature 4, or an owner check).
+- Sidebar: no key moves the focus from a terminal into the sidebar (now
+  a click on a project row); no keyboard way to move a project.
+- Sidebar: the wheel quirk of the M2 survey (GTK sets the scroll position
+  back for 1-3 s after wheel events; autoscroll then does not move);
+  cause not known.
 - The shell inherits sat's environment as is (including `GDK_*` and
   `GSK_*` when they are set); decide whether to remove toolkit variables.
 - Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the

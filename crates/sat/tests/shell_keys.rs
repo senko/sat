@@ -12,7 +12,10 @@
 mod support;
 
 use gtk::{gio, glib::prelude::*};
-use support::{CLEAR, SHELL, STATE_FILE, Sat, WAIT};
+use support::{
+    CLEAR, SHELL, STATE_FILE, Sat, WAIT,
+    xtest::{self, Xtest},
+};
 
 const NEW: &str = "<Control><Shift>t";
 const CLOSE: &str = "<Control><Shift>w";
@@ -256,28 +259,52 @@ fn close_button_closes_a_shell() {
 /// Closed and ended shells free their terminal, view and PTY session,
 /// and sat's file descriptors return to their number before (ADR 0014
 /// addendum "Lifetimes"). Every way a shell goes: the close button, the
-/// key, `CloseShell`, the dialog with a program running, `exit`, and the
-/// last shell (which has the focus and no next shell to give it to) by
-/// `exit` and by the key.
+/// key, `CloseShell`, the dialog with a program running, `exit`, a shell
+/// that was dragged in the sidebar (a real drag: the drag source, the drag
+/// icon and the drop must not keep it), and the last shell (which has the
+/// focus and no next shell to give it to) by `exit` and by the key.
 #[test]
 fn closed_and_ended_shells_free_their_terminals() {
     let sat = Sat::start("free-closed");
     assert_eq!(sat.live_objects(), (1, 1, 1));
     let one = sat.open_fds();
-    let ids: Vec<u64> = (0..6).map(|_| sat.new_shell(1)).collect();
+    let ids: Vec<u64> = (0..7).map(|_| sat.new_shell(1)).collect();
     for &id in &ids {
         sat.expect_text(id, "$", WAIT);
     }
-    assert_eq!(sat.live_objects(), (7, 7, 7));
-    let seven = sat.open_fds();
+    assert_eq!(sat.live_objects(), (8, 8, 8));
+    let eight = sat.open_fds();
     assert!(
-        seven > one && (seven - one).is_multiple_of(6),
-        "{one} -> {seven} fds"
+        eight > one && (eight - one).is_multiple_of(7),
+        "{one} -> {eight} fds"
     );
-    let per_shell = (seven - one) / 6;
-    let &[button, key, method, program, exit_a, exit_b] = ids.as_slice() else {
-        unreachable!("six shells");
+    let per_shell = (eight - one) / 7;
+    let &[button, key, method, program, exit_a, exit_b, dragged] = ids.as_slice() else {
+        unreachable!("seven shells");
     };
+    // The dragged shell (visible, the last one) goes to the first place
+    // with a real drag, then closes.
+    {
+        let x = Xtest::connect(&sat);
+        let from = sat.widget_bounds(&format!("shell-{dragged}")).at(0.33, 0.5);
+        x.drag(from, sat.widget_bounds("shell-1").upper());
+        sat.wait_for("the drop line", Sat::drag_state, |s| {
+            s.line == "shell-1" && s.half == "above"
+        });
+        sat.wait_frames(1);
+        x.release(xtest::LEFT);
+        sat.wait_for(
+            "the drop",
+            |sat| sat.projects()[0].shells.clone(),
+            |s| s.first() == Some(&dragged),
+        );
+        sat.wait_for("the end of the drag", Sat::drag_state, |s| {
+            s.dragged.is_empty()
+        });
+    }
+    assert_eq!(sat.visible_shell(), (dragged, true));
+    sat.close_shell(dragged);
+    wait_gone(&sat, dragged);
     sat.activate_widget(&format!("close-shell-{button}"));
     wait_gone(&sat, button);
     sat.show_shell(key);

@@ -95,8 +95,10 @@ holds malformed inputs; each feature that reads such input adds cases.
 `crates/sat/tests/gui.rs`, with the harness in
 `crates/sat/tests/support/mod.rs`. Helpers that several test binaries
 use (`WAIT`, `SHELL`, `CLEAR`, `Sat::start_at_prompt`, `Sat::show`,
-`Sat::start_cat`, `Sat::wait_for`, `settle`, `expect_tput`,
-`golden::pixel`) live in the support module; add new shared helpers there, not in one test file. The
+`Sat::start_cat`, `Sat::wait_for`, `Sat::wait_frames`,
+`Sat::widget_bounds`, `settle`, `expect_tput`, `golden::pixel`, and real
+input with `xtest::Xtest`) live in the support module; add new shared
+helpers there, not in one test file. The
 sat-term tests share `crates/sat-term/tests/common/mod.rs` (integration
 tests) and `crates/sat-term/src/testutil.rs` (unit tests). Each test starts its own `Xvfb`
 (`-displayfd`), its own `dbus-daemon` (session policy, see below), and sat with
@@ -104,8 +106,9 @@ tests) and `crates/sat-term/src/testutil.rs` (unit tests). Each test starts its 
 directories, `GDK_BACKEND=x11`, `GSK_RENDERER=cairo`,
 `GSETTINGS_BACKEND=memory`, `SHELL=/bin/bash`). A guard stops the three
 processes by PID when the test ends, also on a panic. Waits use the
-server-side `WaitForText`, pipes with a deadline, and a pidfd for process
-exit; no sleeps. The tests need `Xvfb` and `dbus-daemon`.
+server-side `WaitForText`, pipes with a deadline, a pidfd for process
+exit, and the server-side `WaitFrames` (frames of sat's window); no
+sleeps. The tests need `Xvfb` and `dbus-daemon`.
 
 sat opens no shell at start (ground rules, M2). `Sat::start` and the
 other `start*` helpers open one shell with `NewShell` in the first project
@@ -164,8 +167,8 @@ first run, restored projects in order without shells, a project directory
 that is gone (the shell starts in `$HOME`), a damaged state file (kept as
 `state.json.bad`), and hostile arguments. State without a D-Bus signal
 (layout, the end of a shell) is polled with `Sat::wait_for` (every 20 ms,
-with the usual deadline). Real pointer and wheel input (XTest) comes with
-drag and drop (M2 feature 4).
+with the usual deadline). Real pointer, wheel and key input: see "Real
+input (XTest) and drag and drop" below.
 
 ## Shell key and dialog tests
 
@@ -180,20 +183,76 @@ dialog with and without shells and with the window key (`Quit` quits
 without a dialog), that the window keys do not reach `cat -vT` while
 plain Ctrl+Q and PageUp do, wrap-around switching, the move rules, and
 hostile arguments (unknown shells, responses, non-window keys for ID 0).
-The harness has no real key events yet, so the key controller of the
-window is not tested by itself. A program started with `exec` shares the
+The key controller of the window by itself (with the focus in the
+sidebar) is tested with real key events in `tests/sidebar_input.rs`. A
+program started with `exec` shares the
 shell's process group and shows no foreground job; use a plain command in
 tests. Wait until `sleep` has the process (`start_sleep`): right after the
 fork the job is a copy of `bash`.
 
 Leak check: `closed_and_ended_shells_free_their_terminals` closes and ends
 shells in every way (close button, key, `CloseShell`, the dialog, `exit`,
-and the last shell, which has the focus) and waits until `LiveObjects`
+a shell moved with a real drag, and the last shell, which has the focus)
+and waits until `LiveObjects`
 (terminals, views, sessions) and the number of open file descriptors of
 sat (`Sat::open_fds`, `/proc/PID/fd`) are back at the values for the
 remaining shells. A shell has two file descriptors in sat (the PTY master
 and the pidfd of the child watch). Add a case to it when a new way to
 close or replace a shell comes (ADR 0014 addendum "Lifetimes").
+
+## Real input (XTest) and drag and drop
+
+`crates/sat/tests/dnd.rs` and `crates/sat/tests/sidebar_input.rs`
+([ADR 0015](adr/0015-drag-and-drop.md)) send real pointer and key events
+with the X extension XTEST, so that GTK's own event handling runs: drags
+(a shell to the first and the last place, both directions, onto its
+project's header; a project with its shells; a refused drop of a shell on
+another project: no line, no change; autoscroll near both edges of a list
+of 40 projects, its stop in the middle and when the drag leaves the
+list), a click on a shell row, arrow keys and Return in the list, Tab to
+a project's "+" button and Space on it, Ctrl+PgDn with the focus in the
+sidebar (only the window's key controller can take it) and from a
+terminal view, and the wheel on the sidebar. `DropRow` checks the drop
+rules on edge cases without a pointer, and several drops in one frame.
+
+The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
+
+- `Xtest::connect(&sat)` connects to the Unix socket of the test's own
+  Xvfb (never `DISPLAY`, no authorization data) and finds sat's window by
+  `_NET_WM_PID`. Positions are window surface coordinates from
+  `Sat::widget_bounds(name)` (`WidgetBounds`); `Bounds::at`, `upper` and
+  `lower` pick a point in a widget.
+- `move_to`, `press`, `release`, `click`, `wheel` (buttons 4 and 5),
+  `key(modifiers, keysym)` (keycodes from the server's keyboard map; the
+  pointer must be over the window, because the X focus follows it), and
+  `drag(from, to)`, which leaves the button down.
+
+Pacing rules (no fixed pauses):
+
+- Each XTEST event is followed by an X round trip and `WaitFrames(1)`:
+  sat's next frame delivers the input that GDK has read, so sat has
+  handled the event when the call returns.
+- Anything that comes later is waited for with `Sat::wait_for`:
+  `DragState` (dragged row, row under the pointer, drop line), the model
+  order (`Projects`), the scroll position (`SidebarScroll`; "stopped" is
+  the same value over 5 frames), `FocusedWidget`, `VisibleShell`.
+- `Sat::widget_bounds` waits two frames before it reads the bounds: a new
+  row or a reorder is laid out in the next frame, and a row that was just
+  added has no bounds before it.
+- Before a release, wait for the expected `DragState` and one more frame,
+  so that the drop target's answer to the last motion reaches the drag
+  source.
+- Wheel events and autoscroll do not go into the same run of sat: for 1-3
+  s after wheel events GTK sets the sidebar's scroll position back each
+  frame (M2 survey, section 2).
+- When a future case has no state to wait for, a fixed pause is allowed
+  only with a comment that says why, and an entry here.
+
+The XTest tests run in parallel with each other (each has its own Xvfb).
+Not testable with XTEST: touchpad scrolling (no smooth-scroll events), the
+Wayland drag path, and Escape to cancel a drag (an XTest Escape during a
+drag did not end it within 30 s in the review of M2 feature 4; cause not
+known). These are owner checks.
 
 ## Scroll tests
 
@@ -332,6 +391,13 @@ the list below, the run counts as green. Any other failure is a real
 failure until shown otherwise.
 
 Known flaky tests: none yet.
+
+Watched (not on the list): `dnd.rs`
+`a_shell_moves_within_its_project_with_a_real_drag` timed out once in a
+`wait_for` (1 of 14 runs in the review of M2 feature 4, the first run
+after a build); the message was not kept. Not reproduced in 15 more runs,
+5 of them next to a second test process. If it fails again, keep the
+whole output.
 
 ## Review worktree
 
