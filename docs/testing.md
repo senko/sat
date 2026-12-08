@@ -196,6 +196,27 @@ explicit environment. The tests need `bash`, `sh` and `tput` (ncurses) on
 sleeps), ends with exit, EOF and reap, and checks that the process is
 gone.
 
+## Throughput test
+
+`crates/sat/tests/throughput.rs` checks works item 12 (throughput and
+latency, limits in docs/ground-rules.md). It is `#[ignore]`: it needs a
+quiet machine and a release build, so `just check` does not run it, and it
+must run alone:
+
+    cargo test --release -p sat --test throughput -- --ignored --nocapture --test-threads=1
+
+It writes the deterministic 100 MB corpus (same generator, seed and line
+mix as the survey's; `support/corpus.rs`) to `tmp/` under a file name with
+the generator version, and reuses a file of the right size. In a 200x60
+view with the default test font (DejaVu Sans Mono 11, on a 2560x1440
+virtual screen, `Sat::start_on_screen`), `cat corpus` must finish in
+3.0 s of shell time with no gap between two draws over 150 ms
+(`FrameStats`, ADR 0009; the draw after the last output is not measured).
+In a second case Ctrl+C during a flood must bring the shell's next output
+into the terminal within 0.5 s. Works item 12 makes the Ctrl+C limit an
+owner check on the desktop; this case is an extra check under Xvfb. The
+test prints its numbers.
+
 ## Flaky tests
 
 A test that fails: run it alone up to 3 times. If it passes and it is in

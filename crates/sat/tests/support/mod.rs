@@ -15,6 +15,7 @@
 //! (see [`FONT_FILES`]), with the font cache in the test's directory.
 //! Golden screenshots are compared in [`golden`].
 
+pub(crate) mod corpus;
 pub(crate) mod golden;
 
 use std::{
@@ -51,6 +52,10 @@ const READY_LINE: &str = "sat-automation-ready";
 /// Pixels that the window default size has more than the window size that
 /// `WindowSize` reports (the window frame, one value for both axes).
 const WINDOW_SHADOW: i32 = 10;
+
+/// The size and depth of the virtual screen ([`Sat::start_on_screen`]
+/// changes it).
+pub(crate) const SCREEN: &str = "1920x1080x24";
 
 /// How long Xvfb, dbus-daemon and sat may take to start.
 pub(crate) const START_DEADLINE: Duration = Duration::from_secs(60);
@@ -251,14 +256,14 @@ fn wait_line(rx: &mpsc::Receiver<String>, what: &str, accept: impl Fn(&str) -> b
     }
 }
 
-fn start_xvfb() -> (Proc, String) {
+fn start_xvfb(screen: &str) -> (Proc, String) {
     let mut child = Command::new("Xvfb")
         .args([
             "-displayfd",
             "1",
             "-screen",
             "0",
-            "1920x1080x24",
+            screen,
             "-nolisten",
             "tcp",
         ])
@@ -379,7 +384,19 @@ impl Sat {
     /// instead of [`TEST_CONFIG`] (the text is written as it is; it does
     /// not get the font lines).
     pub(crate) fn start_with_config(name: &str, extra_env: &[(&str, &str)], config: &str) -> Self {
-        let (sat, ready) = Self::start_inner(name, true, extra_env, config);
+        Self::start_on_screen(name, extra_env, config, SCREEN)
+    }
+
+    /// Like [`Sat::start_with_config`], on a virtual screen of the size
+    /// `screen` (`WIDTHxHEIGHTxDEPTH`, as [`SCREEN`]), for views that do not
+    /// fit on the default one.
+    pub(crate) fn start_on_screen(
+        name: &str,
+        extra_env: &[(&str, &str)],
+        config: &str,
+        screen: &str,
+    ) -> Self {
+        let (sat, ready) = Self::start_inner(name, true, extra_env, config, screen);
         let rx = ready.expect("automation mode reads stdout");
         wait_line(&rx, READY_LINE, |l| l == READY_LINE);
         sat
@@ -388,7 +405,7 @@ impl Sat {
     /// Starts sat without `--automation`. The caller must stop it by
     /// dropping the value.
     pub(crate) fn start_plain(name: &str) -> Self {
-        Self::start_inner(name, false, &[], TEST_CONFIG).0
+        Self::start_inner(name, false, &[], TEST_CONFIG, SCREEN).0
     }
 
     fn start_inner(
@@ -396,6 +413,7 @@ impl Sat {
         automation: bool,
         extra_env: &[(&str, &str)],
         config: &str,
+        screen: &str,
     ) -> (Self, Option<mpsc::Receiver<String>>) {
         let dir = fresh_dir(name);
         let runtime = runtime_dir(&dir);
@@ -408,7 +426,7 @@ impl Sat {
         std::fs::create_dir_all(&runtime).expect("create the runtime directory");
         std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700))
             .expect("set the mode of the runtime directory");
-        let (xvfb, display) = start_xvfb();
+        let (xvfb, display) = start_xvfb(screen);
         let (bus, address) = start_bus(&runtime);
         let client = gio::DBusConnection::for_address_sync(
             &address,
@@ -618,6 +636,17 @@ impl Sat {
         reply
             .get::<(u32, u32, u32, u32)>()
             .expect("ViewGeometry replies (uuuu)")
+    }
+
+    /// `FrameStats(id, reset)`: the draws of the view and the longest gap
+    /// between two of them, since the last reset. With `reset`, the counting
+    /// starts again after the call.
+    pub(crate) fn frame_stats(&self, id: u64, reset: bool) -> (u64, Duration) {
+        let reply = self
+            .call("FrameStats", Some(&(id, reset).to_variant()), CALL_TIMEOUT)
+            .expect("FrameStats");
+        let (frames, micros) = reply.get::<(u64, u64)>().expect("FrameStats replies (tt)");
+        (frames, Duration::from_micros(micros))
     }
 
     /// `FontSize(id)`: the font size in points.

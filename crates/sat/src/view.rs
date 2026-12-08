@@ -41,7 +41,10 @@
 
 mod pointer;
 
-use std::path::Path;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context as _, anyhow};
 use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
@@ -143,6 +146,8 @@ mod imp {
         /// The start of the clock that times the clicks of the selection
         /// gesture (set at the first press).
         pub(super) epoch: OnceCell<Instant>,
+        /// Draw times for the automation interface's `FrameStats`.
+        pub(super) frames: Cell<super::FrameStats>,
     }
 
     #[glib::object_subclass]
@@ -223,6 +228,7 @@ mod imp {
             let Some(terminal) = self.terminal.get() else {
                 return;
             };
+            self.frames.set(self.frames.get().record(start));
             let Ok(mut renderer) = self.renderer.try_borrow_mut() else {
                 return;
             };
@@ -272,6 +278,45 @@ mod imp {
             }
             font
         }
+    }
+}
+
+/// Counts the draws of a view and the longest gap between two of them
+/// (the automation interface's `FrameStats`). One timestamp per draw; no
+/// frame is requested for it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FrameStats {
+    /// The draws since the reset.
+    frames: u64,
+    /// The time of the last draw, or of the reset.
+    last: Instant,
+    /// The longest gap so far; the first gap starts at the reset.
+    longest: Duration,
+}
+
+impl FrameStats {
+    /// Stats that count from `now`.
+    pub(crate) fn reset(now: Instant) -> Self {
+        Self {
+            frames: 0,
+            last: now,
+            longest: Duration::ZERO,
+        }
+    }
+
+    /// The stats after a draw at `now`.
+    fn record(self, now: Instant) -> Self {
+        Self {
+            frames: self.frames.saturating_add(1),
+            last: now,
+            longest: self.longest.max(now.saturating_duration_since(self.last)),
+        }
+    }
+}
+
+impl Default for FrameStats {
+    fn default() -> Self {
+        Self::reset(Instant::now())
     }
 }
 
@@ -558,6 +603,19 @@ impl TerminalView {
         imp.size_pt.set(Some(size));
         self.queue_resize();
         self.queue_draw();
+    }
+
+    /// The number of draws and the longest gap between two draws (in
+    /// microseconds) since the last reset or the start; with `reset`, the
+    /// counting starts again. For the automation interface.
+    pub(crate) fn frame_stats(&self, reset: bool) -> (u64, u64) {
+        let imp = self.imp();
+        let stats = imp.frames.get();
+        if reset {
+            imp.frames.set(FrameStats::reset(Instant::now()));
+        }
+        let micros = u64::try_from(stats.longest.as_micros()).unwrap_or(u64::MAX);
+        (stats.frames, micros)
     }
 
     /// The font size in points. For the automation interface.

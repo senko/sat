@@ -260,6 +260,31 @@ fn random_streams_do_not_panic() {
                     .read_frame(&mut frame, |_, dirty| dirty)
                     .unwrap_or_else(|e| panic!("seed {seed}: read_frame: {e}"));
             }
+            // Select now and then (positions inside and outside the grid,
+            // set by seed and chunk), so that the check that runs after each
+            // feed sees random output. The selection stays over later chunks.
+            if i % 5 == 2 {
+                let n = seed * 31 + i as u64;
+                let at = |k: u64| Pointer {
+                    // From -40 px to 760 px by 8 px; the 80 x 24 grid is
+                    // 640 x 384 px at 8 x 16 px cells, or smaller after a resize.
+                    x: ((n * k) % 101) as f64 * 8.0 - 40.0,
+                    y: ((n * (k + 3)) % 61) as f64 * 16.0 - 48.0,
+                };
+                let time = Duration::from_millis(n * 1000);
+                screen
+                    .selection_press(at(7), time)
+                    .unwrap_or_else(|e| panic!("seed {seed}: press: {e}"));
+                screen
+                    .selection_drag(at(11))
+                    .unwrap_or_else(|e| panic!("seed {seed}: drag: {e}"));
+                screen
+                    .selection_release(at(13))
+                    .unwrap_or_else(|e| panic!("seed {seed}: release: {e}"));
+                screen
+                    .selected_text()
+                    .unwrap_or_else(|e| panic!("seed {seed}: selected_text: {e}"));
+            }
             // Change the size now and then, as a window does.
             if i % 16 == 7 {
                 let cols = 1 + (seed as u16 * 7 + i as u16) % 200;
@@ -270,6 +295,9 @@ fn random_streams_do_not_panic() {
         screen
             .plain_text()
             .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+        screen
+            .selected_text()
+            .unwrap_or_else(|e| panic!("seed {seed}: selected_text: {e}"));
     }
 }
 

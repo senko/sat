@@ -107,6 +107,12 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="out" name="width" type="u"/>
       <arg direction="out" name="height" type="u"/>
     </method>
+    <method name="FrameStats">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="reset" type="b"/>
+      <arg direction="out" name="frames" type="t"/>
+      <arg direction="out" name="longest_gap_us" type="t"/>
+    </method>
     <method name="FontSize">
       <arg direction="in" name="id" type="t"/>
       <arg direction="out" name="points" type="d"/>
@@ -311,6 +317,7 @@ fn handle_call(
         "ClipboardText" | "SetClipboardText" => {
             clipboard_call(target, method, params, invocation);
         }
+        "FrameStats" => frame_stats(target, params, invocation),
         "GridSize" | "ViewGeometry" | "FontSize" => view_info(target, method, params, invocation),
         "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
         "Quit" => {
@@ -517,6 +524,19 @@ fn set_size(
         "org.freedesktop.DBus.Error.InvalidArgs",
         "wrong arguments for this method",
     );
+}
+
+/// `FrameStats(id, reset)`.
+fn frame_stats(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    match params.get::<(u64, bool)>() {
+        Some((id, reset)) => with_view(target, id, invocation, |view, invocation| {
+            invocation.return_value(Some(&view.frame_stats(reset).to_variant()));
+        }),
+        None => invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "wrong arguments for this method",
+        ),
+    }
 }
 
 /// `SetFocus(id, focused)`.

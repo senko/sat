@@ -80,8 +80,9 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 9. (done) Font size keys.
 10. (done) `just install`: the release binary in `~/.local/bin` and a desktop
     file, so that the owner starts sat from GNOME, not from `cargo`.
-11. Exit test (including the throughput measurement and the random-stream
-    test), maintenance pass.
+11. (in progress) Exit test (including the throughput measurement and the
+    random-stream test), maintenance pass. Done: selection clearing (owner
+    decision), the throughput test.
 
 ### Works list (confirmed by the owner, 2026-12-08)
 

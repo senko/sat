@@ -117,3 +117,13 @@ Both exist only with `--automation`, like the other methods.
 - `FontSize(t id) -> d`: the font size of the terminal's view in points.
 - `SendKeys` sends the font size keys through `input::intercept` like
   the keyboard. Keypad keyvals are sent as with Num lock on (no Shift).
+
+## Addendum: frame statistics (2026-12-08)
+
+- `FrameStats(t id, b reset) -> (t, t)`: the number of draws of the
+  terminal's view and the longest gap between two consecutive draws in
+  microseconds, since the last reset (or the start). The first gap starts
+  at the reset. With `reset` true, the counting starts again after the
+  reply (the reply still has the old values). The view stamps each draw in
+  its snapshot (one `Instant`); nothing requests a frame. Used by the
+  throughput test (`crates/sat/tests/throughput.rs`).

@@ -3,7 +3,34 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M1, selection clearing
+## 2026-12-08: M1 exit test, part 1: throughput test
+
+- `FrameStats` in the automation interface: draws of a view and the
+  longest gap between two draws since a reset (ADR 0009 addendum). The
+  view stamps each draw; it requests no frames.
+- `crates/sat/tests/throughput.rs` (works item 12; ignored by default,
+  release build, run alone, docs/testing.md): `cat` of the survey's 100 MB
+  corpus (same generator, now in the test support code) in a 200x60 view
+  with the default test font (DejaVu Sans Mono 11; the harness can now
+  start a larger virtual screen, so that the grid fits). Second case:
+  Ctrl+C during a flood of 10 corpus copies.
+- First run under Xvfb (software rendering): 1.33 s total, 80 frames,
+  longest gap 18 ms; Ctrl+C to the next output 0.8 ms (the kernel drops
+  the pending PTY output on Ctrl+C). Limits: 3.0 s, 150 ms, 0.5 s.
+- The implementer first used font size 8 so that the grid fit the
+  1920x1080 virtual screen (0.96 s). Changed to the default size: smaller
+  glyphs make painting cheaper than in daily use.
+- The random-stream test (works item 14) now also makes selections, so
+  that the per-write selection check gets random output.
+- Review (clean context): one clippy error (fixed); its run gave 1.15 s,
+  23 ms and 0.67 ms. It confirmed that the ported corpus generator gives
+  the same 100,000,251 bytes as the spike's. Docs now say that the Ctrl+C
+  time ends when the output is in the terminal model (the draw follows
+  within a frame), and that the draw after the last output is not in the
+  gap.
+- Coverage map of the works list (read-only review): gaps in items 1, 2,
+  3, 8, 9 and 15; tests for them come next.
+
 
 - Owner decision after trying sat: the selection clears when the user
   types (keys that send bytes, input-method text, pastes) and when output

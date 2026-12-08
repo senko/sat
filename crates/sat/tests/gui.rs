@@ -8,7 +8,7 @@
 )]
 mod support;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gtk::{gio, glib::prelude::*};
 use support::Sat;
@@ -122,6 +122,43 @@ fn wrong_arguments_are_a_dbus_error() {
         .call("ScreenText", Some(&("one",).to_variant()), WAIT)
         .expect_err("a string is not an ID");
     assert!(gio::DBusError::is_remote_error(&err), "{err}");
+}
+
+#[test]
+fn frame_stats_count_draws_and_reset() {
+    let sat = Sat::start("frames");
+    sat.expect_text(SHELL, "$", WAIT);
+    let (frames, _) = sat.frame_stats(SHELL, true);
+    assert!(frames > 0, "the view drew the prompt");
+    sat.send_text(SHELL, "echo frame-$((1+1))\n");
+    sat.expect_text(SHELL, "frame-2", WAIT);
+    let deadline = Instant::now() + WAIT;
+    while sat.frame_stats(SHELL, false).0 == 0 {
+        assert!(Instant::now() < deadline, "no draw after output");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Hostile arguments: an error, no panic.
+    for (params, remote) in [
+        (
+            (99u64, true).to_variant(),
+            "net.senko.Sat.Error.UnknownShell",
+        ),
+        (("one", true).to_variant(), ""),
+        ((SHELL, 1u32).to_variant(), ""),
+        (
+            (u64::MAX, false).to_variant(),
+            "net.senko.Sat.Error.UnknownShell",
+        ),
+    ] {
+        let err = sat
+            .call("FrameStats", Some(&params), WAIT)
+            .expect_err("bad arguments");
+        assert!(gio::DBusError::is_remote_error(&err), "{err}");
+        if !remote.is_empty() {
+            assert_eq!(gio::DBusError::remote_error(&err).as_deref(), Some(remote));
+        }
+    }
+    assert_eq!(sat.shells().len(), 1);
 }
 
 #[test]
