@@ -26,9 +26,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use support::{Sat, corpus};
-
-const SHELL: u64 = 1;
+use support::{SHELL, Sat, corpus};
 
 /// The grid of the test.
 const GRID: (u32, u32) = (200, 60);

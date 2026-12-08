@@ -11,31 +11,8 @@
 )]
 mod support;
 
-use std::time::Duration;
-
 use gtk::{gio, glib::prelude::*};
-use support::{Sat, golden};
-
-/// Time that the shell may take to show something.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
-
-/// Clears the screen; the cursor goes home and stays visible.
-const CLEAR: &str = "\x1b[2J\x1b[H";
-
-/// Starts sat with `cat -v` in non-canonical mode, without echo and
-/// without CR to NL translation and without signals.
-fn start_cat(name: &str) -> Sat {
-    let sat = Sat::start(name);
-    sat.expect_text(SHELL, "$", WAIT);
-    sat.send_text(
-        SHELL,
-        "stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n",
-    );
-    sat.expect_text(SHELL, "ready-42", WAIT);
-    sat
-}
+use support::{CLEAR_KEEP_CURSOR as CLEAR, SHELL, Sat, WAIT, golden};
 
 /// Sends `keys` between two bars and checks that `expected` (as `cat -v`
 /// prints it) arrives between them.
@@ -51,7 +28,7 @@ fn check(sat: &Sat, keys: &[&str], expected: &str) {
 
 #[test]
 fn printable_keys_and_modifiers() {
-    let sat = start_cat("k-printable");
+    let sat = Sat::start_cat("k-printable");
     check(&sat, &["a", "b", "1", "space", "z"], "ab1 z");
     check(&sat, &["<Shift>a"], "A");
     check(&sat, &["<Shift>1"], "!");
@@ -71,7 +48,7 @@ fn printable_keys_and_modifiers() {
 /// them). One sat runs all the rows; the test reports every row that
 /// differs, not only the first.
 fn check_table(name: &str, rows: &[(&[&str], &str)]) {
-    let sat = start_cat(name);
+    let sat = Sat::start_cat(name);
     let mut wrong = Vec::new();
     for (keys, expected) in rows {
         sat.feed_output(SHELL, CLEAR.as_bytes());
@@ -164,7 +141,7 @@ fn all_function_keys() {
 
 #[test]
 fn navigation_and_function_keys() {
-    let sat = start_cat("k-nav");
+    let sat = Sat::start_cat("k-nav");
     check(&sat, &["Up"], "^[[A");
     check(&sat, &["Down", "Right", "Left"], "^[[B^[[C^[[D");
     check(&sat, &["<Control>Left"], "^[[1;5D");
@@ -180,7 +157,7 @@ fn navigation_and_function_keys() {
 
 #[test]
 fn arrows_in_application_cursor_mode() {
-    let sat = start_cat("k-app");
+    let sat = Sat::start_cat("k-app");
     sat.feed_output(SHELL, b"\x1b[?1h");
     check(&sat, &["Up", "Down"], "^[OA^[OB");
     check(&sat, &["Home"], "^[OH");
@@ -190,7 +167,7 @@ fn arrows_in_application_cursor_mode() {
 
 #[test]
 fn kitty_protocol_changes_escape() {
-    let sat = start_cat("k-kitty");
+    let sat = Sat::start_cat("k-kitty");
     sat.feed_output(SHELL, b"\x1b[>1u");
     check(&sat, &["Escape"], "^[[27u");
     check(&sat, &["<Control>c"], "^[[99;5u");
@@ -201,7 +178,7 @@ fn kitty_protocol_changes_escape() {
 
 #[test]
 fn kitty_release_events_are_sent_only_when_asked() {
-    let sat = start_cat("k-kitty-rel");
+    let sat = Sat::start_cat("k-kitty-rel");
     sat.feed_output(SHELL, b"\x1b[>3u");
     // No bar delimiters: with the flag, the bar key reports its release.
     sat.feed_output(SHELL, CLEAR.as_bytes());
@@ -213,7 +190,7 @@ fn kitty_release_events_are_sent_only_when_asked() {
 
 #[test]
 fn kitty_report_all_keys_includes_the_modifier_of_a_modifier_key() {
-    let sat = start_cat("k-kitty-mod");
+    let sat = Sat::start_cat("k-kitty-mod");
     // Flags 1 + 8: disambiguate, and report all keys as escape codes.
     sat.feed_output(SHELL, b"\x1b[>9u");
     sat.feed_output(SHELL, CLEAR.as_bytes());
@@ -287,7 +264,7 @@ fn typing_through_the_keys_runs_a_command() {
 
 #[test]
 fn focus_reports_follow_the_focus() {
-    let sat = start_cat("k-focus");
+    let sat = Sat::start_cat("k-focus");
     sat.feed_output(SHELL, b"\x1b[?1004h");
     sat.set_focus(SHELL, false);
     sat.expect_text(SHELL, "^[[O", WAIT);

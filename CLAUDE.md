@@ -21,7 +21,8 @@ Before you start work, read:
 ## Commands
 
 - `just check`: dependencies, format check, clippy (warnings are errors),
-  cargo-deny, all tests. Must pass before every commit. The tests run last
+  cargo-deny, the desktop file check, all tests. Must pass before every
+  commit. The tests run last
   and with `--no-fail-fast`.
 - `just fmt`, `just lint`, `just test`, `just deny`: the individual steps.
 - `just run`: build the release binary and run it directly (not through

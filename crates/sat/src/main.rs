@@ -1,11 +1,10 @@
 //! sat: a GNOME terminal with tabs grouped in projects, built on
 //! libghostty-vt.
 //!
-//! For now the window shows the layout (a resizable sidebar placeholder
-//! and the terminal pane) and runs one shell session in a
-//! [`view::TerminalView`] that takes keyboard input. With `--automation`, sat exports the D-Bus
-//! automation interface. docs/architecture.md describes the planned
-//! structure.
+//! The window has a resizable sidebar placeholder and the terminal pane,
+//! which runs one shell in a [`view::TerminalView`]. With `--automation`,
+//! sat exports the D-Bus automation interface. docs/architecture.md
+//! describes the structure.
 
 mod automation;
 mod clipboard;
@@ -145,8 +144,7 @@ fn activate(app: &adw::Application, automation: bool) {
 /// Sets the default size of the window to what fits the sidebar (at its
 /// initial width) and the terminal view at its natural size
 /// ([`view::DEFAULT_GRID`]), plus the header bar and the window frame.
-/// The user's resizing, and the saved size of a later milestone, replace
-/// it.
+/// The user's resizing replaces it.
 fn set_default_size(
     window: &adw::ApplicationWindow,
     paned: &gtk::Paned,

@@ -938,3 +938,103 @@ fn name_has_owner(client: &gio::DBusConnection, name: &str) -> bool {
         .and_then(|v| v.get::<(bool,)>())
         .is_some_and(|(owned,)| owned)
 }
+
+// Helpers that several test binaries repeated.
+
+/// Time that the shell or a resize may take. A failing test waits this
+/// long; a passing one does not.
+pub(crate) const WAIT: Duration = Duration::from_secs(30);
+
+/// The ID of the first shell (M1 has one).
+pub(crate) const SHELL: u64 = 1;
+
+/// Hides the cursor, clears the screen and homes the cursor.
+pub(crate) const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
+
+/// Clears the screen and homes the cursor; the cursor stays visible.
+pub(crate) const CLEAR_KEEP_CURSOR: &str = "\x1b[2J\x1b[H";
+
+/// Cell width, cell height, view width and view height in device pixels
+/// (`ViewGeometry`).
+pub(crate) type Geometry = (u32, u32, u32, u32);
+
+/// The grid that fits into the view: `floor(size / cell)`, at least 1,
+/// at most 1000 x 500.
+pub(crate) fn expected_grid(g: Geometry) -> (u16, u16) {
+    let (cw, ch, w, h) = g;
+    let fit = |px: u32, cell: u32, max: u32| (px / cell.max(1)).clamp(1, max) as u16;
+    (fit(w, cw, 1000), fit(h, ch, 500))
+}
+
+/// Waits until `want` holds and the grid is the one that the view geometry
+/// demands, in two reads in a row (so that no resize is still on its way).
+/// Returns the grid and the geometry.
+pub(crate) fn settle(sat: &Sat, want: impl Fn(&Sat, Geometry) -> bool) -> ((u16, u16), Geometry) {
+    let deadline = Instant::now() + WAIT;
+    let mut last = None;
+    loop {
+        let g = sat.view_geometry(SHELL);
+        let grid = sat.grid_size(SHELL);
+        let now = (grid, g);
+        if want(sat, g) && grid == expected_grid(g) && last == Some(now) {
+            return now;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no settled size within {WAIT:?}: grid {grid:?}, geometry {g:?}, expected grid {:?}\nlog:\n{}",
+            expected_grid(g),
+            sat.log()
+        );
+        last = Some(now);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Asks bash for the size that it sees and waits for the answer. The
+/// needle is built so that the typed command line does not contain it.
+pub(crate) fn expect_tput(sat: &Sat, grid: (u16, u16), tag: &str) {
+    sat.send_text(SHELL, &format!("echo {tag}=$(tput cols)x$(tput lines)\n"));
+    sat.expect_text(SHELL, &format!("{tag}={}x{}", grid.0, grid.1), WAIT);
+}
+
+impl Sat {
+    /// Starts sat and waits for the prompt (so that the shell writes
+    /// nothing more).
+    pub(crate) fn start_at_prompt(name: &str) -> Self {
+        Self::start_at_prompt_with_env(name, &[])
+    }
+
+    /// Like [`Sat::start_at_prompt`], with more environment variables.
+    pub(crate) fn start_at_prompt_with_env(name: &str, extra_env: &[(&str, &str)]) -> Self {
+        let sat = Self::start_with_env(name, extra_env);
+        // The prompt is `user@host:dir$ ` from /etc/bash.bashrc or `$ `.
+        sat.expect_text(SHELL, "$", WAIT);
+        sat
+    }
+
+    /// Clears the screen and shows `content` on it (`FeedOutput`).
+    pub(crate) fn show(&self, content: &str) {
+        self.feed_output(SHELL, format!("{CLEAR}{content}").as_bytes());
+    }
+
+    /// Replaces the shell with `cat -vT` in non-canonical mode, without
+    /// echo, CR to NL translation and signals; `cat -v` prints each byte
+    /// that it gets in a readable form. `prefix` is a command line before
+    /// that. Waits until `cat` runs.
+    pub(crate) fn exec_cat(&self, prefix: &str) {
+        self.send_text(
+            SHELL,
+            &format!(
+                "{prefix}stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n"
+            ),
+        );
+        self.expect_text(SHELL, "ready-42", WAIT);
+    }
+
+    /// Starts sat at the prompt and runs [`Sat::exec_cat`].
+    pub(crate) fn start_cat(name: &str) -> Self {
+        let sat = Self::start_at_prompt(name);
+        sat.exec_cat("");
+        sat
+    }
+}

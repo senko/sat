@@ -13,69 +13,24 @@
 )]
 mod support;
 
-use std::time::{Duration, Instant};
-
-use support::{Sat, golden};
-
-/// Time that the shell or a resize may take. A failing test waits this
-/// long; a passing one does not.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
-
-/// Hides the cursor, clears the screen and homes the cursor.
-const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
+use support::{
+    CLEAR, Geometry, SHELL, Sat, WAIT, expect_tput, expected_grid, golden, settle as settle_with,
+};
 
 /// The initial width of the sidebar (`SIDEBAR_WIDTH` in main.rs).
 const SIDEBAR: i32 = 240;
 
-type Geometry = (u32, u32, u32, u32);
-
-/// The grid that fits into the view: `floor(size / cell)`, at least 1,
-/// at most 1000 × 500.
-fn expected_grid(g: Geometry) -> (u16, u16) {
-    let (cw, ch, w, h) = g;
-    let fit = |px: u32, cell: u32, max: u32| (px / cell.max(1)).clamp(1, max) as u16;
-    (fit(w, cw, 1000), fit(h, ch, 500))
-}
-
-/// Waits until the view geometry satisfies `want` and the grid is the one
-/// that the geometry demands, in two reads in a row (so that no resize is
-/// still on its way). Returns the grid and the geometry.
+/// Waits until the view geometry satisfies `want` and the grid is settled
+/// (see `support::settle`).
 fn settle(sat: &Sat, want: impl Fn(Geometry) -> bool) -> ((u16, u16), Geometry) {
-    let deadline = Instant::now() + WAIT;
-    let mut last = None;
-    loop {
-        let g = sat.view_geometry(SHELL);
-        let grid = sat.grid_size(SHELL);
-        let now = (grid, g);
-        if want(g) && grid == expected_grid(g) && last == Some(now) {
-            return now;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no settled size within {WAIT:?}: grid {grid:?}, geometry {g:?}, expected grid {:?}\nlog:\n{}",
-            expected_grid(g),
-            sat.log()
-        );
-        last = Some(now);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    settle_with(sat, |_, g| want(g))
 }
 
 /// Starts sat and waits for the prompt and the first layout.
 fn start(name: &str) -> (Sat, (u16, u16), Geometry) {
-    let sat = Sat::start(name);
-    sat.expect_text(SHELL, "$", WAIT);
+    let sat = Sat::start_at_prompt(name);
     let (grid, g) = settle(&sat, |g| g.2 > 0 && g.3 > 0);
     (sat, grid, g)
-}
-
-/// Asks bash for the size that it sees and waits for the answer. The
-/// needle is built so that the typed command line does not contain it.
-fn expect_tput(sat: &Sat, grid: (u16, u16), tag: &str) {
-    sat.send_text(SHELL, &format!("echo {tag}=$(tput cols)x$(tput lines)\n"));
-    sat.expect_text(SHELL, &format!("{tag}={}x{}", grid.0, grid.1), WAIT);
 }
 
 #[test]
@@ -161,15 +116,6 @@ fn long_line_reflows_when_narrowed_and_widened() {
     );
 }
 
-#[expect(clippy::many_single_char_names, reason = "pixel geometry")]
-/// RGBA of the pixel (x, y) of an image of width `w`.
-fn pixel(p: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
-    let i = (y * w + x) * 4;
-    let mut out = [0; 4];
-    out.copy_from_slice(p.get(i..i + 4).expect("the pixel is inside the image"));
-    out
-}
-
 #[test]
 fn no_stale_content_after_shrink_and_grow() {
     let (sat, _, _) = start("stale");
@@ -192,12 +138,15 @@ fn no_stale_content_after_shrink_and_grow() {
     let (cw, ch) = (g_big.0 as usize, g_big.1 as usize);
     // Row 0 holds the prompt (bash redraws it after a resize): sample row 3.
     let row3 = ch * 3 + 2;
-    let red = pixel(&px, w, 2, row3);
+    let red = golden::pixel(&px, w, 2, row3);
     let blank_col = usize::from(small.0) * cw + 3;
-    let background = pixel(&px, w, blank_col, row3);
+    let background = golden::pixel(&px, w, blank_col, row3);
     assert_ne!(red, background, "the test needs two different colors");
-    assert_eq!(pixel(&px, w, blank_col, h - 3), background);
-    assert_eq!(pixel(&px, w, usize::from(small.0) * cw - 2, row3), red);
+    assert_eq!(golden::pixel(&px, w, blank_col, h - 3), background);
+    assert_eq!(
+        golden::pixel(&px, w, usize::from(small.0) * cw - 2, row3),
+        red
+    );
     // Shrink: red inside the grid, only background in the leftover pixels
     // at the right and at the bottom.
     sat.set_sidebar_width(SIDEBAR + 700);
@@ -207,15 +156,23 @@ fn no_stale_content_after_shrink_and_grow() {
     assert_eq!((w as u32, h as u32), (g_now.2, g_now.3));
     let grid_w = usize::from(now.0) * cw;
     let grid_h = usize::from(now.1) * ch;
-    assert_eq!(pixel(&px, w, grid_w - 2, row3), red);
+    assert_eq!(golden::pixel(&px, w, grid_w - 2, row3), red);
     for x in grid_w..w {
         for y in [0, h / 2, h - 1] {
-            assert_eq!(pixel(&px, w, x, y), background, "stale pixel at {x},{y}");
+            assert_eq!(
+                golden::pixel(&px, w, x, y),
+                background,
+                "stale pixel at {x},{y}"
+            );
         }
     }
     for y in grid_h..h {
         for x in [0, w / 2, w - 1] {
-            assert_eq!(pixel(&px, w, x, y), background, "stale pixel at {x},{y}");
+            assert_eq!(
+                golden::pixel(&px, w, x, y),
+                background,
+                "stale pixel at {x},{y}"
+            );
         }
     }
     // Grow again: the columns that came back are blank, not red.
@@ -225,8 +182,8 @@ fn no_stale_content_after_shrink_and_grow() {
     let shot = sat.screenshot(SHELL, "regrown");
     let (w, _, px) = golden::load_rgba(&shot);
     assert_eq!(w as u32, g_again.2);
-    assert_eq!(pixel(&px, w, grid_w + 3, row3), background);
-    assert_eq!(pixel(&px, w, grid_w - 2, row3), red);
+    assert_eq!(golden::pixel(&px, w, grid_w + 3, row3), background);
+    assert_eq!(golden::pixel(&px, w, grid_w - 2, row3), red);
 }
 
 #[test]

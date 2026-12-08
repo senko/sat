@@ -20,7 +20,8 @@ const MONOSPACE_KEY: &str = "monospace-font-name";
 
 /// The size range of a terminal font in points: the range that the config
 /// accepts. The font size shortcuts stay inside it.
-pub(crate) const SIZE_RANGE_PT: std::ops::RangeInclusive<f32> = 1.0..=200.0;
+pub(crate) const SIZE_RANGE_PT: std::ops::RangeInclusive<f32> =
+    sat_core::config::FONT_SIZE_RANGE.0..=sat_core::config::FONT_SIZE_RANGE.1;
 
 /// The step of the font size shortcuts, in points.
 const SIZE_STEP_PT: f32 = 1.0;
@@ -62,7 +63,7 @@ fn with_overrides(
         desc.set_family(family);
     }
     if let Some(size) = size_pt {
-        // The config guarantees 1 to 200 points; Pango sizes are in
+        // The config guarantees a size in [`SIZE_RANGE_PT`]; Pango sizes are in
         // 1/1024 points.
         desc.set_size((size * pango::SCALE as f32).round() as i32);
     }
@@ -88,8 +89,8 @@ pub(crate) fn parse_font(name: &str) -> pango::FontDescription {
     if desc.family().is_none_or(|f| f.trim().is_empty()) {
         desc.set_family("Monospace");
     }
-    // Sizes from 1 pt to 200 pt; anything else is a broken setting.
-    let max = 200 * pango::SCALE;
+    // A size outside the config's range is a broken setting.
+    let max = (*SIZE_RANGE_PT.end() * pango::SCALE as f32).round() as i32;
     if desc.size() <= 0 || desc.size() > max {
         desc.set_size(DEFAULT_SIZE_PT * pango::SCALE);
     }

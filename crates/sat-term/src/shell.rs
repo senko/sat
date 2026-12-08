@@ -10,20 +10,20 @@ use std::{
 };
 
 /// The shell of last resort.
-pub const FALLBACK_SHELL: &str = "/bin/bash";
+pub(crate) const FALLBACK_SHELL: &str = "/bin/bash";
 
 /// The fields of a passwd line that sat uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PasswdEntry {
+pub(crate) struct PasswdEntry {
     /// The home directory, when the field is not empty.
-    pub home: Option<PathBuf>,
+    pub(crate) home: Option<PathBuf>,
     /// The login shell, when the field is not empty.
-    pub shell: Option<PathBuf>,
+    pub(crate) shell: Option<PathBuf>,
 }
 
 /// Finds the line of user `uid` in the text of a passwd file. Lines that do
 /// not parse are skipped.
-pub fn find_passwd_entry(passwd: &str, uid: u32) -> Option<PasswdEntry> {
+pub(crate) fn find_passwd_entry(passwd: &str, uid: u32) -> Option<PasswdEntry> {
     passwd.lines().find_map(|line| {
         let mut fields = line.split(':');
         let line_uid: u32 = fields.nth(2)?.parse().ok()?;
@@ -41,14 +41,14 @@ pub fn find_passwd_entry(passwd: &str, uid: u32) -> Option<PasswdEntry> {
 }
 
 /// Reads the passwd entry of the current user from `/etc/passwd`.
-pub fn current_user_entry() -> Option<PasswdEntry> {
+pub(crate) fn current_user_entry() -> Option<PasswdEntry> {
     let text = std::fs::read_to_string("/etc/passwd").ok()?;
     find_passwd_entry(&text, rustix::process::getuid().as_raw())
 }
 
 /// Chooses the shell: `env_shell` (the value of `$SHELL`) if not empty,
 /// else `passwd_shell`, else [`FALLBACK_SHELL`].
-pub fn resolve_shell(env_shell: Option<&OsStr>, passwd_shell: Option<&PathBuf>) -> OsString {
+pub(crate) fn resolve_shell(env_shell: Option<&OsStr>, passwd_shell: Option<&PathBuf>) -> OsString {
     if let Some(shell) = env_shell.filter(|s| !s.is_empty()) {
         return shell.to_owned();
     }

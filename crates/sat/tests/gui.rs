@@ -15,13 +15,7 @@ use std::{
 };
 
 use gtk::{gio, glib::prelude::*};
-use support::Sat;
-
-/// Time that the shell may take to show something. A failing test waits
-/// this long; a passing one does not.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
+use support::{SHELL, Sat, WAIT};
 
 #[test]
 fn shell_starts_and_shows_a_prompt() {

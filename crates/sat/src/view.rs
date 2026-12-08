@@ -38,6 +38,9 @@
 //! size of this view's font ([`font::next_size`]); other terminals keep
 //! theirs. The change queues a resize, which measures the new cells and
 //! fits the grid.
+//!
+//! Pointer input (selection, copy and paste, middle-click paste): see
+//! [`pointer`].
 
 mod pointer;
 

@@ -113,7 +113,7 @@ impl Screen {
     /// The pointer moved to `p` with the left button down: extends the
     /// selection from the press (by cells, words or lines, as the click
     /// count says). A pointer above or below the grid selects up to the
-    /// edge row; scrolling while the pointer stays there is not done in M1.
+    /// edge row; scrolling while the pointer stays there is not done yet (backlog).
     pub fn selection_drag(&mut self, p: Pointer) -> Result<(), Error> {
         let Some(at) = self.locate(p) else {
             return Ok(());

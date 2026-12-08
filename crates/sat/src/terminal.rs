@@ -10,10 +10,11 @@
 //!   `Session::try_wait`.
 //!
 //! The module has no widgets. The owner of a [`Terminal`] passes callbacks
-//! ([`Callbacks`]) for the title and for the end of the shell; the widget
-//! that draws the screen sets a redraw callback ([`Terminal::set_redraw`]),
-//! which runs after output that changed the screen. M2 creates one
-//! `Terminal` per shell, each with its own ID.
+//! ([`Callbacks`]) for the title, for the end of the shell and for a
+//! clipboard write of the program; the widget that draws the screen sets a
+//! redraw callback ([`Terminal::set_redraw`]), which runs after output that
+//! changed the screen. M2 creates one `Terminal` per shell, each with its
+//! own ID.
 
 use std::{
     cell::RefCell,

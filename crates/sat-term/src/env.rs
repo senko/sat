@@ -19,7 +19,7 @@ const REMOVED_NAMES: [&str; 4] = ["VTE_VERSION", "WINDOWID", "TMUX", "TMUX_PANE"
 const REMOVED_PREFIXES: [&str; 4] = ["GHOSTTY_", "KITTY_", "ALACRITTY_", "WEZTERM_"];
 
 /// The version that `TERM_PROGRAM_VERSION` reports.
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn is_removed(name: &OsStr) -> bool {
     let bytes = name.as_encoded_bytes();
@@ -50,7 +50,7 @@ pub fn child_env(base: impl IntoIterator<Item = (OsString, OsString)>, term: &st
 }
 
 /// Looks up `name` in an environment list.
-pub fn get<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
+pub(crate) fn get<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
     env.iter()
         .rev()
         .find(|(n, _)| n == name)
@@ -131,13 +131,10 @@ mod tests {
 
     #[test]
     fn choose_term_uses_the_inherited_terminfo_dir() {
-        let dir = std::env::temp_dir().join(format!("sat-env-terminfo-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("x")).unwrap();
-        let b = base(&[("TERMINFO", dir.to_str().unwrap())]);
-        std::fs::write(dir.join("x").join("xterm-ghostty"), b"x").unwrap();
-        let term = choose_term(&b);
-        let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(term, "xterm-ghostty");
+        let dir = crate::testutil::scratch("env-terminfo");
+        std::fs::create_dir_all(dir.0.join("x")).unwrap();
+        let b = base(&[("TERMINFO", dir.0.to_str().unwrap())]);
+        std::fs::write(dir.0.join("x").join("xterm-ghostty"), b"x").unwrap();
+        assert_eq!(choose_term(&b), "xterm-ghostty");
     }
 }

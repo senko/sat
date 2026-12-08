@@ -56,3 +56,12 @@ varied.
   renderer shows. Measurement tasks also check the GPU renderer when a
   rendering feature lands, without opening windows on the owner's
   session (the method is decided in M1).
+
+## Addendum (2026-12-08): status at the end of M1
+
+The points that this ADR left to M1 are decided: the display backend of
+the GUI tests is Xvfb (ADR 0008), the automation methods are in ADR 0009
+and the introspection XML in `crates/sat/src/automation.rs`, and the
+fixture recorder is `sat-record` (docs/testing.md). The GPU path is an
+owner check (ADR 0008). Hostile state files come with the saved state in
+M2.

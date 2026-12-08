@@ -2,26 +2,30 @@
 //! environment. No waiting by sleeping: every wait is a poll with a timeout,
 //! and each test has an overall deadline.
 
+#[allow(
+    dead_code,
+    reason = "the helpers are shared by several test binaries; each uses a part"
+)]
+mod common;
+
 use std::{
     ffi::OsString,
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::ExitStatus,
     time::{Duration, Instant},
 };
 
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
-    process::{Pid, PidfdFlags, pidfd_open, test_kill_process},
+    process::{PidfdFlags, pidfd_open, test_kill_process},
 };
 use sat_term::{Event, Progress, Session, SessionOptions};
 
 const DEADLINE: Duration = Duration::from_secs(30);
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("session-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create the scratch directory");
-    dir.canonicalize()
+    common::scratch("session", name)
+        .canonicalize()
         .expect("canonicalize the scratch directory")
 }
 
@@ -130,7 +134,7 @@ impl Shell {
 
     /// Waits for the exit of the child with a pidfd, then reaps it.
     fn wait_exit(&mut self) -> ExitStatus {
-        let pid = Pid::from_raw(i32::try_from(self.session.pid()).expect("pid fits")).expect("pid");
+        let pid = common::pid_of(&self.session);
         let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
         loop {
             if let Some(status) = self.session.try_wait().expect("try_wait") {
@@ -151,7 +155,7 @@ impl Shell {
     fn finish(mut self) {
         self.send("exit\n");
         self.wait_eof();
-        let pid = Pid::from_raw(i32::try_from(self.session.pid()).expect("pid fits")).expect("pid");
+        let pid = common::pid_of(&self.session);
         let status = self.wait_exit();
         assert!(
             status.success(),
@@ -424,7 +428,7 @@ fn program_that_does_not_exist_is_an_error() {
 #[test]
 fn drop_hangs_up_the_child() {
     let shell = Shell::start("drop");
-    let pid = Pid::from_raw(i32::try_from(shell.session.pid()).expect("pid fits")).expect("pid");
+    let pid = common::pid_of(&shell.session);
     let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
     let deadline = shell.deadline;
     drop(shell);

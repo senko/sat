@@ -198,6 +198,9 @@ needs attention (bell or notification; stays until the tab is shown).
   (show it in the UI).
 - When the shell cannot start, the window shows no message (M1 has the
   error only in the log).
+- The renderer timing unit test (`snapshot_time_full_rebuild`) needs a
+  display but cannot run under the test harness, which starts only sat:
+  an automation method for it, or a harness entry point for unit tests.
 - Throughput with GTK's GL renderer on llvmpipe: 2.4-2.9 s for the 100 MB
   corpus, the M1 spike 1.2 s (cairo: 1.1-1.2 s). Find the cause (window
   size with sidebar and header bar, node count of box drawing, other) if

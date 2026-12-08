@@ -3,7 +3,36 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M1 exit test, part 3: results
+## 2026-12-08: M1 maintenance pass
+
+Two read-only reviewers (sat-term, sat-core and tools; sat), then one
+implementer for the code and the orchestrator for the docs. No behaviour
+change; `just check` and every GUI test binary pass.
+
+- Code: `sat_core::config::load` (unused) now returns the path too and
+  `settings.rs` uses it; one char-boundary helper; shared test helpers
+  (`crates/sat/tests/support`, `crates/sat-term/tests/common`,
+  `crates/sat-term/src/testutil.rs`) instead of copies in each test
+  binary; the font size range and the config texts come from one
+  constant; `automation.rs` `handle_call` split into helpers, error names
+  as constants; one 64 MiB clipboard constant; `shell` and `terminfo`
+  internal to sat-term; dropped input now logs a warning with the byte
+  count; stale comments fixed.
+- Docs: architecture.md (crate status, `ScreenOptions`, settings,
+  automation, I/O; "Planned design" is now "Planned (M2)" with the model
+  and the saved state only); status addenda in ADRs 0005, 0007 and 0009;
+  testing.md (hostile-input checks, shared helpers, `just check` steps);
+  the hostile-input README.
+- Kept: `PointerTarget` with one variant (ADR 0011 names it as the place
+  for mouse reports in T4); long functions in `Session::spawn`,
+  `sat-record` and `Screen::with_options`.
+- Found: the renderer timing unit test needs a display but cannot run
+  under the test harness (it starts only sat), and its old command used a
+  bare `xvfb-run`. It has no runner now (backlog); the throughput test
+  covers the renderer end to end.
+
+M1 is ready for the owner checks.
+
 
 Measured on 8b37ad8, nothing else running, release build, Xvfb with
 GTK's software renderer:

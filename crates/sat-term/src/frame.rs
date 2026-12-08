@@ -279,7 +279,7 @@ fn underline(u: VtUnderline) -> Underline {
 }
 
 /// Cuts `s` to at most `max` bytes, at a character boundary.
-fn truncate_at_char(s: &mut String, max: usize) {
+pub(crate) fn truncate_at_char(s: &mut String, max: usize) {
     if s.len() > max {
         let mut end = max;
         while end > 0 && !s.is_char_boundary(end) {

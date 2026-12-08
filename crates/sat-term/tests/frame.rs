@@ -2,18 +2,17 @@
 //! colors, cursor, row identity and dirty rows), and when
 //! `Screen::needs_redraw` reports a change.
 
+#[allow(
+    dead_code,
+    reason = "the helpers are shared by several test binaries; each uses a part"
+)]
+mod common;
+
+use common::frame_of;
 use sat_term::{
     Frame, Screen,
     frame::{CursorShape, DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Rgb, Underline},
 };
-
-fn frame_of(screen: &mut Screen) -> Frame {
-    let mut frame = Frame::default();
-    screen
-        .read_frame(&mut frame, |_, _| true)
-        .expect("read_frame");
-    frame
-}
 
 #[test]
 fn default_colors_and_palette() {

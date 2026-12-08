@@ -6,7 +6,8 @@ in [ADR 0005](adr/0005-testing-strategy.md).
 ## Commands
 
 - `just check`: dependencies, format check, clippy (warnings are errors),
-  cargo-deny, all tests. Must pass before each commit.
+  cargo-deny, the desktop file check, all tests. Must pass before each
+  commit.
 - `just test`: all tests (`cargo test --workspace --no-fail-fast`).
 - `cargo test -p <crate>`: the tests of one crate (fix rounds).
 - `just deps`: download (once) and link the pinned build inputs. The
@@ -25,7 +26,7 @@ development machine.
 | Unit tests | `#[cfg(test)] mod tests` in each module | no |
 | Terminal tests: recorded PTY streams fed into `sat-term`, checked by screen text and events | `crates/sat-term/tests/` | no |
 | Session tests: a real `bash --norc --noprofile` on a PTY, with a fixed environment | `crates/sat-term/tests/` | no |
-| GUI tests: sat under a virtual display with a private D-Bus session, driven through the automation interface | `crates/sat/tests/` (from M1) | virtual |
+| GUI tests: sat under a virtual display with a private D-Bus session, driven through the automation interface | `crates/sat/tests/` | virtual |
 | Golden screenshots: rendered with GTK's software renderer, compared with tolerance | `crates/sat/tests/render.rs`, goldens in `crates/sat/tests/golden/` | virtual |
 
 Rules:
@@ -73,18 +74,25 @@ holds malformed inputs; each feature that reads such input adds cases.
 
 - `fixtures/hostile/pty/*.bin` (see its README):
   `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
-  whole and in small chunks, then checks text, events and a resize.
+  whole and in small chunks, then checks frames, text, events, a resize,
+  clicks and a drag with `selected_text`, and paste encoding.
 - `fixtures/hostile/config/*.conf` (see its README; stored byte for byte,
   `-text` in `.gitattributes`) and generated oversized inputs:
   `crates/sat-core/tests/hostile.rs` parses each within a time bound.
-- Seeded random streams in the same test: `SAT_RANDOM_STREAMS` streams
-  (default 20) of `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1
-  exit test runs 1000 × 1048576.
+- Seeded random streams in `crates/sat-term/tests/terminal.rs` (with
+  resizes and selections): `SAT_RANDOM_STREAMS` streams (default 20) of
+  `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1 exit test ran
+  1000 × 1048576 (release build, 48 s).
 
 ## GUI tests
 
 `crates/sat/tests/gui.rs`, with the harness in
-`crates/sat/tests/support/mod.rs`. Each test starts its own `Xvfb`
+`crates/sat/tests/support/mod.rs`. Helpers that several test binaries
+use (`WAIT`, `SHELL`, `CLEAR`, `Sat::start_at_prompt`, `Sat::show`,
+`Sat::start_cat`, `settle`, `expect_tput`, `golden::pixel`) live in the
+support module; add new shared helpers there, not in one test file. The
+sat-term tests share `crates/sat-term/tests/common/mod.rs` (integration
+tests) and `crates/sat-term/src/testutil.rs` (unit tests). Each test starts its own `Xvfb`
 (`-displayfd`), its own `dbus-daemon --session`, and sat with
 `--automation` and a cleared environment (private `HOME` and XDG
 directories, `GDK_BACKEND=x11`, `GSK_RENDERER=cairo`,
@@ -194,10 +202,10 @@ test with the package name. The harness writes an explicit sat config
 `$XDG_CONFIG_HOME/sat/config` (`Sat::start_with_config` writes another
 text), so the goldens do not depend on GNOME's default font.
 
-Renderer timing (not part of `just check`):
-`FONTCONFIG_FILE=$PWD/crates/sat/tests/fonts/fonts.conf GDK_BACKEND=x11
-xvfb-run -a dbus-run-session -- cargo test --release -p sat --bin sat
-snapshot_time -- --ignored --nocapture`.
+Renderer timing: the ignored unit test `snapshot_time_full_rebuild`
+(`crates/sat/src/render/mod.rs`) needs a display, and the test harness
+starts only sat, so it has no runner now (backlog). The throughput test
+measures the renderer end to end.
 
 ## Session tests
 

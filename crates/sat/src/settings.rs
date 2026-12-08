@@ -1,8 +1,7 @@
 //! The effective settings: the config file (`sat_core::config`) turned
 //! into what the terminal widgets and sessions need. This is the one place
 //! that holds them. [`init`] reads the file once at startup; [`get`] gives
-//! the result to every terminal (M2: every shell), so they all start with
-//! the same settings. Changes to the file apply at the next start.
+//! the result to every terminal, so they all start with the same settings. Changes to the file apply at the next start.
 
 use std::sync::OnceLock;
 
@@ -57,11 +56,7 @@ impl Settings {
 /// `warn!`; the defaults apply for the lines that sat cannot use. Call it
 /// once, before the first terminal. A second call keeps the first result.
 pub(crate) fn init() {
-    let path = config::default_path();
-    let (config, diagnostics) = match &path {
-        Some(path) => config::load_from(path),
-        None => (Config::default(), Vec::new()),
-    };
+    let (path, config, diagnostics) = config::load();
     let shown = path
         .as_ref()
         .map_or_else(|| "the config file".to_owned(), |p| p.display().to_string());

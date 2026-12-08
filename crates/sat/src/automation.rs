@@ -24,7 +24,7 @@ use crate::{
     view::TerminalView,
 };
 
-/// The bus name, the interface name and the object path (with `/`).
+/// The bus name. The interface has the same name.
 pub(crate) const BUS_NAME: &str = "net.senko.Sat.Automation";
 /// The object path.
 pub(crate) const OBJECT_PATH: &str = "/net/senko/Sat/Automation";
@@ -36,6 +36,14 @@ pub(crate) const READY_LINE: &str = "sat-automation-ready";
 const ERR_UNKNOWN_SHELL: &str = "net.senko.Sat.Error.UnknownShell";
 /// The error name for a failed operation on a shell.
 const ERR_FAILED: &str = "net.senko.Sat.Error.Failed";
+/// The D-Bus error for arguments of the wrong type or value.
+const ERR_INVALID_ARGS: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+/// The D-Bus error for an argument over a limit of sat.
+const ERR_LIMITS: &str = "org.freedesktop.DBus.Error.LimitsExceeded";
+/// The D-Bus error for a method that the interface does not have.
+const ERR_UNKNOWN_METHOD: &str = "org.freedesktop.DBus.Error.UnknownMethod";
+/// The message for arguments of the wrong type.
+const MSG_WRONG_ARGS: &str = "wrong arguments for this method";
 
 /// The longest `WaitForText` timeout that sat accepts (10 minutes).
 const MAX_WAIT_MS: u32 = 600_000;
@@ -45,9 +53,6 @@ const MAX_KEYS: usize = 1000;
 
 /// The most bytes that one `FeedOutput` call takes (16 MiB).
 const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
-
-/// The most bytes of text that `SetClipboardText` takes (the paste limit).
-const MAX_CLIPBOARD_TEXT: usize = sat_term::MAX_PASTE_BYTES;
 
 /// The largest `dy` that `Scroll` takes, in wheel steps.
 const MAX_SCROLL_STEPS: f64 = 10_000.0;
@@ -229,12 +234,6 @@ fn handle_call(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    let bad_args = |invocation: gio::DBusMethodInvocation| {
-        invocation.return_dbus_error(
-            "org.freedesktop.DBus.Error.InvalidArgs",
-            "wrong arguments for this method",
-        );
-    };
     match method {
         "Shells" => {
             let ids: Vec<u64> = target
@@ -245,63 +244,29 @@ fn handle_call(
                 .collect();
             invocation.return_value(Some(&(ids,).to_variant()));
         }
-        "ScreenText" => match params.get::<(u64,)>() {
-            Some((id,)) => with_shell(target, id, invocation, |shell, invocation| {
-                match shell.screen_text() {
-                    Ok(text) => invocation.return_value(Some(&(text,).to_variant())),
-                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+        "ScreenText" | "SendText" | "WaitForText" | "FeedOutput" => {
+            shell_call(target, method, params, invocation);
+        }
+        "Screenshot" => with_args(
+            params,
+            invocation,
+            |(id, path): (u64, String), invocation| {
+                if !Path::new(&path).is_absolute() {
+                    return invocation.return_dbus_error(
+                        ERR_INVALID_ARGS,
+                        "the screenshot path must be absolute",
+                    );
                 }
-            }),
-            None => bad_args(invocation),
-        },
-        "SendText" => match params.get::<(u64, String)>() {
-            Some((id, text)) => with_shell(target, id, invocation, |shell, invocation| match shell
-                .send_text(&text)
-            {
-                Ok(()) => invocation.return_value(None),
-                Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
-            }),
-            None => bad_args(invocation),
-        },
+                with_view(target, id, invocation, |view, invocation| {
+                    match view.screenshot(Path::new(&path)) {
+                        Ok(()) => invocation.return_value(None),
+                        Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                    }
+                });
+            },
+        ),
         "SendKeys" => send_keys(target, params, invocation),
         "SetFocus" => set_focus(target, params, invocation),
-        "WaitForText" => match params.get::<(u64, String, u32)>() {
-            Some((id, needle, timeout_ms)) => {
-                with_shell(target, id, invocation, |shell, invocation| {
-                    let timeout = Duration::from_millis(u64::from(timeout_ms.min(MAX_WAIT_MS)));
-                    shell.wait_for_text(needle, timeout, move |found| {
-                        invocation.return_value(Some(&(found,).to_variant()));
-                    });
-                });
-            }
-            None => bad_args(invocation),
-        },
-        "Screenshot" => match params.get::<(u64, String)>() {
-            Some((_, path)) if !Path::new(&path).is_absolute() => invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.InvalidArgs",
-                "the screenshot path must be absolute",
-            ),
-            Some((id, path)) => with_view(target, id, invocation, |view, invocation| {
-                match view.screenshot(Path::new(&path)) {
-                    Ok(()) => invocation.return_value(None),
-                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
-                }
-            }),
-            None => bad_args(invocation),
-        },
-        "FeedOutput" => match params.get::<(u64, Vec<u8>)>() {
-            Some((id, data)) if data.len() <= MAX_FEED_BYTES => {
-                with_shell(target, id, invocation, |shell, invocation| {
-                    shell.feed_output(&data);
-                    invocation.return_value(None);
-                });
-            }
-            Some(_) => invocation.return_dbus_error(
-                "org.freedesktop.DBus.Error.LimitsExceeded",
-                "FeedOutput takes at most 16 MiB per call",
-            ),
-            None => bad_args(invocation),
-        },
         "WindowTitle" => {
             let title = target.window.title().map(String::from).unwrap_or_default();
             invocation.return_value(Some(&(title,).to_variant()));
@@ -324,27 +289,104 @@ fn handle_call(
             invocation.return_value(None);
             target.app.quit();
         }
-        _ => invocation
-            .return_dbus_error("org.freedesktop.DBus.Error.UnknownMethod", "unknown method"),
+        _ => invocation.return_dbus_error(ERR_UNKNOWN_METHOD, "unknown method"),
+    }
+}
+
+/// Answers with the "wrong arguments" error.
+fn wrong_args(invocation: gio::DBusMethodInvocation) {
+    invocation.return_dbus_error(ERR_INVALID_ARGS, MSG_WRONG_ARGS);
+}
+
+/// Parses `params` as `T` and calls `f`, or answers with the "wrong
+/// arguments" error.
+fn with_args<T: FromVariant>(
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+    f: impl FnOnce(T, gio::DBusMethodInvocation),
+) {
+    match params.get::<T>() {
+        Some(args) => f(args, invocation),
+        None => wrong_args(invocation),
+    }
+}
+
+/// `ScreenText`, `SendText`, `WaitForText` and `FeedOutput`: methods on the
+/// terminal of a shell.
+fn shell_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    match method {
+        "ScreenText" => with_args(params, invocation, |(id,): (u64,), invocation| {
+            with_shell(target, id, invocation, |shell, invocation| {
+                match shell.screen_text() {
+                    Ok(text) => invocation.return_value(Some(&(text,).to_variant())),
+                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+                }
+            });
+        }),
+        "SendText" => with_args(
+            params,
+            invocation,
+            |(id, text): (u64, String), invocation| {
+                with_shell(target, id, invocation, |shell, invocation| {
+                    match shell.send_text(&text) {
+                        Ok(()) => invocation.return_value(None),
+                        Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+                    }
+                });
+            },
+        ),
+        "WaitForText" => with_args(
+            params,
+            invocation,
+            |(id, needle, timeout_ms): (u64, String, u32), invocation| {
+                with_shell(target, id, invocation, |shell, invocation| {
+                    let timeout = Duration::from_millis(u64::from(timeout_ms.min(MAX_WAIT_MS)));
+                    shell.wait_for_text(needle, timeout, move |found| {
+                        invocation.return_value(Some(&(found,).to_variant()));
+                    });
+                });
+            },
+        ),
+        _ => with_args(
+            params,
+            invocation,
+            |(id, data): (u64, Vec<u8>), invocation| {
+                if data.len() > MAX_FEED_BYTES {
+                    return invocation
+                        .return_dbus_error(ERR_LIMITS, "FeedOutput takes at most 16 MiB per call");
+                }
+                with_shell(target, id, invocation, |shell, invocation| {
+                    shell.feed_output(&data);
+                    invocation.return_value(None);
+                });
+            },
+        ),
     }
 }
 
 /// `SendKeys(id, accelerators)`.
 fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
-    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
-    match params.get::<(u64, Vec<String>)>() {
-        Some((_, keys)) if keys.len() > MAX_KEYS => invocation.return_dbus_error(
-            "org.freedesktop.DBus.Error.LimitsExceeded",
-            "SendKeys takes at most 1000 keys per call",
-        ),
-        Some((id, keys)) => with_view(target, id, invocation, |view, invocation| {
-            match view.send_accelerators(&keys) {
-                Ok(()) => invocation.return_value(None),
-                Err(e) => invocation.return_dbus_error(INVALID, &format!("{e:#}")),
+    with_args(
+        params,
+        invocation,
+        |(id, keys): (u64, Vec<String>), invocation| {
+            if keys.len() > MAX_KEYS {
+                return invocation
+                    .return_dbus_error(ERR_LIMITS, "SendKeys takes at most 1000 keys per call");
             }
-        }),
-        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
-    }
+            with_view(target, id, invocation, |view, invocation| {
+                match view.send_accelerators(&keys) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
+                }
+            });
+        },
+    );
 }
 
 /// `Scroll(id, dy)` and `ScrollPosition(id)`. `Scroll` is a scroll as the
@@ -356,30 +398,28 @@ fn scroll_call(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
     if method == "Scroll" {
-        return match params.get::<(u64, f64)>() {
-            Some((_, dy)) if !dy.is_finite() || dy.abs() > MAX_SCROLL_STEPS => {
-                invocation.return_dbus_error(INVALID, "dy must be finite, at most 10000 steps");
+        return with_args(params, invocation, |(id, dy): (u64, f64), invocation| {
+            if !dy.is_finite() || dy.abs() > MAX_SCROLL_STEPS {
+                return invocation
+                    .return_dbus_error(ERR_INVALID_ARGS, "dy must be finite, at most 10000 steps");
             }
-            Some((id, dy)) => with_view(target, id, invocation, |view, invocation| {
+            with_view(target, id, invocation, |view, invocation| {
                 view.on_scroll(dy);
                 invocation.return_value(None);
-            }),
-            None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
-        };
+            });
+        });
     }
-    match params.get::<(u64,)>() {
-        Some((id,)) => with_view(target, id, invocation, |view, invocation| {
+    with_args(params, invocation, |(id,): (u64,), invocation| {
+        with_view(target, id, invocation, |view, invocation| {
             match view.scroll_position() {
                 Some(p) => {
                     invocation.return_value(Some(&(p.offset, p.total, p.visible).to_variant()));
                 }
                 None => invocation.return_dbus_error(ERR_FAILED, "the scroll position is unknown"),
             }
-        }),
-        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
-    }
+        });
+    });
 }
 
 /// `MouseClick`, `MouseDrag` and `SelectionText`: pointer input and its
@@ -390,42 +430,39 @@ fn pointer_call(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
-    let bad = |invocation: gio::DBusMethodInvocation| {
-        invocation.return_dbus_error(INVALID, "wrong arguments for this method");
-    };
     let answer = |invocation: gio::DBusMethodInvocation, result: anyhow::Result<()>| match result {
         Ok(()) => invocation.return_value(None),
-        Err(e) => invocation.return_dbus_error(INVALID, &format!("{e:#}")),
+        Err(e) => invocation.return_dbus_error(ERR_INVALID_ARGS, &format!("{e:#}")),
     };
     match method {
-        "MouseClick" => match params.get::<(u64, u32, u32, u32, u32)>() {
-            Some((id, col, row, button, count)) => {
+        "MouseClick" => with_args(
+            params,
+            invocation,
+            |(id, col, row, button, count): (u64, u32, u32, u32, u32), invocation| {
                 with_view(target, id, invocation, |view, invocation| {
                     answer(invocation, view.click_cell(col, row, button, count));
                 });
-            }
-            None => bad(invocation),
-        },
-        "MouseDrag" => match params.get::<(u64, u32, u32, u32, u32)>() {
-            Some((id, col0, row0, col1, row1)) => {
+            },
+        ),
+        "MouseDrag" => with_args(
+            params,
+            invocation,
+            |(id, col0, row0, col1, row1): (u64, u32, u32, u32, u32), invocation| {
                 with_view(target, id, invocation, |view, invocation| {
                     answer(invocation, view.drag_cells((col0, row0), (col1, row1)));
                 });
-            }
-            None => bad(invocation),
-        },
-        _ => match params.get::<(u64,)>() {
-            Some((id,)) => with_view(target, id, invocation, |view, invocation| {
+            },
+        ),
+        _ => with_args(params, invocation, |(id,): (u64,), invocation| {
+            with_view(target, id, invocation, |view, invocation| {
                 match view.selection_text() {
                     Ok(text) => {
                         invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
                     }
                     Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
                 }
-            }),
-            None => bad(invocation),
-        },
+            });
+        }),
     }
 }
 
@@ -438,36 +475,36 @@ fn clipboard_call(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    const BAD_WHICH: &str = "which must be clipboard or primary";
     let display = WidgetExt::display(&target.window);
     if method == "SetClipboardText" {
-        return match params.get::<(String, String)>() {
-            Some((which, text)) => match clipboard::Kind::parse(&which) {
-                Some(_) if text.len() > MAX_CLIPBOARD_TEXT => invocation.return_dbus_error(
-                    "org.freedesktop.DBus.Error.LimitsExceeded",
-                    "SetClipboardText takes at most 64 MiB",
-                ),
+        return with_args(
+            params,
+            invocation,
+            |(which, text): (String, String), invocation| match clipboard::Kind::parse(&which) {
+                Some(_) if text.len() > clipboard::MAX_CLIPBOARD_BYTES => invocation
+                    .return_dbus_error(ERR_LIMITS, "SetClipboardText takes at most 64 MiB"),
                 Some(kind) => {
                     clipboard::set_text(&display, kind, &text);
                     invocation.return_value(None);
                 }
-                None => invocation.return_dbus_error(INVALID, "which must be clipboard or primary"),
+                None => invocation.return_dbus_error(ERR_INVALID_ARGS, BAD_WHICH),
             },
-            None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
-        };
+        );
     }
-    match params.get::<(String,)>() {
-        Some((which,)) => match clipboard::Kind::parse(&which) {
+    with_args(
+        params,
+        invocation,
+        |(which,): (String,), invocation| match clipboard::Kind::parse(&which) {
             Some(kind) => clipboard::read_text(&display, kind, move |result| match result {
                 Ok(text) => {
                     invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
                 }
                 Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
             }),
-            None => invocation.return_dbus_error(INVALID, "which must be clipboard or primary"),
+            None => invocation.return_dbus_error(ERR_INVALID_ARGS, BAD_WHICH),
         },
-        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
-    }
+    );
 }
 
 /// `GridSize(id)`, `ViewGeometry(id)` and `FontSize(id)`.
@@ -477,22 +514,18 @@ fn view_info(
     params: &glib::Variant,
     invocation: gio::DBusMethodInvocation,
 ) {
-    let Some((id,)) = params.get::<(u64,)>() else {
-        return invocation.return_dbus_error(
-            "org.freedesktop.DBus.Error.InvalidArgs",
-            "wrong arguments for this method",
-        );
-    };
-    with_view(target, id, invocation, |view, invocation| {
-        let reply = match method {
-            "GridSize" => view.grid_size().map(|g| g.to_variant()),
-            "FontSize" => Some((view.font_size(),).to_variant()),
-            _ => view.geometry().map(|g| g.to_variant()),
-        };
-        match reply {
-            Some(reply) => invocation.return_value(Some(&reply)),
-            None => invocation.return_dbus_error(ERR_FAILED, "the view has no size yet"),
-        }
+    with_args(params, invocation, |(id,): (u64,), invocation| {
+        with_view(target, id, invocation, |view, invocation| {
+            let reply = match method {
+                "GridSize" => view.grid_size().map(|g| g.to_variant()),
+                "FontSize" => Some((view.font_size(),).to_variant()),
+                _ => view.geometry().map(|g| g.to_variant()),
+            };
+            match reply {
+                Some(reply) => invocation.return_value(Some(&reply)),
+                None => invocation.return_dbus_error(ERR_FAILED, "the view has no size yet"),
+            }
+        });
     });
 }
 
@@ -520,39 +553,36 @@ fn set_size(
         target.window.set_default_size(w, h);
         return invocation.return_value(None);
     }
-    invocation.return_dbus_error(
-        "org.freedesktop.DBus.Error.InvalidArgs",
-        "wrong arguments for this method",
-    );
+    wrong_args(invocation);
 }
 
 /// `FrameStats(id, reset)`.
 fn frame_stats(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
-    match params.get::<(u64, bool)>() {
-        Some((id, reset)) => with_view(target, id, invocation, |view, invocation| {
-            invocation.return_value(Some(&view.frame_stats(reset).to_variant()));
-        }),
-        None => invocation.return_dbus_error(
-            "org.freedesktop.DBus.Error.InvalidArgs",
-            "wrong arguments for this method",
-        ),
-    }
+    with_args(
+        params,
+        invocation,
+        |(id, reset): (u64, bool), invocation| {
+            with_view(target, id, invocation, |view, invocation| {
+                invocation.return_value(Some(&view.frame_stats(reset).to_variant()));
+            });
+        },
+    );
 }
 
 /// `SetFocus(id, focused)`.
 fn set_focus(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
-    match params.get::<(u64, bool)>() {
-        Some((id, focused)) => with_view(target, id, invocation, |view, invocation| {
-            match view.set_focused(focused) {
-                Ok(()) => invocation.return_value(None),
-                Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
-            }
-        }),
-        None => invocation.return_dbus_error(
-            "org.freedesktop.DBus.Error.InvalidArgs",
-            "wrong arguments for this method",
-        ),
-    }
+    with_args(
+        params,
+        invocation,
+        |(id, focused): (u64, bool), invocation| {
+            with_view(target, id, invocation, |view, invocation| {
+                match view.set_focused(focused) {
+                    Ok(()) => invocation.return_value(None),
+                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                }
+            });
+        },
+    );
 }
 
 /// Runs `f` with the view of shell `id`, or answers with an error.

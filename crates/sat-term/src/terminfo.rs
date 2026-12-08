@@ -13,16 +13,16 @@ use std::{
 };
 
 /// The terminal name that matches libghostty-vt's behaviour.
-pub const GHOSTTY_TERM: &str = "xterm-ghostty";
+pub(crate) const GHOSTTY_TERM: &str = "xterm-ghostty";
 
 /// The name that is used when [`GHOSTTY_TERM`] is not installed.
-pub const FALLBACK_TERM: &str = "xterm-256color";
+pub(crate) const FALLBACK_TERM: &str = "xterm-256color";
 
 const SYSTEM_DIRS: [&str; 3] = ["/etc/terminfo", "/lib/terminfo", "/usr/share/terminfo"];
 
 /// Returns the terminfo directories in search order. `get` looks up a
 /// variable of the environment that the child inherits.
-pub fn search_dirs<'a>(get: impl Fn(&str) -> Option<&'a OsStr>) -> Vec<PathBuf> {
+pub(crate) fn search_dirs<'a>(get: impl Fn(&str) -> Option<&'a OsStr>) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     if let Some(dir) = get("TERMINFO").filter(|d| !d.is_empty()) {
         dirs.push(PathBuf::from(dir));
@@ -39,7 +39,7 @@ pub fn search_dirs<'a>(get: impl Fn(&str) -> Option<&'a OsStr>) -> Vec<PathBuf> 
 }
 
 /// Returns true when one of `dirs` holds an entry for `name`.
-pub fn entry_exists(dirs: &[PathBuf], name: &str) -> bool {
+pub(crate) fn entry_exists(dirs: &[PathBuf], name: &str) -> bool {
     let Some(first) = name.bytes().next() else {
         return false;
     };
@@ -55,7 +55,7 @@ pub fn entry_exists(dirs: &[PathBuf], name: &str) -> bool {
 
 /// Chooses `TERM`: [`GHOSTTY_TERM`] if installed in one of `dirs`, else
 /// [`FALLBACK_TERM`].
-pub fn choose_term(dirs: &[PathBuf]) -> &'static str {
+pub(crate) fn choose_term(dirs: &[PathBuf]) -> &'static str {
     if entry_exists(dirs, GHOSTTY_TERM) {
         GHOSTTY_TERM
     } else {
@@ -66,23 +66,8 @@ pub fn choose_term(dirs: &[PathBuf]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testutil::scratch;
     use std::{ffi::OsString, fs};
-
-    /// A temporary directory that is removed when the test ends.
-    struct Scratch(PathBuf);
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("sat-terminfo-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
-    }
 
     #[test]
     fn finds_letter_and_hex_subdirectories() {

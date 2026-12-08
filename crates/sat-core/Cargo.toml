@@ -1,6 +1,6 @@
 [package]
 name = "sat-core"
-description = "Config file, and later the projects model and saved state, for sat. No GTK."
+description = "Config file, and (M2) the projects model and saved state, for sat. No GTK."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

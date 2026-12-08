@@ -1,14 +1,17 @@
 //! Tests of the fixture recorder `sat-record`.
 
-use std::{path::Path, process::Command};
+use std::{path::PathBuf, process::Command};
+
+#[allow(
+    dead_code,
+    reason = "the helpers are shared by several test binaries; each uses a part"
+)]
+mod common;
 
 const RECORD: &str = env!("CARGO_BIN_EXE_sat-record");
 
-fn out_dir(name: &str) -> std::path::PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("record-{name}"));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create the directory");
-    dir
+fn out_dir(name: &str) -> PathBuf {
+    common::scratch("record", name)
 }
 
 #[test]

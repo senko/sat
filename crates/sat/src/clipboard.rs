@@ -52,10 +52,11 @@ pub(crate) fn set_text(display: &gdk::Display, kind: Kind, text: &str) {
     kind.on(display).set_text(text);
 }
 
-/// The most bytes that sat reads from a clipboard: the limit of the paste
-/// encoder. More is refused before it is in memory (another application
-/// can offer any amount).
-const MAX_CLIPBOARD_BYTES: usize = sat_term::screen::MAX_PASTE_BYTES;
+/// The most bytes that sat reads from a clipboard or sets with
+/// `SetClipboardText`: the limit of the paste encoder (64 MiB). More is
+/// refused before it is in memory (another application can offer any
+/// amount).
+pub(crate) const MAX_CLIPBOARD_BYTES: usize = sat_term::MAX_PASTE_BYTES;
 
 /// Bytes per read from the clipboard stream.
 const READ_CHUNK: usize = 64 * 1024;

@@ -60,8 +60,9 @@ pub struct SessionOptions {
     pub program: Option<OsString>,
     /// Arguments of the program.
     pub args: Vec<OsString>,
-    /// The working directory. If it does not exist, the session starts in
-    /// `$HOME` and logs a warning. `None` keeps the directory of the caller.
+    /// The working directory. If it is not a directory, the session starts
+    /// in `$HOME` (else the home in `/etc/passwd`; `/` when that is unset
+    /// or not a directory either) and logs a warning. `None` keeps the directory of the caller.
     pub cwd: Option<PathBuf>,
     /// Columns.
     pub cols: u16,
@@ -128,6 +129,9 @@ pub struct Session {
     /// bracketed paste.
     deferred: VecDeque<u8>,
     eof: bool,
+    // `size` and `cell_px` repeat what `screen` holds. They change only
+    // after the PTY resize and the screen resize both succeeded, so a failed
+    // `resize` leaves the old values readable.
     size: (u16, u16),
     cell_px: (u32, u32),
 }
@@ -225,10 +229,6 @@ impl Session {
 
     /// The PTY file descriptor, for the caller's poll or fd watch.
     pub fn fd(&self) -> BorrowedFd<'_> {
-        self.pty_fd()
-    }
-
-    fn pty_fd(&self) -> BorrowedFd<'_> {
         self.pty.as_fd()
     }
 
@@ -277,7 +277,7 @@ impl Session {
             let Some(window) = buf.get_mut(..want) else {
                 break;
             };
-            match rustix::io::read(self.pty_fd(), window) {
+            match rustix::io::read(self.fd(), window) {
                 // End of file, or on Linux `EIO`: the slave side is closed.
                 Ok(0) | Err(Errno::IO) => self.eof = true,
                 Ok(n) => {
@@ -323,9 +323,9 @@ impl Session {
     /// Queues input for the child (keys, paste) and tries to write it
     /// without blocking. The viewport goes to the bottom first, so that the
     /// user sees what the input does. What the PTY does not take stays in
-    /// the buffer; see [`Session::wants_write`] and [`Session::flush`]. Fails without
-    /// queueing anything when the buffer would pass 16 MiB. Pastes go
-    /// through [`Session::paste`], which queues them in chunks.
+    /// the buffer; see [`Session::wants_write`] and [`Session::flush`].
+    /// Fails without queueing anything when the buffer would pass 16 MiB.
+    /// Pastes go through [`Session::paste`], which queues them in chunks.
     pub fn write_input(&mut self, data: &[u8]) -> Result<(), Error> {
         let (queued, cap) = if self.deferred.is_empty() {
             (self.pending.len(), MAX_PENDING_INPUT)
@@ -356,8 +356,7 @@ impl Session {
         }
         if event.action == Action::Release || is_modifier_key(event.key) {
             // Report the key without moving the viewport.
-            self.queue(&bytes);
-            return self.flush();
+            return self.queue_and_flush(&bytes);
         }
         self.write_input(&bytes)
     }
@@ -366,10 +365,7 @@ impl Session {
     /// reporting (mode 1004); does nothing otherwise.
     pub fn send_focus(&mut self, gained: bool) -> Result<(), Error> {
         match self.screen.encode_focus(gained) {
-            Some(bytes) => {
-                self.queue(&bytes);
-                self.flush()
-            }
+            Some(bytes) => self.queue_and_flush(&bytes),
             None => Ok(()),
         }
     }
@@ -397,23 +393,29 @@ impl Session {
         self.flush()
     }
 
+    fn queue_and_flush(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.queue(data);
+        self.flush()
+    }
+
+    /// Adds `data` to the input buffers (keys, replies of the terminal,
+    /// focus reports). Drops it when the buffer is full: the child does not
+    /// read its input.
     fn queue(&mut self, data: &[u8]) {
         if !self.deferred.is_empty() {
             // Behind a paste in progress: keep the order.
             if self.deferred.len().saturating_add(data.len()) <= MAX_DEFERRED_INPUT {
                 self.deferred.extend(data);
+            } else {
+                log::warn!("input buffer full; dropped {} bytes of input", data.len());
             }
             return;
         }
-        // Replies of the terminal are small; the cap protects against a
-        // child that never reads its input.
+        // The cap protects against a child that never reads its input.
         if self.pending.len().saturating_add(data.len()) <= MAX_PENDING_INPUT {
             self.pending.extend(data);
         } else {
-            log::debug!(
-                "pending input full; dropped {} bytes of terminal answers",
-                data.len()
-            );
+            log::warn!("input buffer full; dropped {} bytes of input", data.len());
         }
     }
 
@@ -428,7 +430,7 @@ impl Session {
                 }
             }
             let (front, _) = self.pending.as_slices();
-            match rustix::io::write(self.pty_fd(), front) {
+            match rustix::io::write(self.fd(), front) {
                 Ok(n) if n > 0 => {
                     self.pending.drain(..n);
                 }
@@ -505,7 +507,7 @@ impl Session {
         if self.wants_write() {
             flags |= PollFlags::OUT;
         }
-        let fd = self.pty_fd();
+        let fd = self.fd();
         let mut fds = [PollFd::new(&fd, flags)];
         let spec = timeout.map(|t| Timespec {
             tv_sec: i64::try_from(t.as_secs()).unwrap_or(i64::MAX),

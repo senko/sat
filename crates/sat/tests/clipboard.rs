@@ -16,15 +16,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use support::{Sat, golden};
-
-/// Time that the shell may take to show something.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
-
-/// Hides the cursor, clears the screen and homes the cursor.
-const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
+use support::{CLEAR, SHELL, Sat, WAIT, golden};
 
 /// The size of the terminal view in the golden screenshot, in logical
 /// pixels.
@@ -32,22 +24,14 @@ const VIEW: (u32, u32) = (749, 644);
 
 /// Starts sat, waits for the prompt and shows `content` on a clear screen.
 fn show(name: &str, content: &str) -> Sat {
-    let sat = Sat::start(name);
-    sat.expect_text(SHELL, "$", WAIT);
-    sat.feed_output(SHELL, format!("{CLEAR}{content}").as_bytes());
+    let sat = Sat::start_at_prompt(name);
+    sat.show(content);
     sat
 }
 
-/// Starts sat with `cat -vT` in non-canonical mode, without echo, CR to NL
-/// translation and signals, and a clear screen.
+/// Starts sat with `cat -vT` (see `Sat::exec_cat`) and a clear screen.
 fn start_cat(name: &str) -> Sat {
-    let sat = Sat::start(name);
-    sat.expect_text(SHELL, "$", WAIT);
-    sat.send_text(
-        SHELL,
-        "stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n",
-    );
-    sat.expect_text(SHELL, "ready-42", WAIT);
+    let sat = Sat::start_cat(name);
     sat.feed_output(SHELL, CLEAR.as_bytes());
     sat
 }

@@ -29,7 +29,7 @@ fn check(name: &str, bytes: &[u8]) -> (Config, usize) {
     );
     if let Some(s) = c.font_size {
         assert!(
-            s.is_finite() && (1.0..=200.0).contains(&s),
+            s.is_finite() && (config::FONT_SIZE_RANGE.0..=config::FONT_SIZE_RANGE.1).contains(&s),
             "{name}: size {s}"
         );
     }

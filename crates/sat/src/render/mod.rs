@@ -60,10 +60,10 @@ struct Setup {
     metrics: CellMetrics,
 }
 
-/// Counters for logs and measurements.
 /// The longest preedit text that sat draws, in characters.
 const MAX_PREEDIT_CHARS: usize = 256;
 
+/// Counters for logs and measurements.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Stats {
     /// Rows built in the last frame.
@@ -703,12 +703,14 @@ mod tests {
     }
 
     /// Measures `Renderer::draw` for a 200x60 screen with every row dirty
-    /// (ADR 0006: 2.7 ms in the survey spike). Needs a display:
-    /// `xvfb-run -a dbus-run-session -- cargo test --release -p sat
-    /// snapshot_time -- --ignored --nocapture`, with `FONTCONFIG_FILE` set
-    /// to `crates/sat/tests/fonts/fonts.conf` for the test fonts.
+    /// (ADR 0006: 2.7 ms in the survey spike). Needs a display. GUI programs
+    /// run only under the test harness (`crates/sat/tests/support`), which
+    /// starts sat, not unit tests, and a bare `xvfb-run` is not allowed
+    /// (docs/testing.md). So this test has no runner now (backlog); the
+    /// throughput test (`crates/sat/tests/throughput.rs`) measures the
+    /// renderer end to end.
     #[test]
-    #[ignore = "needs a display (xvfb-run)"]
+    #[ignore = "needs a display (the test harness)"]
     fn snapshot_time_full_rebuild() {
         gtk::init().expect("gtk::init (is DISPLAY set?)");
         let label = gtk::Label::new(None);

@@ -83,3 +83,9 @@ The priority of the watch decides responsiveness, not the thread. Details:
 into the 16 MiB input buffer in 1 MiB chunks as the PTY takes data; the
 GUI only keeps the write watch. Input typed during a paste waits behind
 it. This replaces "the GUI splits larger pastes" above (ADR 0011).
+
+## Addendum (2026-12-08): start directory
+
+When the requested directory does not exist, the shell starts in `$HOME`;
+when `HOME` is unset, empty or not a directory, it starts in `/`
+(`Session::spawn`).

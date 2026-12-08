@@ -1,8 +1,9 @@
 # Architecture
 
 This file describes the structure of sat: crates, threads and data flow.
-Update it in the same commit as each structural change. "Planned" parts are
-the current design intent; the ADR of each feature confirms or changes them.
+Update it in the same commit as each structural change. The section
+"Planned (M2)" is the current design intent; the ADR of each feature
+confirms or changes it.
 
 ## Overview
 
@@ -26,9 +27,9 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events; the fixture recorder `sat-record`. | `Screen`, `Session`, helpers (M1 feature 1). |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window, one shell session, terminal widget and renderer, automation interface (M1 features 2–3). |
-| `sat-core` | no | Config file (`config`: parser, `Config`, diagnostics); later the projects model and the saved state (M2). Depends on thiserror only. | Config (M1 feature 8). |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | Done for M1. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: window with one shell, terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. The sidebar is a placeholder until M2. |
+| `sat-core` | no | Config file (`config`: parser, `Config`, diagnostics); the projects model and the saved state (M2). Depends on thiserror only. | Config (M1). |
 
 Crates that do not need GTK stay free of it, so that their tests run
 without a display (ground rules, requirement 14).
@@ -47,17 +48,20 @@ without a display (ground rules, requirement 14).
   the event loop: it watches `Session::fd()`, calls `read_available`,
   drains the events, and reaps the child with a child watch. Dropping a
   session closes the PTY (the child gets SIGHUP).
-- Pure helpers: `shell` (which shell to start), `terminfo` (does
-  `xterm-ghostty` exist), `env` (the child environment, ADR 0007).
+- Pure helpers: `shell` (which shell to start) and `terminfo` (does
+  `xterm-ghostty` exist), both internal to the crate; `env` (the child
+  environment, ADR 0007).
 - `sat-record` (binary) records the PTY output of a non-interactive
   command into `fixtures/pty/`.
 - `frame` (`Screen::read_frame`, `Screen::needs_redraw`): the render
   state as plain data for the renderer: default colors, cursor, and per
   row its identity (`RowKey`), dirty flag and cells (text, column, width,
   resolved colors and attributes). Cells are read only for the rows that
-  the caller asks for and for the cursor row. `Screen` sets the default
-  colors (#ffffff on #282c34) and keeps libghostty-vt's palette. The `sat`
-  crate does not use the libghostty-vt API.
+  the caller asks for and for the cursor row. `ScreenOptions` sets the
+  default colors, palette entries, cursor shape and scrollback lines (from
+  the config file, ADR 0012); without them the colors are #ffffff on
+  #282c34 with libghostty-vt's palette. The `sat` crate does not use the
+  libghostty-vt API.
 - `Session::feed`: output as if the child wrote it (automation).
 - Scrollback and viewport: `Screen` owns the scrollback (`ScreenOptions`,
   default 10,000 lines; the engine gets the line count + 10 % and a byte
@@ -85,7 +89,13 @@ without a display (ground rules, requirement 14).
   encodes it with the options of the terminal's current modes;
   `Screen::encode_focus` encodes focus reports (mode 1004);
   `Session::send_key` and `Session::send_focus` write them to the PTY
-  ([ADR 0010](adr/0010-keyboard-input.md)).
+  ([ADR 0010](adr/0010-keyboard-input.md)). In the legacy encoding,
+  Ctrl+[, Ctrl+i and Ctrl+m send C0 bytes, not the encoder's CSI u
+  (ADR 0010 addendum).
+- I/O and threads ([ADR 0007](adr/0007-pty-sessions.md)): libghostty-vt
+  handles are not `Send`, so each terminal lives on the GTK main thread.
+  `sat-term` exposes the PTY descriptor and a bounded read; the `sat`
+  crate owns the GLib watches (below).
 
 ## sat
 
@@ -98,7 +108,9 @@ without a display (ground rules, requirement 14).
   (the title goes through `sanitize_title`) and answers `WaitForText`
   waiters. EOF or the child watch ends the shell once (`exited` callback;
   in M1 the window closes). A redraw callback runs after output that
-  changed the screen (`Screen::needs_redraw`).
+  changed the screen (`Screen::needs_redraw`); a `clipboard_write`
+  callback takes OSC 52 writes. The read watch runs below GTK's redraw
+  priority, so the frame clock keeps its rate during a flood of output.
 - `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
   terminal (ADR 0006): grid at the top left, background fill, focus
   (hollow cursor without it), screenshot to PNG. It takes the focus on a
@@ -115,7 +127,7 @@ without a display (ground rules, requirement 14).
   size is 100×30 cells; the window's default size fits it.
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
-  the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V).
+  the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
 - `view/pointer.rs`: left-button selection (`GestureDrag`), middle-button
   paste of PRIMARY; `pointer_target` is the one place that decides between
   selection and mouse reports (T4). `clipboard.rs`: the GDK clipboards
@@ -126,10 +138,19 @@ without a display (ground rules, requirement 14).
   screen; Up/Down arrow keys in the alternate screen when mode 1007 is on
   (full-screen programs); later also mouse reports (T4). No scrollbar
   (product requirement 7).
-- `render/`: the renderer: `model` (cell metrics in device pixels, color
-  resolution, run merging), `text` (Pango glyph runs on the grid),
-  `boxdraw` (U+2500–U+259F in code), `mod` (row node cache per row ID,
+- `render/` ([ADR 0006](adr/0006-renderer.md)): the renderer builds
+  render nodes in `snapshot()`: `model` (cell metrics in device pixels,
+  color resolution, run merging), `text` (Pango glyph runs on the grid),
+  `boxdraw` (U+2500–U+259F in code), `mod` (one cached node per row, keyed
+  by the libghostty-vt row ID and reused while the row is not dirty;
   decorations, cursor).
+- `settings.rs` ([ADR 0012](adr/0012-config-file.md), user reference
+  [config.md](config.md)): sat reads `$XDG_CONFIG_HOME/sat/config` once in
+  `main` (`settings::init`) and logs each diagnostic with `warn!`;
+  `settings::get()` gives the effective settings (font overrides and
+  `ScreenOptions`) to every terminal. No live reload. sat-core's `Rgb` and
+  `CursorStyle` are converted here to sat-term's types: sat-core does not
+  depend on sat-term, so both crates have their own.
 - `font.rs`: the terminal font: the GNOME monospace font, with
   `font-family` and `font-size` from the config; `next_size` for the font
   size keys (1-point steps, 1–200 pt). Each view keeps its own size
@@ -138,7 +159,13 @@ without a display (ground rules, requirement 14).
 - `data/net.senko.Sat.desktop.in` and `tools/render-desktop.sh`: the
   desktop file for `just install` (the file name equals the application
   ID, so GNOME matches the window to the launcher).
-- `automation.rs`: the D-Bus interface of ADR 0009.
+- `automation.rs` ([ADR 0009](adr/0009-automation-interface.md)): with
+  `--automation`, sat is `NON_UNIQUE` and exports the D-Bus interface
+  `net.senko.Sat.Automation` at `/net/senko/Sat/Automation`, under its own
+  bus name `net.senko.Sat.Automation`. The introspection XML in
+  `automation.rs` is the full method list (input, screen text, waits,
+  screenshots, geometry and resize, scrolling, pointer, clipboards, font
+  size, frame statistics). Without the flag, the interface does not exist.
 
 ## External components
 
@@ -153,24 +180,11 @@ without a display (ground rules, requirement 14).
 - **GTK 4.18, libadwaita 1.7** (system libraries, Debian 13) through
   gtk4-rs and libadwaita-rs.
 
-## Planned design
+## Planned (M2)
 
 These parts follow from the product requirements. Each one gets an ADR when
 it is implemented.
 
-- **Threads and I/O** ([ADR 0007](adr/0007-pty-sessions.md)).
-  libghostty-vt handles are not `Send`; each terminal lives on the GTK
-  main thread. A GLib fd watch at `DEFAULT_IDLE` priority (below GTK's
-  redraw priority) reads the non-blocking PTY, up to 64 KiB per wakeup,
-  feeds the terminal and queues a redraw; the frame clock limits redraws
-  to the display rate. `sat-term` exposes the PTY descriptor and a
-  bounded read; the `sat` crate owns the GLib watches.
-- **Renderer** ([ADR 0006](adr/0006-renderer.md)). A `GtkWidget`
-  subclass builds render nodes in `snapshot()`: background rectangles,
-  text as Pango glyph runs placed on the cell grid, cursor; box drawing
-  and block elements drawn in code. One cached node per row, keyed by the
-  libghostty-vt row ID, reused when the row is not dirty. Implemented
-  (M1 feature 3).
 - **Model.** Projects and shells have stable IDs. A shell refers to its
   project by ID, and order is a position within the parent. Moving a shell
   to another project is then a change of two fields, not a new structure
@@ -180,16 +194,3 @@ it is implemented.
   order. Written atomically (temporary file, then rename) after each
   change. A file that cannot be read is kept as a backup, and sat starts
   with no projects; it never panics.
-- **Config** ([ADR 0012](adr/0012-config-file.md), user reference
-  [config.md](config.md)). sat reads `$XDG_CONFIG_HOME/sat/config` once in
-  `main` (`sat::settings::init`) and logs each diagnostic with `warn!`;
-  `settings::get()` gives the effective settings (font overrides and
-  `ScreenOptions`: colors, palette, cursor shape, scrollback lines) to
-  every terminal. No live reload.
-- **Automation** ([ADR 0009](adr/0009-automation-interface.md)). With
-  `--automation`, sat is `NON_UNIQUE` and exports the D-Bus interface
-  `net.senko.Sat.Automation` at `/net/senko/Sat/Automation`, under its own
-  bus name `net.senko.Sat.Automation`. Tests use it to send input, read
-  screen text and the window title, and wait for text; later milestones
-  add projects, shells, screenshots and tab states. Without the flag, the
-  interface does not exist.

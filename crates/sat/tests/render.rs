@@ -10,29 +10,20 @@
 )]
 mod support;
 
-use std::{fmt::Write as _, time::Duration};
+use std::fmt::Write as _;
 
 use gtk::glib::prelude::*;
 
-use support::{Sat, golden};
-
-/// Time that the shell may take to show something.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
+use support::{SHELL, Sat, WAIT, golden};
 
 /// The size of the terminal view in the golden screenshots, in logical
 /// pixels (at scale 2: 749 x 480).
 const VIEW: (u32, u32) = (749, 644);
 
-/// Hides the cursor, clears the screen and homes the cursor.
-const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
-
 /// Starts sat, waits for the prompt (so that the shell writes nothing
 /// more), and feeds `content` after a clear screen.
 fn show(name: &str, env: &[(&str, &str)], content: &str) -> Sat {
-    let sat = Sat::start_with_env(name, env);
-    sat.expect_text(SHELL, "$", WAIT);
+    let sat = Sat::start_at_prompt_with_env(name, env);
     // A fixed view size, so that the screenshots have a fixed size (the
     // window gets no other size without a window manager).
     if env.contains(&("GDK_SCALE", "2")) {
@@ -40,7 +31,7 @@ fn show(name: &str, env: &[(&str, &str)], content: &str) -> Sat {
     } else {
         sat.fit_view(SHELL, VIEW, 1, 240);
     }
-    sat.feed_output(SHELL, format!("{CLEAR}{content}").as_bytes());
+    sat.show(content);
     sat
 }
 
@@ -350,11 +341,13 @@ const COLORS_CONFIG: &str = "font-family = DejaVu Sans Mono\nfont-size = 11\n\
 
 /// The pixel at (`x`, `y`) of a PNG file as `[r, g, b]`.
 fn pixel(path: &std::path::Path, x: usize, y: usize) -> [u8; 3] {
-    let (w, h, px) = golden::load_rgba(path);
-    assert!(x < w && y < h, "pixel ({x}, {y}) is outside {w}x{h}");
-    let at = (y * w + x) * 4;
-    let get = |i: usize| *px.get(at + i).expect("the pixel is in the image");
-    [get(0), get(1), get(2)]
+    let (width, height, pixels) = golden::load_rgba(path);
+    assert!(
+        x < width && y < height,
+        "pixel ({x}, {y}) is outside {width}x{height}"
+    );
+    let [red, green, blue, _] = golden::pixel(&pixels, width, x, y);
+    [red, green, blue]
 }
 
 #[test]

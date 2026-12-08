@@ -19,7 +19,7 @@ use gtk::{gdk, glib, prelude::*};
 const TOLERANCE: u8 = 24;
 
 /// The directory of the golden images.
-pub(crate) fn golden_dir() -> PathBuf {
+fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
 }
 
@@ -40,6 +40,15 @@ pub(crate) fn load_rgba(path: &Path) -> (usize, usize, Vec<u8>) {
         pixels.extend_from_slice(row.get(..w * 4).expect("a row holds the pixels"));
     }
     (w, h, pixels)
+}
+
+/// RGBA of the pixel (`x`, `y`) of an image of width `w` (see
+/// [`load_rgba`]).
+pub(crate) fn pixel(pixels: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
+    let i = (y * w + x) * 4;
+    let mut out = [0; 4];
+    out.copy_from_slice(pixels.get(i..i + 4).expect("the pixel is inside the image"));
+    out
 }
 
 /// Number of pixels whose channels differ by more than [`TOLERANCE`].

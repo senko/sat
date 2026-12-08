@@ -127,3 +127,11 @@ Both exist only with `--automation`, like the other methods.
   reply (the reply still has the old values). The view stamps each draw in
   its snapshot (one `Instant`); nothing requests a frame. Used by the
   throughput test (`crates/sat/tests/throughput.rs`).
+
+## Addendum (2026-12-08): the full method list
+
+The base text and the addenda add methods one feature at a time. The
+introspection XML in `crates/sat/src/automation.rs` is the full list, and
+each method has a test in `crates/sat/tests/`. `WindowSize` reports the
+window without its frame: 10 px less than the size that `SetWindowSize`
+sets (the test harness keeps this in `WINDOW_SHADOW`).

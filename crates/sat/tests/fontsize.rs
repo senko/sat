@@ -10,61 +10,20 @@
 )]
 mod support;
 
-use std::time::{Duration, Instant};
-
-use support::Sat;
-
-/// Time that the shell or a resize may take.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
+use support::{SHELL, Sat, WAIT, expect_tput};
 
 /// The configured size of the test harness (`TEST_CONFIG`).
 const BASE_PT: f64 = 11.0;
 
-type Geometry = (u32, u32, u32, u32);
-
-/// The grid that fits into the view (as in resize.rs).
-fn expected_grid(g: Geometry) -> (u16, u16) {
-    let (cw, ch, w, h) = g;
-    let fit = |px: u32, cell: u32, max: u32| (px / cell.max(1)).clamp(1, max) as u16;
-    (fit(w, cw, 1000), fit(h, ch, 500))
-}
-
 /// Waits until the font size is `pt`, the grid matches the geometry, and
 /// both stay the same in two reads in a row. Returns the grid and the
 /// geometry.
-fn settle(sat: &Sat, pt: f64) -> ((u16, u16), Geometry) {
-    let deadline = Instant::now() + WAIT;
-    let mut last = None;
-    loop {
-        let size = sat.font_size(SHELL);
-        let g = sat.view_geometry(SHELL);
-        let grid = sat.grid_size(SHELL);
-        let now = (grid, g);
-        if (size - pt).abs() < 1e-6 && grid == expected_grid(g) && last == Some(now) {
-            return now;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no settled size {pt} pt within {WAIT:?}: size {size}, grid {grid:?}, geometry {g:?}\nlog:\n{}",
-            sat.log()
-        );
-        last = Some(now);
-        std::thread::sleep(Duration::from_millis(20));
-    }
+fn settle(sat: &Sat, pt: f64) -> ((u16, u16), support::Geometry) {
+    support::settle(sat, |sat, _| (sat.font_size(SHELL) - pt).abs() < 1e-6)
 }
 
 fn start(name: &str) -> Sat {
-    let sat = Sat::start(name);
-    sat.expect_text(SHELL, "$", WAIT);
-    sat
-}
-
-/// Asks bash for the size that it sees and waits for the answer.
-fn expect_tput(sat: &Sat, grid: (u16, u16), tag: &str) {
-    sat.send_text(SHELL, &format!("echo {tag}=$(tput cols)x$(tput lines)\n"));
-    sat.expect_text(SHELL, &format!("{tag}={}x{}", grid.0, grid.1), WAIT);
+    Sat::start_at_prompt(name)
 }
 
 #[test]

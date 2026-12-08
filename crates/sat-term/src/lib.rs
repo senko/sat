@@ -7,7 +7,8 @@
 //! when the fd is readable, and drains [`Screen::take_events`].
 //!
 //! Besides the session, the crate holds the pure helpers that start a child
-//! ([`shell`], [`terminfo`], [`env`]) and the fixture recorder `sat-record`.
+//! (shell lookup, terminfo lookup, [`env`]) and the fixture recorder
+//! `sat-record`.
 
 pub mod env;
 pub mod frame;
@@ -15,8 +16,10 @@ pub mod input;
 pub mod screen;
 pub mod selection;
 pub mod session;
-pub mod shell;
-pub mod terminfo;
+mod shell;
+mod terminfo;
+#[cfg(test)]
+mod testutil;
 
 pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};

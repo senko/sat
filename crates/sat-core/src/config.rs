@@ -165,13 +165,16 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 /// Reads the config file from its default location ([`default_path`]).
-/// A missing file or no location gives the default [`Config`] and no
-/// diagnostics.
-pub fn load() -> (Config, Vec<Diagnostic>) {
-    match default_path() {
-        Some(path) => load_from(&path),
+/// Returns the path that it read (`None` when the environment gives no
+/// location), the config and the diagnostics. A missing file or no
+/// location gives the default [`Config`] and no diagnostics.
+pub fn load() -> (Option<PathBuf>, Config, Vec<Diagnostic>) {
+    let path = default_path();
+    let (config, diagnostics) = match &path {
+        Some(path) => load_from(path),
         None => (Config::default(), Vec::new()),
-    }
+    };
+    (path, config, diagnostics)
 }
 
 /// Reads and parses the config file at `path`. A missing file is not an
@@ -188,6 +191,8 @@ pub fn load_from(path: &Path) -> (Config, Vec<Diagnostic>) {
         }
         Err(e) => return file_problem(DiagnosticKind::Io(e.to_string())),
     }
+    // NotFound again: the file can vanish between the metadata call and
+    // the open.
     let file = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -549,6 +554,19 @@ mod tests {
             assert!(c.palette.is_empty(), "{v}");
             assert!(is_bad_value(&d, "palette"), "{v}");
         }
+    }
+
+    #[test]
+    fn expected_texts_state_the_limits() {
+        let (lo, hi) = FONT_SIZE_RANGE;
+        assert_eq!(
+            FONT_SIZE_EXPECTED,
+            format!("a number of points from {lo} to {hi}")
+        );
+        assert_eq!(
+            SCROLLBACK_EXPECTED,
+            format!("a number of lines from 0 to {MAX_SCROLLBACK_LINES}")
+        );
     }
 
     #[test]

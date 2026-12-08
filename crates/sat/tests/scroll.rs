@@ -12,17 +12,7 @@
 )]
 mod support;
 
-use std::time::Duration;
-
-use support::{Sat, golden};
-
-/// Time that the shell may take to show something.
-const WAIT: Duration = Duration::from_secs(30);
-
-const SHELL: u64 = 1;
-
-/// Clears the screen; the cursor goes home.
-const CLEAR: &str = "\x1b[2J\x1b[H";
+use support::{CLEAR_KEEP_CURSOR as CLEAR, SHELL, Sat, WAIT, golden};
 
 /// Starts sat and prints the numbers 1 to `last`.
 fn start_with_numbers(name: &str, last: u32) -> Sat {
@@ -47,15 +37,10 @@ fn at_bottom(sat: &Sat) -> bool {
     offset + visible >= total
 }
 
-/// Replaces the shell with `cat -v`, which prints every byte it gets in a
-/// readable form, then clears the screen. `prefix` is a command line
-/// before that.
+/// Replaces the shell with `cat -v` (see `Sat::exec_cat`), then clears the
+/// screen. `prefix` is a command line before that.
 fn start_cat(sat: &Sat, prefix: &str) {
-    sat.send_text(
-        SHELL,
-        &format!("{prefix}stty -icanon -echo -icrnl -isig; echo ready-$((40+2)); exec cat -vT\n"),
-    );
-    sat.expect_text(SHELL, "ready-42", WAIT);
+    sat.exec_cat(prefix);
     sat.feed_output(SHELL, CLEAR.as_bytes());
 }
 

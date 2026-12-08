@@ -231,13 +231,7 @@ impl Handler {
 /// U+FFFD, and the text is cut at [`MAX_TEXT_BYTES`].
 fn text(bytes: &[u8]) -> String {
     let mut s = String::from_utf8_lossy(bytes).into_owned();
-    if s.len() > MAX_TEXT_BYTES {
-        let mut end = MAX_TEXT_BYTES;
-        while end > 0 && !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        s.truncate(end);
-    }
+    crate::frame::truncate_at_char(&mut s, MAX_TEXT_BYTES);
     s
 }
 
@@ -344,9 +338,12 @@ impl OnClipboardRead for Handler {
     }
 }
 
+/// The XTVERSION answer.
+const XTVERSION: &str = concat!("sat ", env!("CARGO_PKG_VERSION"));
+
 impl OnXtversion for Handler {
     fn on_xtversion<'t>(&mut self, _terminal: &'t Terminal<'_>) -> Option<&'t [u8]> {
-        Some(concat!("sat ", env!("CARGO_PKG_VERSION")).as_bytes())
+        Some(XTVERSION.as_bytes())
     }
 }
 
@@ -692,6 +689,7 @@ mod tests {
     use std::fmt::Write as _;
 
     use super::*;
+    use crate::testutil::frame_of;
 
     #[test]
     fn plain_text_drops_styles_and_handles_line_ends() {
@@ -965,12 +963,6 @@ mod tests {
         .unwrap();
         feed_numbers(&mut off, 100);
         assert_eq!(off.scroll_position().unwrap().total, 24);
-    }
-
-    fn frame_of(screen: &mut Screen) -> Frame {
-        let mut frame = Frame::default();
-        screen.read_frame(&mut frame, |_, _| true).unwrap();
-        frame
     }
 
     fn styled(options: ScreenOptions) -> Screen {
