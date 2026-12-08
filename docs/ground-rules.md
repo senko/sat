@@ -112,3 +112,20 @@ repository. Read them before you start work. The product requirements
 - A selection is cleared when the user types (input to the program) and
   when output changes the selected cells. It stays after a copy and when
   output goes elsewhere.
+- M1 is accepted (T1 done).
+
+## Decisions for M2 (2026-12-08)
+
+- Keys for shells (as GNOME Terminal): Ctrl+Shift+T opens a new shell in
+  the current project, Ctrl+Shift+W closes the current shell,
+  Ctrl+PgUp and Ctrl+PgDn go to the previous and next shell (across
+  projects), Ctrl+Shift+PgUp and Ctrl+Shift+PgDn move the current shell
+  up and down.
+- Closing a shell: sat closes it at once when only the shell runs in it,
+  and asks for confirmation when another program is in the foreground.
+- Start: sat never opens a shell at start. On the first run (no saved
+  state) the sidebar has one empty project "New Project".
+- Closing the window (or Ctrl+Shift+Q, as GNOME Terminal; plain Ctrl+Q
+  goes to the program): sat asks for confirmation whenever at least one
+  shell is open.
+- The M2 works list is confirmed (docs/roadmap.md).

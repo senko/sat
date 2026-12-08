@@ -146,8 +146,122 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 
 ## M2: T2, projects sidebar (next)
 
-The works list is written at the start of M2. Scope: product requirements
-2, 3, 4, 5, 7 and 9, and the decisions of 2026-12-07 in the ground rules.
+Scope: product requirements 2, 3, 4, 5, 7 and 9, the decisions of
+2026-12-07 and the M2 decisions in the ground rules.
+
+### Survey (done, 2026-12-08)
+
+Record: [m2-survey.md](m2-survey.md); spike code on the branch
+`spike/m2-sidebar`.
+
+- Sidebar: one flat GtkListBox (a header row per project, then its shell
+  rows, ordered by a sort function); a reorder keeps the row widgets,
+  focus and selection (300 rows: at most 20 ms). One GtkStack with a
+  terminal view per shell; a hidden view does not draw.
+- Drag and drop with a drop indicator and autoscroll works. Real GTK
+  drags can be driven under the test harness's Xvfb with XTest
+  (`x11rb`, a dev-dependency). `GTK_POLICY_EXTERNAL` hides the scrollbar
+  and the wheel still scrolls.
+- A hidden shell that prints the 100 MB corpus (0.61 s) keeps the visible
+  one smooth (longest gap 17.5 ms). A full 10,000-line scrollback takes
+  6.5 MiB at 80 columns and 16-22 MiB at 200 columns.
+- Saved state: serde + serde_json (licenses pass `cargo deny`); atomic
+  write; a bad file is kept as `state.json.bad`; no hostile case panicked.
+- `tcgetpgrp` on the PTY tells whether a program other than the shell is
+  in the foreground.
+
+### Plan (ordered)
+
+1. Model and saved state in `sat-core`: projects and shells with stable
+   IDs, order, one move operation that can later move a shell to another
+   project, the drop rules; `state.json` with serde (new dependency, ADR);
+   atomic write; hostile state files in the hostile-input set.
+2. **hard** Sidebar and many shells: the ListBox (project rows with "+"
+   and edit buttons, shell rows with title and close button), the
+   GtkStack of views, the "No shell" page, new project, new shell, shell
+   exit (the window stays), window title, start and first run, saving on
+   each change; the automation interface for projects and shells.
+3. Shell keys and confirmations: Ctrl+Shift+T, Ctrl+Shift+W,
+   Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q; the
+   foreground-program check in `sat-term`; the confirmation dialogs for
+   closing a shell and the window.
+4. **hard** Drag and drop: reorder of shells and projects, drop
+   indicator, autoscroll; a seam that the drop handler and an automation
+   method share; XTest tests of the real gesture (x11rb, ADR 0004 check),
+   paced by frames, not sleeps.
+5. Project edit dialog: name and start directory (entry and folder
+   chooser), Save and Cancel, Delete with confirmation; generic automation
+   methods that set text in and click named widgets.
+6. Exit test, maintenance pass.
+
+### Works list (confirmed by the owner, 2026-12-08)
+
+1. The window shows the sidebar on the left and one terminal pane. The
+   sidebar lists the projects in order, and under each project its shells
+   in order. A shell row shows the terminal title (before a program sets
+   one: the shell's name, for example "bash"). The row of the visible
+   shell is highlighted. A click on a shell row shows that shell and gives
+   it the keyboard focus.
+2. Dragging the sidebar edge changes its width (150 to 600 px); the
+   terminal grid follows. When the rows do not fit, the sidebar scrolls
+   with the mouse wheel and the touchpad and shows no scrollbar. Touchpad
+   scrolling: **owner check**.
+3. A "New Project" button in the sidebar creates a project named "New
+   Project" with the start directory `$HOME`, opens a shell in it, and
+   shows that shell.
+4. A "+" button on a project row, and Ctrl+Shift+T, open a new shell in
+   the project (Ctrl+Shift+T: the project of the visible shell; with no
+   shell visible, the first project). The shell starts in the project's
+   directory (in `$HOME` if that directory does not exist) and is shown.
+5. An edit button on a project row opens a dialog with the name and the
+   start directory (a text entry and a folder chooser). Save applies the
+   changes, Cancel discards them. Save is possible only with a non-empty
+   name and a directory that exists. A new name shows at once; a new
+   directory applies to new shells. The folder chooser on the desktop:
+   **owner check**.
+6. The dialog has a Delete button, enabled only when the project has no
+   open shells. It asks for confirmation; then the project disappears from
+   the sidebar and from the saved state.
+7. When a shell exits, its row disappears and the window stays open. The
+   next shell in the same project is shown (else the previous one, else a
+   shell of another project). A project without shells stays. With no
+   shell open, the pane shows a short hint ("No shell open", with the
+   buttons and keys).
+8. A close button on a shell row, and Ctrl+Shift+W for the visible shell,
+   close a shell (the shell gets SIGHUP). When a program other than the
+   shell runs in the foreground, sat first asks ("<program> is running.
+   Close the shell?").
+9. Ctrl+PgUp and Ctrl+PgDn show the previous and next shell in sidebar
+   order, across projects, and wrap around at the ends. Ctrl+Shift+PgUp
+   and Ctrl+Shift+PgDn move the visible shell up and down within its
+   project. These keys do not reach the program; plain PgUp/PgDn and
+   Shift+PgUp/PgDn keep their M1 meaning.
+10. Drag and drop: a shell row can be dragged to another place in its
+    project; a project row can be dragged to another place among the
+    projects and takes its shells with it. A line shows where the row will
+    land. A shell dropped on another project does nothing (moving shells
+    between projects comes later; the model allows it). Near the top or
+    bottom edge the sidebar scrolls during a drag. The look and feel, and
+    drag and drop on Wayland: **owner check**.
+11. Projects (name, directory) and their order are saved after every
+    change in `~/.local/state/sat/state.json` and come back in the same
+    order at the next start, without shells. A damaged state file never
+    crashes sat: sat keeps it as `state.json.bad` and starts with one
+    empty "New Project".
+12. sat opens no shell at start. On the first run (no state file) the
+    sidebar has one empty project "New Project".
+13. Closing the window or Ctrl+Shift+Q asks for confirmation when at
+    least one shell is open; with no shell open, sat quits at once.
+14. Hidden shells keep running: their output is processed, and showing a
+    shell shows its current screen. Each terminal keeps its own font size,
+    scroll position and selection. A hidden shell gets the pane's size
+    when it is shown (programs in it redraw then). While a hidden shell
+    prints the 100 MB corpus, the visible view has no gap between draws
+    over 150 ms (Xvfb).
+15. The window title is the title of the visible shell, or "sat" when no
+    shell is visible.
+16. The M1 works list still holds, except M1 item 11 ("the window closes
+    when the shell exits"), which items 7 and 13 replace.
 
 ## M3: T3, Claude Code sessions (planned)
 

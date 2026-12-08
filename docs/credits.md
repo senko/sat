@@ -23,3 +23,8 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | libghostty-vt and Ghostty (selection and paste) | Selection gesture, paste encoding and clipboard effects (the library's API); default word boundaries; inverted selection as the default look (ADR 0011). No code copied. |
 | [Ghostty config documentation](https://ghostty.org/docs/config) | Config syntax (`key = value`, comment lines, quoted values, last wins, `palette` accumulates, an empty value resets) and the key names `font-family`, `font-size`, `background`, `foreground`, `palette`, `cursor-style` (ADR 0012). No code read. |
 | [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) | Where the config file is; a relative `XDG_CONFIG_HOME` is ignored. |
+| [fixterms](https://www.leonerd.org.uk/hacks/fixterms/) and xterm's legacy Ctrl key rules | Why libghostty-vt sends CSI u for Ctrl+[, Ctrl+i and Ctrl+m, and the C0 bytes that sat sends instead (ADR 0010 addendum). |
+| GTK 4 and libadwaita API documentation (GtkListBox, GtkDragSource, GtkDropTarget, GtkScrolledWindow `GTK_POLICY_EXTERNAL`, GtkStack, GtkFileDialog, AdwDialog, AdwAlertDialog, AdwEntryRow) and the GNOME HIG pattern for destructive confirmations | The sidebar, drag and drop and dialog design of the M2 survey. |
+| The X11 XTEST extension, the x11rb documentation and EWMH `_NET_WM_PID` | Real pointer input for the drag-and-drop tests under Xvfb (M2 survey). |
+| POSIX `tcgetpgrp(3)` and job control | How sat tells that a program other than the shell runs in the foreground. |
+| GNOME Terminal's behaviour | It asks before it closes a tab with a running program; its tab keys (Ctrl+Shift+T, Ctrl+Shift+W, Ctrl+PgUp/PgDn, Ctrl+Shift+PgUp/PgDn, Ctrl+Shift+Q). No code read. |

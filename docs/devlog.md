@@ -3,7 +3,24 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
-## 2026-12-08: M1 accepted
+## 2026-12-08: M2 survey and plan
+
+- Owner decisions for M2 (ground rules): GNOME Terminal's shell keys;
+  ask before closing a shell only when a program runs in it; no shell at
+  start (first run: one empty "New Project"); ask before closing the
+  window whenever a shell is open. The quit key is Ctrl+Shift+Q, not
+  Ctrl+Q, which programs use (flow control, quoted insert).
+- Survey (one spike agent, branch `spike/m2-sidebar`, record
+  docs/m2-survey.md): flat GtkListBox sidebar, GtkStack of views, real
+  GTK drags under Xvfb with XTest, hidden floods do not disturb the
+  visible view, serde for the state file, `tcgetpgrp` for the running
+  program. Problems found for the plan: a y-position seam for drops is
+  stale within one frame (split into hit test and drop); non-UTF-8 paths
+  break a serde save; names need the title filter (bidi controls); a
+  hidden view keeps its old grid until shown; GTK resets the sidebar's
+  scroll position for 1-3 s after wheel input (cause unknown).
+- Plan and works list in roadmap.md; the owner confirmed the works list.
+
 
 - The owner did the owner checks on the desktop: "everything I tried
   works". T1 is done; M1 is closed.
