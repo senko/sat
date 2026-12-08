@@ -2,7 +2,9 @@
 //!
 //! Default: GNOME's monospace font (`org.gnome.desktop.interface`, key
 //! `monospace-font-name`). Without that schema (not GNOME), "Monospace 11".
-//! The config file (M1 plan item 8) will override this here.
+//! The config file overrides the family and the size separately
+//! (`font-family`, `font-size`; [`crate::settings`]); a part that the file
+//! does not set comes from the GNOME font.
 
 use gtk::{gio, gio::prelude::*, pango};
 
@@ -22,7 +24,30 @@ pub(crate) fn terminal_font() -> pango::FontDescription {
     if name.is_none() {
         log::debug!("no GNOME monospace font setting; using {FALLBACK_FONT}");
     }
-    parse_font(name.as_deref().unwrap_or(FALLBACK_FONT))
+    let settings = crate::settings::get();
+    with_overrides(
+        parse_font(name.as_deref().unwrap_or(FALLBACK_FONT)),
+        settings.font_family.as_deref(),
+        settings.font_size,
+    )
+}
+
+/// Replaces the family and the size of `desc` where the config sets them.
+/// Weight and style of the base font stay.
+fn with_overrides(
+    mut desc: pango::FontDescription,
+    family: Option<&str>,
+    size_pt: Option<f32>,
+) -> pango::FontDescription {
+    if let Some(family) = family {
+        desc.set_family(family);
+    }
+    if let Some(size) = size_pt {
+        // The config guarantees 1 to 200 points; Pango sizes are in
+        // 1/1024 points.
+        desc.set_size((size * pango::SCALE as f32).round() as i32);
+    }
+    desc
 }
 
 /// Reads GNOME's monospace font name, if the schema is installed.
@@ -62,6 +87,20 @@ mod tests {
         assert_eq!(d.family().as_deref(), Some("DejaVu Sans Mono"));
         assert_eq!(d.size(), 13 * pango::SCALE);
         assert_eq!(d.weight(), pango::Weight::Bold);
+    }
+
+    #[test]
+    fn config_overrides_family_and_size_separately() {
+        let base = || parse_font("Cantarell Bold 13");
+        let d = with_overrides(base(), Some("Fira Code"), None);
+        assert_eq!(d.family().as_deref(), Some("Fira Code"));
+        assert_eq!(d.size(), 13 * pango::SCALE);
+        assert_eq!(d.weight(), pango::Weight::Bold);
+        let d = with_overrides(base(), None, Some(9.5));
+        assert_eq!(d.family().as_deref(), Some("Cantarell"));
+        assert_eq!(d.size(), 9 * pango::SCALE + pango::SCALE / 2);
+        let d = with_overrides(base(), None, None);
+        assert_eq!(d.size(), 13 * pango::SCALE);
     }
 
     #[test]

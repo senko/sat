@@ -359,6 +359,10 @@ fn sat_command(
     command
 }
 
+/// The config file that the tests write by default: an explicit font, so
+/// that the goldens do not depend on GNOME's default font (docs/config.md).
+pub(crate) const TEST_CONFIG: &str = "font-family = DejaVu Sans Mono\nfont-size = 11\n";
+
 impl Sat {
     /// Starts sat with `--automation` and waits until it is ready.
     pub(crate) fn start(name: &str) -> Self {
@@ -368,7 +372,14 @@ impl Sat {
     /// Like [`Sat::start`], with more environment variables for sat (for
     /// example `GDK_SCALE`).
     pub(crate) fn start_with_env(name: &str, extra_env: &[(&str, &str)]) -> Self {
-        let (sat, ready) = Self::start_inner(name, true, extra_env);
+        Self::start_with_config(name, extra_env, TEST_CONFIG)
+    }
+
+    /// Like [`Sat::start_with_env`], with the text of the config file
+    /// instead of [`TEST_CONFIG`] (the text is written as it is; it does
+    /// not get the font lines).
+    pub(crate) fn start_with_config(name: &str, extra_env: &[(&str, &str)], config: &str) -> Self {
+        let (sat, ready) = Self::start_inner(name, true, extra_env, config);
         let rx = ready.expect("automation mode reads stdout");
         wait_line(&rx, READY_LINE, |l| l == READY_LINE);
         sat
@@ -377,13 +388,14 @@ impl Sat {
     /// Starts sat without `--automation`. The caller must stop it by
     /// dropping the value.
     pub(crate) fn start_plain(name: &str) -> Self {
-        Self::start_inner(name, false, &[]).0
+        Self::start_inner(name, false, &[], TEST_CONFIG).0
     }
 
     fn start_inner(
         name: &str,
         automation: bool,
         extra_env: &[(&str, &str)],
+        config: &str,
     ) -> (Self, Option<mpsc::Receiver<String>>) {
         let dir = fresh_dir(name);
         let runtime = runtime_dir(&dir);
@@ -413,6 +425,9 @@ impl Sat {
         for d in &dirs {
             std::fs::create_dir_all(d).expect("create an XDG directory");
         }
+        let config_dir = home.join(".config/sat");
+        std::fs::create_dir_all(&config_dir).expect("create the config directory");
+        std::fs::write(config_dir.join("config"), config).expect("write the config file");
         let log = std::fs::File::create(dir.join("sat.log")).expect("create the log file");
         let mut child = sat_command(&dir, &display, &address, automation, extra_env)
             .stdout(Stdio::piped())
@@ -782,9 +797,13 @@ impl Sat {
             "the view does not have the wanted size; the window is {window:?}"
         );
         // Bash redraws its prompt after SIGWINCH. When it has run a command
-        // that was typed after the resizes, it has handled the signals.
-        self.send_text(id, "echo fit-$((1+1))\n");
-        self.expect_text(id, "fit-2", START_DEADLINE);
+        // that was typed after the resizes, it has handled the signals. Wait
+        // for the prompt that follows the command's output too (a fixed
+        // prompt text, set in the same line): after it, bash prints nothing
+        // until it gets input, so content that the test feeds next is not
+        // followed by a late prompt (seen under load).
+        self.send_text(id, "PS1='sat-ready$ '; echo fit-$((1+1))\n");
+        self.expect_text(id, "fit-2\nsat-ready$", START_DEADLINE);
     }
 
     /// `WindowTitle()`.

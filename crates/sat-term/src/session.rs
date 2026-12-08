@@ -30,7 +30,7 @@ use rustix::{
 };
 
 use crate::{
-    DEFAULT_SCROLLBACK_LINES, Error, MAX_PASTE_BYTES, Screen, ScreenOptions,
+    Error, MAX_PASTE_BYTES, Screen, ScreenOptions,
     env::{self, Env},
     input::{Action, KeyEvent, is_modifier_key},
     shell,
@@ -75,8 +75,8 @@ pub struct SessionOptions {
     /// Overrides `TERM` (default: `xterm-ghostty` if its terminfo entry
     /// exists, else `xterm-256color`).
     pub term: Option<String>,
-    /// Lines of scrollback ([`ScreenOptions::scrollback_lines`]).
-    pub scrollback_lines: usize,
+    /// The settings of the screen (scrollback, colors, cursor).
+    pub screen: ScreenOptions,
 }
 
 impl Default for SessionOptions {
@@ -90,7 +90,7 @@ impl Default for SessionOptions {
             cell_px: (0, 0),
             base_env: None,
             term: None,
-            scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            screen: ScreenOptions::default(),
         }
     }
 }
@@ -207,13 +207,7 @@ impl Session {
         let flags = fcntl_getfl(&pty).map_err(|e| io_err("fcntl(F_GETFL)", e))?;
         fcntl_setfl(&pty, flags | OFlags::NONBLOCK).map_err(|e| io_err("fcntl(F_SETFL)", e))?;
 
-        let mut screen = Screen::with_options(
-            cols,
-            rows,
-            ScreenOptions {
-                scrollback_lines: options.scrollback_lines,
-            },
-        )?;
+        let mut screen = Screen::with_options(cols, rows, options.screen.clone())?;
         if cw > 0 && ch > 0 {
             screen.resize(cols, rows, cw, ch)?;
         }

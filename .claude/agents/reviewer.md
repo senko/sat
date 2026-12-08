@@ -25,8 +25,11 @@ Standing rules:
   state when you finish. Never use the main repository's target
   directory. If the prompt says "read only, no build" (maintenance pass),
   do not build.
-- GUI programs run only on a virtual display (the test harness, or
-  `xvfb-run -a dbus-run-session --` by hand). Stop only processes that you
+- GUI programs run only on a virtual display (the test harness in
+  `crates/sat/tests/support`, which clears the environment and gives sat
+  private XDG directories; not a bare `xvfb-run`,
+  whose private bus starts desktop services in the owner's runtime
+  directory). Stop only processes that you
   started, by PID; never `pkill` or `killall` by name.
 - Scratch files go to `tmp/` in the review worktree, not to `/tmp`.
 - Report at most 30 lines: findings ranked by severity, each with

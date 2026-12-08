@@ -22,8 +22,11 @@ Standing rules:
 - You may read other terminals' code (for example Ghostty) for ideas. Do
   not copy code. Name each source in your report for docs/credits.md.
 - Build only with your worktree's own target directory.
-- GUI programs run only on a virtual display (the test harness, or
-  `xvfb-run -a dbus-run-session --` by hand), never on the owner's desktop
+- GUI programs run only on a virtual display (the test harness in
+  `crates/sat/tests/support`, which clears the environment and gives sat
+  private XDG directories; not a bare `xvfb-run`,
+  whose private bus starts desktop services in the owner's runtime
+  directory), never on the owner's desktop
   session. Stop only processes that you started, by PID; never `pkill` or
   `killall` by name. At hand-back, check for leftover processes.
 - Scratch files go to `tmp/` in your worktree, not to `/tmp`.

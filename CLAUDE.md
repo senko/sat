@@ -122,8 +122,11 @@ Rules for sub-agents:
   `pkill` or `killall` with a name pattern: the owner's terminals run on
   the same machine. No polling loops with `pgrep` and `sleep`. At
   hand-back, check for leftover processes.
-- GUI programs run only on a virtual display (the test harness, or
-  `xvfb-run -a dbus-run-session --` by hand), never on the owner's
+- GUI programs run only on a virtual display (the test harness in
+  `crates/sat/tests/support`, which clears the environment and gives sat
+  private XDG directories; not a bare `xvfb-run`,
+  whose private bus starts desktop services in the owner's runtime
+  directory), never on the owner's
   desktop session.
 
 Review checklist:

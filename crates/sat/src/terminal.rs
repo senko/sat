@@ -161,6 +161,7 @@ impl Terminal {
             cwd: home,
             cols: INITIAL_SIZE.0,
             rows: INITIAL_SIZE.1,
+            screen: crate::settings::get().screen.clone(),
             ..SessionOptions::default()
         })?;
         let pid = session.pid();

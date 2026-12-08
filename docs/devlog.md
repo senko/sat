@@ -3,6 +3,44 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 8, config file
+
+- New crate `sat-core` (no GTK, no new dependency) with the config parser
+  (ADR 0012): Ghostty's syntax; keys `font-family`, `font-size`,
+  `background`, `foreground`, `palette`, `cursor-style`,
+  `scrollback-lines`. Each problem is a diagnostic with its line number,
+  logged with `warn!`; the default applies. Caps: file 1 MiB, line 4096
+  bytes, 100 diagnostics. User reference: `docs/config.md`.
+- sat reads the file once (`settings.rs`). Font family and size override
+  GNOME's font separately; `ScreenOptions` carries colors, palette, the
+  cursor shape (also what DECSCUSR 0 returns to) and scrollback lines.
+- The GUI harness writes an explicit config (DejaVu Sans Mono 11); the 10
+  existing goldens are pixel-identical. New golden `config-colors`,
+  confirmed by the owner.
+- Hostile config files in `fixtures/hostile/config/`, stored byte for
+  byte (`-text`), plus generated oversized inputs.
+
+Review (clean context): two bugs, fixed. A FIFO at the config path
+blocked the start of sat (opening it waits for a writer); sat now reads
+only a regular file. Comment lines longer than 4096 bytes gave a warning,
+against the docs. Also: an unclosed quote is an error for `font-family`
+too; docs/config.md states the number syntax, lone carriage returns and
+the memory ceiling of `scrollback-lines`.
+
+The review also saw a golden test fail once under load. Reproduced: 3 of
+12 runs of the render tests failed with 4 copies in parallel. Cause:
+`fit_view` waited for the output of its marker command, but bash prints
+its prompt after it, and under load that prompt came after the content
+that the test fed. `fit_view` now sets a fixed prompt and waits for it
+after the marker: 0 failures in 16 parallel runs of the render tests and
+16 of the keyboard and clipboard tests.
+
+While checking the FIFO fix, the orchestrator started sat by hand under
+`xvfb-run` without clearing the environment; the private bus then
+started desktop helpers with the owner's runtime directory (the owner's
+keyring daemon was only queried and is unchanged). CLAUDE.md and the
+agent definitions now allow GUI runs only through the test harness.
+
 ## 2026-12-08: M1 feature 7, selection and clipboard
 
 - Selection (ADR 0011) uses libghostty-vt's gesture and its

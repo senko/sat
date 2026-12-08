@@ -28,7 +28,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events; the fixture recorder `sat-record`. | `Screen`, `Session`, helpers (M1 feature 1). |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window, one shell session, terminal widget and renderer, automation interface (M1 features 2–3). |
-| `sat-core` | no | Planned (M1/M2): config file, projects and shells model, saved state. | Not created yet. |
+| `sat-core` | no | Config file (`config`: parser, `Config`, diagnostics); later the projects model and the saved state (M2). Depends on thiserror only. | Config (M1 feature 8). |
 
 Crates that do not need GTK stay free of it, so that their tests run
 without a display (ground rules, requirement 14).
@@ -168,9 +168,12 @@ it is implemented.
   order. Written atomically (temporary file, then rename) after each
   change. A file that cannot be read is kept as a backup, and sat starts
   with no projects; it never panics.
-- **Config.** `$XDG_CONFIG_HOME/sat/config` (`~/.config/sat/config`), in
-  Ghostty's syntax: `key = value` lines, `#` comments. Unknown keys and
-  bad values give a warning and use the default.
+- **Config** ([ADR 0012](adr/0012-config-file.md), user reference
+  [config.md](config.md)). sat reads `$XDG_CONFIG_HOME/sat/config` once in
+  `main` (`sat::settings::init`) and logs each diagnostic with `warn!`;
+  `settings::get()` gives the effective settings (font overrides and
+  `ScreenOptions`: colors, palette, cursor shape, scrollback lines) to
+  every terminal. No live reload.
 - **Automation** ([ADR 0009](adr/0009-automation-interface.md)). With
   `--automation`, sat is `NON_UNIQUE` and exports the D-Bus interface
   `net.senko.Sat.Automation` at `/net/senko/Sat/Automation`, under its own

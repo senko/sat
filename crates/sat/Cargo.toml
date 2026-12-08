@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+sat-core.workspace = true
 sat-term.workspace = true
 adw.workspace = true
 anyhow.workspace = true

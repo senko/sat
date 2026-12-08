@@ -12,6 +12,7 @@ repository = "https://github.com/senko/sat"
 # Dependency versions are declared only here. Crates use `name.workspace = true`.
 # Policy: docs/adr/0004-dependency-policy.md.
 [workspace.dependencies]
+sat-core = { path = "crates/sat-core" }
 sat-term = { path = "crates/sat-term" }
 
 anyhow = "1.0.105"

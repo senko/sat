@@ -341,3 +341,107 @@ fn hostile_output_renders_without_a_panic() {
     sat.screenshot(SHELL, "hostile-after");
     assert!(sat.screen_text(SHELL).contains("after"), "{}", sat.log());
 }
+
+/// The test config of the colors golden: other colors, a palette entry and
+/// a bar cursor, with the font lines that the harness writes by default.
+const COLORS_CONFIG: &str = "font-family = DejaVu Sans Mono\nfont-size = 11\n\
+                             background = #ffffcc\nforeground = 223344\n\
+                             palette = 1 = #00aa00\ncursor-style = bar\n";
+
+/// The pixel at (`x`, `y`) of a PNG file as `[r, g, b]`.
+fn pixel(path: &std::path::Path, x: usize, y: usize) -> [u8; 3] {
+    let (w, h, px) = golden::load_rgba(path);
+    assert!(x < w && y < h, "pixel ({x}, {y}) is outside {w}x{h}");
+    let at = (y * w + x) * 4;
+    let get = |i: usize| *px.get(at + i).expect("the pixel is in the image");
+    [get(0), get(1), get(2)]
+}
+
+#[test]
+fn golden_config_colors_and_cursor_style() {
+    let sat = Sat::start_with_config("g-config", &[], COLORS_CONFIG);
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.fit_view(SHELL, VIEW, 1, 240);
+    // The cursor stays at the start of the first row and is visible; no
+    // DECSCUSR, so the configured bar shows.
+    sat.feed_output(
+        SHELL,
+        b"\x1b[2J\x1b[H\x1b[?25hconfig: plain \x1b[31mpalette-1\x1b[0m \
+          \x1b[1;7minverse\x1b[0m\x1b[1;1H",
+    );
+    let shot = sat.screenshot(SHELL, "config");
+    // The default background is the configured one at the bottom right.
+    let corner = pixel(&shot, VIEW.0 as usize - 2, VIEW.1 as usize - 2);
+    assert_eq!(corner, [0xff, 0xff, 0xcc]);
+    golden::check("config-colors", &shot);
+    // A program that resets the cursor style (DECSCUSR 0) gets the
+    // configured one, not a block.
+    sat.feed_output(SHELL, b"\x1b[4 q\x1b[0 q");
+    let reset = sat.screenshot(SHELL, "config-reset");
+    let (_, _, a) = golden::load_rgba(&shot);
+    let (_, _, b) = golden::load_rgba(&reset);
+    assert_eq!(
+        golden::differing_pixels(&a, &b),
+        0,
+        "DECSCUSR 0 changed the cursor"
+    );
+}
+
+#[test]
+fn broken_config_starts_with_defaults_and_logs_the_lines() {
+    let config = "font-size = huge\nbogus = 1\nbackground = nothex\ngarbage line\n\
+                  font-family = DejaVu Sans Mono\nfont-size = 11\n";
+    let sat = Sat::start_with_config("cfg-broken", &[], config);
+    sat.expect_text(SHELL, "$", WAIT);
+    let log = sat.log();
+    for needle in [
+        "line 1: bad value `huge` for `font-size`",
+        "line 2: unknown key `bogus`",
+        "line 3: bad value `nothex` for `background`",
+        "line 4: expected `key = value`",
+    ] {
+        assert!(
+            log.contains(needle),
+            "missing `{needle}` in the log:\n{log}"
+        );
+    }
+    assert!(!log.contains("line 5") && !log.contains("line 6"), "{log}");
+    sat.fit_view(SHELL, VIEW, 1, 240);
+    let shot = sat.screenshot(SHELL, "broken");
+    // The default background #282c34.
+    let corner = pixel(&shot, VIEW.0 as usize - 2, VIEW.1 as usize - 2);
+    assert_eq!(corner, [0x28, 0x2c, 0x34]);
+}
+
+#[test]
+fn config_font_size_changes_the_grid() {
+    let cols = |config: &str, name: &str| {
+        let sat = Sat::start_with_config(name, &[], config);
+        sat.expect_text(SHELL, "$", WAIT);
+        sat.fit_view(SHELL, VIEW, 1, 240);
+        sat.grid_size(SHELL).0
+    };
+    let small = cols(
+        "font-family = DejaVu Sans Mono\nfont-size = 11\n",
+        "cfg-size11",
+    );
+    let large = cols(
+        "font-family = DejaVu Sans Mono\nfont-size = 22\n",
+        "cfg-size22",
+    );
+    assert!(
+        large * 3 / 2 < small,
+        "11 pt: {small} columns, 22 pt: {large}"
+    );
+}
+
+#[test]
+fn missing_config_file_is_fine() {
+    // XDG_CONFIG_HOME points at a directory without a sat config.
+    let sat = Sat::start_with_env(
+        "cfg-missing",
+        &[("XDG_CONFIG_HOME", "/nonexistent-for-sat-test")],
+    );
+    sat.expect_text(SHELL, "$", WAIT);
+    assert!(!sat.log().contains("sat::settings"), "{}", sat.log());
+}

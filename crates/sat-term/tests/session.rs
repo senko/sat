@@ -213,7 +213,7 @@ fn input_scrolls_the_viewport_to_the_bottom() {
 
 #[test]
 fn scrollback_lines_option_reaches_the_screen() {
-    let mut shell = Shell::start_with("scrollopt", |o| o.scrollback_lines = 2000);
+    let mut shell = Shell::start_with("scrollopt", |o| o.screen.scrollback_lines = 2000);
     shell.send("seq 1 5000\n");
     shell.wait_until("the numbers", |s| s.has_line("5000"));
     let total = shell

@@ -74,6 +74,9 @@ holds malformed inputs; each feature that reads such input adds cases.
 - `fixtures/hostile/pty/*.bin` (see its README):
   `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
   whole and in small chunks, then checks text, events and a resize.
+- `fixtures/hostile/config/*.conf` (see its README; stored byte for byte,
+  `-text` in `.gitattributes`) and generated oversized inputs:
+  `crates/sat-core/tests/hostile.rs` parses each within a time bound.
 - Seeded random streams in the same test: `SAT_RANDOM_STREAMS` streams
   (default 20) of `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1
   exit test runs 1000 × 1048576.
@@ -155,7 +158,7 @@ confirms new goldens, then the file is renamed to `<name>.png`.
 the owner confirms the new images). Cases: text attributes and colors
 (scale 1 and 2), wide characters and emoji, box drawing (scale 1 and 2),
 cursor shapes (filled block, bar, underline, hollow block without focus),
-a selection.
+a selection, other colors from the config file (`config-colors`).
 
 Fonts: the harness sets `FONTCONFIG_FILE` to
 `crates/sat/tests/fonts/fonts.conf`, which loads only DejaVu Sans Mono
@@ -165,9 +168,10 @@ Fonts: the harness sets `FONTCONFIG_FILE` to
 antialiasing and hinting, and keeps its cache in the test's
 `XDG_CACHE_HOME`. It includes fontconfig's bitmap scaling rule
 (`fontconfig-config`) for the emoji font. A missing font file fails the
-test with the package name. GSettings run in memory, so the font is the
-schema default "Monospace 11". Until the config file (M1 item 8) gives the
-tests an explicit font, the goldens depend on that schema default.
+test with the package name. The harness writes an explicit sat config
+(`font-family = DejaVu Sans Mono`, `font-size = 11`) to the test's
+`$XDG_CONFIG_HOME/sat/config` (`Sat::start_with_config` writes another
+text), so the goldens do not depend on GNOME's default font.
 
 Renderer timing (not part of `just check`):
 `FONTCONFIG_FILE=$PWD/crates/sat/tests/fonts/fonts.conf GDK_BACKEND=x11

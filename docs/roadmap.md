@@ -74,7 +74,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 6. (done) Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
    input.
 7. (done) Selection and clipboard.
-8. Config file. The GUI test harness then writes an explicit config
+8. (done) Config file. The GUI test harness then writes an explicit config
    (font, colors), so that the goldens no longer depend on the GNOME
    schema default "Monospace 11".
 9. Font size keys.
@@ -166,6 +166,11 @@ needs attention (bell or notification; stays until the tab is shown).
   does not have focus.
 - Links: OSC 8 hyperlinks and Ctrl+click on URLs.
 - Reload the config file without a restart.
+- Config: color names and `#rgb`; cursor blinking; a notice in the UI for
+  config errors (now only in the log); check `font-family` against the
+  installed fonts (Pango falls back silently); whether OSC 104 resets to
+  the configured palette; memory with a very large `scrollback-lines`
+  (1,000,000 lines allows a 4 GB byte limit).
 - Search in the scrollback.
 - Moving shells between projects (product requirement 5).
 - Kitty graphics (images) in the renderer.

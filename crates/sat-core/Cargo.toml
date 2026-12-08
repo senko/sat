@@ -1,0 +1,15 @@
+[package]
+name = "sat-core"
+description = "Config file, and later the projects model and saved state, for sat. No GTK."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

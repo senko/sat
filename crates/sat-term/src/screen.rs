@@ -41,7 +41,7 @@ use libghostty_vt::{
 
 use crate::{
     Error,
-    frame::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, RowKey},
+    frame::{CursorShape, DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, Rgb, RowKey},
     input::KeyEvent,
 };
 
@@ -88,7 +88,7 @@ const SCROLLBACK_BYTES_PER_LINE: usize = 4096;
 const SCROLLBACK_MARGIN_DIVISOR: usize = 10;
 
 /// Settings that a [`Screen`] gets when it is created.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenOptions {
     /// The least lines that the primary screen keeps above the visible
     /// rows, for limits of several thousand lines at 20 columns and wider.
@@ -97,12 +97,29 @@ pub struct ScreenOptions {
     /// limit of 200 keeps about 110 lines at 200 columns). `0` turns the
     /// scrollback off.
     pub scrollback_lines: usize,
+    /// The default foreground color; `None` means [`DEFAULT_FOREGROUND`].
+    pub foreground: Option<Rgb>,
+    /// The default background color; `None` means [`DEFAULT_BACKGROUND`].
+    pub background: Option<Rgb>,
+    /// Overrides of palette entries (index, color) on top of
+    /// libghostty-vt's default palette. Later entries win. A program can
+    /// still change the palette (OSC 4); a reset (OSC 104) returns to this
+    /// palette.
+    pub palette: Vec<(u8, Rgb)>,
+    /// The cursor shape at the start and after DECSCUSR 0 (a program's
+    /// "reset cursor style"). The config file offers `Block`, `Bar` and
+    /// `Underline` only.
+    pub cursor_shape: CursorShape,
 }
 
 impl Default for ScreenOptions {
     fn default() -> Self {
         Self {
             scrollback_lines: DEFAULT_SCROLLBACK_LINES,
+            foreground: None,
+            background: None,
+            palette: Vec::new(),
+            cursor_shape: CursorShape::Block,
         }
     }
 }
@@ -396,8 +413,20 @@ impl Screen {
             .with_on_size()?;
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
         terminal
-            .set_default_fg_color(Some(DEFAULT_FOREGROUND.into()))?
-            .set_default_bg_color(Some(DEFAULT_BACKGROUND.into()))?;
+            .set_default_fg_color(Some(
+                options.foreground.unwrap_or(DEFAULT_FOREGROUND).into(),
+            ))?
+            .set_default_bg_color(Some(
+                options.background.unwrap_or(DEFAULT_BACKGROUND).into(),
+            ))?
+            .set_default_cursor_style(Some(options.cursor_shape.into()))?;
+        if !options.palette.is_empty() {
+            let mut palette = libghostty_vt::color::Palette::default();
+            for (index, color) in options.palette {
+                palette.set(libghostty_vt::color::PaletteIndex(index), color.into());
+            }
+            terminal.set_default_color_palette(Some(palette))?;
+        }
         Ok(Self {
             terminal,
             encoder: libghostty_vt::key::Encoder::new()?,
@@ -896,6 +925,7 @@ mod tests {
             24,
             ScreenOptions {
                 scrollback_lines: 100,
+                ..ScreenOptions::default()
             },
         )
         .unwrap();
@@ -907,11 +937,71 @@ mod tests {
             24,
             ScreenOptions {
                 scrollback_lines: 0,
+                ..ScreenOptions::default()
             },
         )
         .unwrap();
         feed_numbers(&mut off, 100);
         assert_eq!(off.scroll_position().unwrap().total, 24);
+    }
+
+    fn frame_of(screen: &mut Screen) -> Frame {
+        let mut frame = Frame::default();
+        screen.read_frame(&mut frame, |_, _| true).unwrap();
+        frame
+    }
+
+    fn styled(options: ScreenOptions) -> Screen {
+        Screen::with_options(20, 5, options).unwrap()
+    }
+
+    #[test]
+    fn configured_default_colors_reach_the_frame() {
+        let fg = Rgb::new(1, 2, 3);
+        let bg = Rgb::new(4, 5, 6);
+        let mut screen = styled(ScreenOptions {
+            foreground: Some(fg),
+            background: Some(bg),
+            ..ScreenOptions::default()
+        });
+        let frame = frame_of(&mut screen);
+        assert_eq!((frame.foreground, frame.background), (fg, bg));
+        let mut plain = styled(ScreenOptions::default());
+        let frame = frame_of(&mut plain);
+        assert_eq!(
+            (frame.foreground, frame.background),
+            (DEFAULT_FOREGROUND, DEFAULT_BACKGROUND)
+        );
+    }
+
+    #[test]
+    fn configured_palette_entries_color_the_cells() {
+        let mut screen = styled(ScreenOptions {
+            palette: vec![(1, Rgb::new(10, 20, 30)), (1, Rgb::new(11, 21, 31))],
+            ..ScreenOptions::default()
+        });
+        screen.feed(b"\x1b[31mA\x1b[32mB");
+        let frame = frame_of(&mut screen);
+        let row = frame.rows.first().unwrap();
+        let fg = |i: usize| row.cells.get(i).unwrap().style.fg;
+        assert_eq!(fg(0), Some(Rgb::new(11, 21, 31)));
+        // Entry 2 is libghostty-vt's default.
+        assert_ne!(fg(1), Some(Rgb::new(11, 21, 31)));
+    }
+
+    #[test]
+    fn configured_cursor_shape_is_the_start_and_reset_shape() {
+        let mut screen = styled(ScreenOptions {
+            cursor_shape: CursorShape::Bar,
+            ..ScreenOptions::default()
+        });
+        assert_eq!(frame_of(&mut screen).cursor.shape, CursorShape::Bar);
+        screen.feed(b"\x1b[4 q");
+        assert_eq!(frame_of(&mut screen).cursor.shape, CursorShape::Underline);
+        screen.feed(b"\x1b[0 q");
+        assert_eq!(frame_of(&mut screen).cursor.shape, CursorShape::Bar);
+        screen.feed(b"\x1b[2 q");
+        assert_eq!(frame_of(&mut screen).cursor.shape, CursorShape::Block);
     }
 
     #[test]

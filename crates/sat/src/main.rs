@@ -12,6 +12,7 @@ mod clipboard;
 mod font;
 mod input;
 mod render;
+mod settings;
 mod terminal;
 mod view;
 
@@ -44,6 +45,8 @@ fn main() -> glib::ExitCode {
         env!("CARGO_PKG_VERSION"),
         sat_term::engine_version()
     );
+    // The config file is read once; changes apply at the next start.
+    settings::init();
 
     // With the flag, the application never attaches to another sat
     // instance (ADR 0005). The flags must be set before GApplication

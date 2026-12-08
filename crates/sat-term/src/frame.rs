@@ -255,6 +255,17 @@ fn cursor_shape(style: CursorStyle) -> CursorShape {
     }
 }
 
+impl From<CursorShape> for CursorStyle {
+    fn from(shape: CursorShape) -> Self {
+        match shape {
+            CursorShape::Block => CursorStyle::Block,
+            CursorShape::Bar => CursorStyle::Bar,
+            CursorShape::Underline => CursorStyle::Underline,
+            CursorShape::BlockHollow => CursorStyle::BlockHollow,
+        }
+    }
+}
+
 fn underline(u: VtUnderline) -> Underline {
     match u {
         VtUnderline::Single => Underline::Single,

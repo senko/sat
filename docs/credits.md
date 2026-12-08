@@ -21,3 +21,5 @@ sat uses are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 | [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), xterm control sequences, W3C UI Events `code` values, Linux `input-event-codes.h` | Expected encodings in the keyboard tests; the keycode table. |
 | xterm control sequences: alternate scroll mode (1007) | The wheel sends arrow keys in the alternate screen. |
 | libghostty-vt and Ghostty (selection and paste) | Selection gesture, paste encoding and clipboard effects (the library's API); default word boundaries; inverted selection as the default look (ADR 0011). No code copied. |
+| [Ghostty config documentation](https://ghostty.org/docs/config) | Config syntax (`key = value`, comment lines, quoted values, last wins, `palette` accumulates, an empty value resets) and the key names `font-family`, `font-size`, `background`, `foreground`, `palette`, `cursor-style` (ADR 0012). No code read. |
+| [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir-spec/latest/) | Where the config file is; a relative `XDG_CONFIG_HOME` is ignored. |
