@@ -294,7 +294,7 @@ ground rules ("Decisions for M3").
 
 ### Plan (ordered)
 
-1. Activity tracking in `sat-term` (no GTK): register the program status
+1. (done) Activity tracking in `sat-term` (no GTK): register the program status
    callback (this answers the OSC 7501 query); keep the program status
    records by the rules of the spec (a report replaces its record, a
    clear removes a subtree, at most 256 records, working and blocked end
@@ -331,7 +331,9 @@ ground rules ("Decisions for M3").
    libadwaita's named colours, so they follow the light and dark style.
    The look: **owner check**.
 2. A bell, a notification, an error and done stay until the shell is
-   shown; showing it clears them. A blocked or working report, progress
+   shown; showing it clears them. (Clarified in feature 1: done means
+   "back at the prompt", so a newer report of the same program, or a
+   program that starts again in the shell, replaces done.) A blocked or working report, progress
    and output are live: they end when the program reports another state,
    removes its progress, sends no progress update for 15 s, prints
    nothing for 5 s, or exits (the shell is back in front).
@@ -433,6 +435,11 @@ ground rules ("Decisions for M3").
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits.
+- Events: `Screen` keeps at most 1,024 events between two
+  `take_events` calls and drops later ones. A program that sends more
+  than 1,024 OSC 7501 or OSC 133 sequences in one read can make the
+  activity state of its own shell stale until its next report (no other
+  shell is affected). Fix if seen: coalesce status events per id.
 - Signals: a sat started with SIGINT or SIGQUIT ignored (`nohup sat`,
   `sat &` in a non-interactive script) passes that to its shells, so
   Ctrl+C does not interrupt programs there. Terminals reset signal

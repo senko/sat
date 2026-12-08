@@ -569,3 +569,34 @@ fn foreground_job_tells_a_program_from_the_prompt() {
     assert_eq!(shell.session.foreground_job(), None, "background job");
     shell.send("kill %1\n");
 }
+
+#[test]
+fn program_status_support_query_is_answered_through_the_pty() {
+    let mut shell = Shell::start("osc7501-query");
+    // The program sends the probe and then DA1, as Claude Code does, and
+    // reads each reply (the replies end with ESC \ and with `c`).
+    shell.send(concat!(
+        r#"stty -echo; printf '\e]7501;?\e\\\e[c'; "#,
+        r#"IFS= read -r -s -t 10 -d '\' a; IFS= read -r -s -t 10 -d c b; stty echo; "#,
+        r#"printf 'FIRST<%s>\n' "${a//$'\e'/ESC}"; printf 'SECOND<%s>\n' "${b//$'\e'/ESC}""#,
+        "\n"
+    ));
+    shell.wait_until("the replies", |s| {
+        s.text().lines().any(|l| l.starts_with("SECOND<"))
+    });
+    let text = shell.text();
+    let line = |prefix: &str| {
+        text.lines()
+            .find(|l| l.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix} line in:\n{text}"))
+            .to_owned()
+    };
+    let first = line("FIRST<");
+    assert!(
+        first.starts_with("FIRST<ESC]7501;?:states=idle,working,done,blocked,error"),
+        "{first}"
+    );
+    let second = line("SECOND<");
+    assert!(second.starts_with("SECOND<ESC[?"), "{second}");
+    shell.finish();
+}

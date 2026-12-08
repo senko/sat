@@ -38,8 +38,10 @@ without a display (ground rules, requirement 14).
 
 - `Screen` wraps the libghostty-vt terminal. It registers the terminal
   effects and turns them into plain-data `Event`s (title, bell, working
-  directory, desktop notification, progress report), drained with
-  `take_events()`. Answers to queries (DSR, DA, XTVERSION, size reports)
+  directory, desktop notification, progress report, program status
+  (OSC 7501), shell marks (OSC 133), full reset), drained with
+  `take_events()`. Registering the program status callback makes
+  libghostty-vt answer the OSC 7501 support query. Answers to queries (DSR, DA, XTVERSION, size reports)
   collect in a reply queue that the session writes to the PTY. Queues and
   texts are capped. Grapheme clustering (mode 2027) is on.
 - `Session` runs a child on a PTY (`pty-process`): non-blocking
@@ -54,6 +56,12 @@ without a display (ground rules, requirement 14).
   program other than the shell in the foreground (`tcgetpgrp` on the PTY,
   for the close confirmation); `live_sessions()` counts live sessions (the
   leak test).
+- `activity` (ADR 0017): `Activity`, a pure state machine for one shell.
+  The caller feeds it the screen events, "output arrived", foreground
+  observations and visibility, each with an explicit `Instant`.
+  `state(now)` gives needs you, error, done or working (or none);
+  `next_deadline(now)` gives the next time that anything can change. No
+  clock reads, no GTK.
 - Pure helpers: `shell` (which shell to start) and `terminfo` (does
   `xterm-ghostty` exist), both internal to the crate; `env` (the child
   environment, ADR 0007).

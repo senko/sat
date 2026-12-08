@@ -28,8 +28,9 @@ use libghostty_vt::{
     effect::{
         ClipboardLocation, ClipboardRead, ClipboardReadError, ClipboardWrite, ClipboardWriteError,
         DesktopNotification, OnBell, OnClipboardRead, OnClipboardWrite, OnDesktopNotification,
-        OnProgressReport, OnPtyWrite, OnPwdChanged, OnSize, OnTitleChanged, OnXtversion,
-        ProgressReport, ProgressState, Replied,
+        OnProgramStatus, OnProgressReport, OnPtyWrite, OnPwdChanged, OnReset, OnSemanticPrompt,
+        OnSize, OnTitleChanged, OnXtversion, ProgramStatus, ProgramStatusKind, ProgramStatusState,
+        ProgressReport, ProgressState, Replied, SemanticPrompt, SemanticPromptKind,
     },
     fmt::{Format, Formatter},
     mode::Mode,
@@ -57,6 +58,13 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 /// The longest text (title, directory, notification) that an event keeps,
 /// in bytes. The rest is cut at a character boundary.
 const MAX_TEXT_BYTES: usize = 4096;
+
+/// The longest program status id that an event keeps, in bytes.
+pub const MAX_STATUS_ID_BYTES: usize = 256;
+
+/// The longest program status app, title or message that an event keeps,
+/// in bytes. M3 does not show them.
+pub const MAX_STATUS_TEXT_BYTES: usize = 256;
 
 /// The longest clipboard text from a program (OSC 52) that the screen
 /// accepts, in bytes after decoding. A longer write is denied. At most one
@@ -158,6 +166,55 @@ pub enum Progress {
     Pause,
 }
 
+/// The state in a program status report (OSC 7501).
+/// <https://www.superlogical.com/rex/docs/build/program-status>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusState {
+    /// At rest, waiting for the user's next instruction.
+    Idle,
+    /// Running on its own.
+    Working,
+    /// Finished a piece of work; the result is ready.
+    Done,
+    /// Cannot continue until the user does something.
+    Blocked,
+    /// Failed and stopped.
+    Error,
+    /// Not a state: remove the record with this id and its subtree (every
+    /// record when the id is empty).
+    Clear,
+}
+
+/// What a blocked program needs, in a program status report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    /// Not said, not blocked, or unknown to this version.
+    None,
+    /// Approval to do something.
+    Permission,
+    /// An answer that the user has to type.
+    Question,
+    /// A login, password or token.
+    Auth,
+}
+
+/// A shell mark (OSC 133).
+/// <https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptMark {
+    /// The shell started drawing a prompt (`A`).
+    PromptStart,
+    /// The user can type a command (`B`).
+    InputStart,
+    /// The command started running (`C`).
+    OutputStart,
+    /// The command finished (`D`).
+    CommandEnd {
+        /// The exit code, when the shell sent one.
+        exit_code: Option<i32>,
+    },
+}
+
 /// The clipboard that a program writes with OSC 52.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardTarget {
@@ -191,6 +248,31 @@ pub enum Event {
         /// Percentage 0 to 100, when the program gave one.
         percent: Option<u8>,
     },
+    /// A program status report (OSC 7501). Only reports that pass the
+    /// checks of the spec arrive. The strings are untrusted; the id is cut
+    /// at [`MAX_STATUS_ID_BYTES`], the others at [`MAX_STATUS_TEXT_BYTES`].
+    ProgramStatus {
+        /// The state.
+        state: StatusState,
+        /// What a blocked program needs.
+        kind: StatusKind,
+        /// Percentage 0 to 100, when the program gave one.
+        progress: Option<u8>,
+        /// The record that the report is about; empty for the root record.
+        id: String,
+        /// A stable program name; empty when absent.
+        app: String,
+        /// A short label; empty when absent.
+        title: String,
+        /// One line of text; empty when absent.
+        message: String,
+    },
+    /// A shell mark (OSC 133).
+    Prompt(PromptMark),
+    /// The program did a full reset (RIS). libghostty-vt has already sent
+    /// a clear report for the program status records and a progress
+    /// removal before this event.
+    Reset,
     /// The program set the clipboard (OSC 52). The text is untrusted, at
     /// most [`MAX_CLIPBOARD_BYTES`]; invalid UTF-8 became U+FFFD. A write
     /// that clears the clipboard produces no event.
@@ -230,8 +312,15 @@ impl Handler {
 /// Converts bytes from the program to a string: invalid UTF-8 becomes
 /// U+FFFD, and the text is cut at [`MAX_TEXT_BYTES`].
 fn text(bytes: &[u8]) -> String {
-    let mut s = String::from_utf8_lossy(bytes).into_owned();
-    crate::frame::truncate_at_char(&mut s, MAX_TEXT_BYTES);
+    text_max(bytes, MAX_TEXT_BYTES)
+}
+
+/// Like [`text`], cut at `max` bytes. Cuts the bytes first, so that a huge
+/// input is not copied.
+fn text_max(bytes: &[u8], max: usize) -> String {
+    let head = bytes.get(..max.saturating_add(4)).unwrap_or(bytes);
+    let mut s = String::from_utf8_lossy(head).into_owned();
+    crate::frame::truncate_at_char(&mut s, max);
     s
 }
 
@@ -294,6 +383,58 @@ impl OnProgressReport for Handler {
             state,
             percent: report.progress(),
         });
+    }
+}
+
+impl OnProgramStatus for Handler {
+    fn on_program_status<'t>(&mut self, _terminal: &'t Terminal<'_>, report: ProgramStatus<'t>) {
+        let state = match report.state() {
+            Ok(ProgramStatusState::Idle) => StatusState::Idle,
+            Ok(ProgramStatusState::Working) => StatusState::Working,
+            Ok(ProgramStatusState::Done) => StatusState::Done,
+            Ok(ProgramStatusState::Blocked) => StatusState::Blocked,
+            Ok(ProgramStatusState::Error) => StatusState::Error,
+            Ok(ProgramStatusState::Clear) => StatusState::Clear,
+            // A state that these bindings do not know.
+            _ => return,
+        };
+        let kind = match report.kind() {
+            Ok(ProgramStatusKind::Permission) => StatusKind::Permission,
+            Ok(ProgramStatusKind::Question) => StatusKind::Question,
+            Ok(ProgramStatusKind::Auth) => StatusKind::Auth,
+            _ => StatusKind::None,
+        };
+        self.push(Event::ProgramStatus {
+            state,
+            kind,
+            progress: report.progress().filter(|p| *p <= 100),
+            id: text_max(report.id(), MAX_STATUS_ID_BYTES),
+            app: text_max(report.app(), MAX_STATUS_TEXT_BYTES),
+            title: text_max(report.title(), MAX_STATUS_TEXT_BYTES),
+            message: text_max(report.message(), MAX_STATUS_TEXT_BYTES),
+        });
+    }
+}
+
+impl OnSemanticPrompt for Handler {
+    fn on_semantic_prompt<'t>(&mut self, _terminal: &'t Terminal<'_>, report: SemanticPrompt<'t>) {
+        let mark = match report.kind() {
+            Ok(SemanticPromptKind::PromptStart) => PromptMark::PromptStart,
+            Ok(SemanticPromptKind::InputStart) => PromptMark::InputStart,
+            Ok(SemanticPromptKind::OutputStart) => PromptMark::OutputStart,
+            Ok(SemanticPromptKind::CommandEnd) => PromptMark::CommandEnd {
+                exit_code: report.exit_code(),
+            },
+            // A kind that these bindings do not know.
+            _ => return,
+        };
+        self.push(Event::Prompt(mark));
+    }
+}
+
+impl OnReset for Handler {
+    fn on_reset(&mut self, _terminal: &Terminal<'_>) {
+        self.push(Event::Reset);
     }
 }
 
@@ -407,6 +548,9 @@ impl Screen {
             .with_on_pwd_changed()?
             .with_on_desktop_notification()?
             .with_on_progress_report()?
+            .with_on_program_status()?
+            .with_on_semantic_prompt()?
+            .with_on_reset()?
             .with_on_clipboard_write()?
             .with_on_clipboard_read()?
             .with_on_xtversion()?
@@ -847,6 +991,89 @@ mod tests {
             ]
         );
         assert_eq!(screen.take_events(), Vec::new());
+    }
+
+    #[test]
+    fn program_status_prompt_and_reset_events() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        screen.feed(
+            b"\x1b]7501;state=blocked:kind=permission:id=a/b:app=cargo:title=VA==:msg=QXBwbHk/\x1b\\",
+        );
+        screen.feed(b"\x1b]7501;state=working:progress=42\x1b\\");
+        screen.feed(b"\x1b]7501;state=clear:id=a\x1b\\");
+        screen.feed(b"\x1b]133;A\x07\x1b]133;B\x07\x1b]133;C\x07\x1b]133;D;3\x07");
+        screen.feed(b"\x1bc");
+        let events = screen.take_events();
+        assert_eq!(
+            events.first(),
+            Some(&Event::ProgramStatus {
+                state: StatusState::Blocked,
+                kind: StatusKind::Permission,
+                progress: None,
+                id: "a/b".into(),
+                app: "cargo".into(),
+                title: "T".into(),
+                message: "Apply?".into(),
+            })
+        );
+        assert!(events.contains(&Event::ProgramStatus {
+            state: StatusState::Working,
+            kind: StatusKind::None,
+            progress: Some(42),
+            id: String::new(),
+            app: String::new(),
+            title: String::new(),
+            message: String::new(),
+        }));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::ProgramStatus { state: StatusState::Clear, id, .. } if id == "a"
+        )));
+        for mark in [
+            PromptMark::PromptStart,
+            PromptMark::InputStart,
+            PromptMark::OutputStart,
+            PromptMark::CommandEnd { exit_code: Some(3) },
+        ] {
+            assert!(events.contains(&Event::Prompt(mark)), "{mark:?}");
+        }
+        assert_eq!(events.last(), Some(&Event::Reset));
+    }
+
+    #[test]
+    fn program_status_text_is_capped() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        let long = "i".repeat(5000);
+        screen.feed(
+            format!("\x1b]7501;state=done:id={long}:app={long}:title={long}\x1b\\").as_bytes(),
+        );
+        // The engine refuses fields over its own limits (id 128, app 32
+        // bytes); whatever arrives obeys sat's caps.
+        for event in screen.take_events() {
+            if let Event::ProgramStatus { id, app, title, .. } = event {
+                assert!(id.len() <= MAX_STATUS_ID_BYTES);
+                assert!(app.len() <= MAX_STATUS_TEXT_BYTES);
+                assert!(title.len() <= MAX_STATUS_TEXT_BYTES);
+            }
+        }
+        // A message within the engine's limit (2048 bytes) but over sat's
+        // cap: base64 of 2001 bytes "a".
+        let app = "p".repeat(32);
+        let msg = "YWFh".repeat(667);
+        screen.feed(format!("\x1b]7501;state=done:id=x:app={app}:msg={msg}\x1b\\").as_bytes());
+        let events = screen.take_events();
+        let Some(Event::ProgramStatus {
+            id,
+            app: got_app,
+            message,
+            ..
+        }) = events.first()
+        else {
+            panic!("no program status event: {events:?}");
+        };
+        assert_eq!(id, "x");
+        assert_eq!(got_app, &app);
+        assert!(!message.is_empty() && message.len() <= MAX_STATUS_TEXT_BYTES);
     }
 
     #[test]

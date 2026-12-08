@@ -3,6 +3,33 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M3 feature 1, activity tracking
+
+One implementer (Sonnet), one reviewer; the orchestrator made the review
+fixes. ADR 0017 has the rules.
+
+- `sat-term::activity::Activity`: a pure state machine per shell with an
+  explicit clock. Inputs: the screen's events, "output arrived", the
+  foreground observation, visibility. Outputs: the state (needs you,
+  error, done, working, or none) and the next deadline for the GUI's
+  timer. `on_output` stores one `Instant` (no allocation).
+- `Screen` registers the program status (OSC 7501), semantic prompt
+  (OSC 133) and reset callbacks; new events `ProgramStatus`, `Prompt`,
+  `Reset`. sat now answers the OSC 7501 support query; the reply comes
+  before the DA1 reply (tested with bytes and through a real PTY).
+- Tests: 26 unit tests of the rules, 10 integration tests with real
+  bytes, a PTY test of the query, three hostile fixtures (garbage
+  OSC 7501 and OSC 9;4, 1,000 ids with nesting and clear storms).
+- Review: no bug against the ADR or the works list. Fixed: eviction at
+  the 256-record limit now keeps working and blocked records (a flood of
+  done reports pushed out a blocked one); a text-cap test that could pass
+  without an event now asserts one; the docs say that the caller observes
+  the foreground program before it hides a shell. Works item 2 is
+  clarified: a program that starts again, or a newer report, replaces
+  done. Backlog: the 1,024-event cap of `Screen` per read.
+
+Next: M3 feature 2, the row states in the sidebar.
+
 ## 2026-12-08: M3 survey, plan and works list
 
 Two read-only research agents (Claude Code; other terminals and agent

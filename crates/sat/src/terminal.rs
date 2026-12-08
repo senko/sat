@@ -599,6 +599,9 @@ fn after_output(shared: &Rc<Shared>) {
             Event::ClipboardWrite { target, text } if !text.is_empty() => {
                 (shared.callbacks.clipboard_write)(target, &text);
             }
+            // Activity events (bell, notification, progress, program
+            // status, shell marks, reset): M3 feature 2 wires them to
+            // `sat_term::activity::Activity`.
             _ => {}
         }
     }

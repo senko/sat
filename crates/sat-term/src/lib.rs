@@ -10,6 +10,7 @@
 //! (shell lookup, terminfo lookup, [`env`]) and the fixture recorder
 //! `sat-record`.
 
+pub mod activity;
 pub mod env;
 pub mod frame;
 pub mod input;
@@ -25,7 +26,8 @@ pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
 pub use screen::{
     ClipboardTarget, DEFAULT_SCROLLBACK_LINES, Event, MAX_CLIPBOARD_BYTES, MAX_PASTE_BYTES,
-    Progress, Screen, ScreenOptions, ScrollPosition,
+    MAX_STATUS_ID_BYTES, MAX_STATUS_TEXT_BYTES, Progress, PromptMark, Screen, ScreenOptions,
+    ScrollPosition, StatusKind, StatusState,
 };
 pub use selection::Pointer;
 pub use session::{Poll, ReadOutcome, Session, SessionOptions, live_sessions};

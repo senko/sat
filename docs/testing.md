@@ -78,6 +78,9 @@ holds malformed inputs; each feature that reads such input adds cases.
   `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
   whole and in small chunks, then checks frames, text, events, a resize,
   clicks and a drag with `selected_text`, and paste encoding.
+  `crates/sat-term/tests/activity.rs` feeds each file through a `Screen`
+  into an `Activity` (fake clock) and checks that the record count stays
+  at or under 256.
 - `fixtures/hostile/config/*.conf` (see its README; stored byte for byte,
   `-text` in `.gitattributes`) and generated oversized inputs:
   `crates/sat-core/tests/hostile.rs` parses each within a time bound.
