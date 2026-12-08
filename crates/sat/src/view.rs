@@ -1,11 +1,20 @@
 //! `TerminalView`: the GTK widget that shows the screen of one
 //! [`Terminal`] (ADR 0006).
 //!
-//! The widget asks for the size of the terminal grid, draws the grid at the
-//! top left and fills the rest with the background color. It redraws when
-//! the terminal reports a changed screen, when the focus changes (hollow
-//! cursor without focus), and when the scale changes. Drawing is in
-//! [`crate::render`]. Resizing comes with a later M1 feature.
+//! The widget draws the grid at the top left and fills the rest with the
+//! background color. It redraws when the terminal reports a changed screen,
+//! when the focus changes (hollow cursor without focus), and when the scale
+//! changes. Drawing is in [`crate::render`].
+//!
+//! Resize: the grid follows the widget. Each size allocation computes the
+//! columns and rows that fit ([`crate::render::CellMetrics::cells_in`]) and
+//! calls [`Terminal::resize`] when they differ from the terminal's size.
+//! GTK allocates a widget at most once per frame, so a drag resizes at most
+//! once per frame. An allocation of zero size (before the first layout) is
+//! ignored; the minimum size of the widget is one cell, so a 1 x 1 grid
+//! happens only when the user makes the pane that small. The widget asks
+//! for [`DEFAULT_GRID`] as its natural size and for one cell as its
+//! minimum.
 //!
 //! Keyboard input: the view is focusable and takes the focus on a click. A
 //! key controller with an input method (`IMMulticontext`) sees each key
@@ -24,6 +33,7 @@ use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 
 use crate::{
     input::{self, Input},
+    render::CellMetrics,
     terminal::Terminal,
 };
 use sat_term::Action;
@@ -41,6 +51,7 @@ mod imp {
         font,
         render::{DrawParams, Renderer},
         terminal::Terminal,
+        view::DEFAULT_GRID,
     };
 
     #[derive(Default)]
@@ -55,6 +66,8 @@ mod imp {
         /// Hardware keycodes whose press was sent and not yet released
         /// (a second press of one of them is an auto-repeat).
         pub(super) down: RefCell<HashSet<u32>>,
+        /// The handler of the scale changes of the surface.
+        pub(super) surface_scale: RefCell<Option<glib::SignalHandlerId>>,
     }
 
     #[glib::object_subclass]
@@ -83,20 +96,49 @@ mod imp {
     impl WidgetImpl for TerminalView {
         fn measure(&self, orientation: gtk::Orientation, _for_size: i32) -> (i32, i32, i32, i32) {
             let obj = self.obj();
-            let Some(terminal) = self.terminal.get() else {
+            if self.terminal.get().is_none() {
                 return (0, 0, -1, -1);
-            };
+            }
             let Ok(mut renderer) = self.renderer.try_borrow_mut() else {
                 return (0, 0, -1, -1);
             };
             let metrics = renderer.metrics(&obj.pango_context(), self.font(), obj.scale());
-            let (cols, rows) = terminal.size();
-            let (w, h) = metrics.grid_size(cols, rows);
+            let (w, h) = metrics.grid_size(DEFAULT_GRID.0, DEFAULT_GRID.1);
             let (one_w, one_h) = metrics.grid_size(1, 1);
             match orientation {
                 gtk::Orientation::Horizontal => (one_w, w.max(one_w), -1, -1),
                 _ => (one_h, h.max(one_h), -1, -1),
             }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            self.obj().fit_grid(width, height);
+        }
+
+        fn realize(&self) {
+            self.parent_realize();
+            // A fractional scale can change without a scale factor change.
+            let obj = self.obj();
+            if let Some(surface) = obj.native().and_then(|n| n.surface()) {
+                let weak = obj.downgrade();
+                let id = surface.connect_scale_notify(move |_| {
+                    if let Some(view) = weak.upgrade() {
+                        view.queue_resize();
+                        view.queue_draw();
+                    }
+                });
+                self.surface_scale.replace(Some(id));
+            }
+        }
+
+        fn unrealize(&self) {
+            if let Some(id) = self.surface_scale.take()
+                && let Some(surface) = self.obj().native().and_then(|n| n.surface())
+            {
+                surface.disconnect(id);
+            }
+            self.parent_unrealize();
         }
 
         fn snapshot(&self, snapshot: &gtk::Snapshot) {
@@ -141,6 +183,10 @@ mod imp {
     }
 }
 
+/// The natural size of the view in columns and rows: what the window asks
+/// for at first, before the user resizes it.
+pub(crate) const DEFAULT_GRID: (u16, u16) = (100, 30);
+
 glib::wrapper! {
     /// The widget that shows one terminal.
     pub(crate) struct TerminalView(ObjectSubclass<imp::TerminalView>)
@@ -165,6 +211,59 @@ impl TerminalView {
     /// The terminal that the view shows.
     pub(crate) fn terminal(&self) -> Option<&Terminal> {
         self.imp().terminal.get()
+    }
+
+    /// Sizes the terminal to the grid that fits into `width` x `height`
+    /// logical pixels. Does nothing when the size is zero or the grid is
+    /// already right.
+    fn fit_grid(&self, width: i32, height: i32) {
+        let imp = self.imp();
+        let Some(terminal) = imp.terminal.get() else {
+            return;
+        };
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let Some(metrics) = self.metrics() else {
+            return;
+        };
+        let grid = metrics.cells_in(width, height);
+        if grid == terminal.size() && terminal.cell_px() == (metrics.width, metrics.height) {
+            return;
+        }
+        log::debug!(
+            "resize to {}x{} cells ({width}x{height} px at scale {})",
+            grid.0,
+            grid.1,
+            metrics.scale
+        );
+        if let Err(e) = terminal.resize(grid.0, grid.1, (metrics.width, metrics.height)) {
+            log::warn!("cannot resize the terminal: {e}");
+        }
+        self.queue_draw();
+    }
+
+    /// The cell metrics for the current font and scale, `None` while the
+    /// renderer is in use.
+    fn metrics(&self) -> Option<CellMetrics> {
+        let imp = self.imp();
+        let mut renderer = imp.renderer.try_borrow_mut().ok()?;
+        Some(renderer.metrics(&self.pango_context(), imp.font(), self.scale()))
+    }
+
+    /// The grid size in columns and rows. For the automation interface.
+    pub(crate) fn grid_size(&self) -> Option<(u16, u16)> {
+        self.terminal().map(Terminal::size)
+    }
+
+    /// The cell size and the widget size, all in device pixels: `(cell
+    /// width, cell height, widget width, widget height)`. For the
+    /// automation interface.
+    pub(crate) fn geometry(&self) -> Option<(u32, u32, u32, u32)> {
+        let m = self.metrics()?;
+        // Rounded down, as in `CellMetrics::cells_in`.
+        let px = |logical: i32| (f64::from(logical.max(0)) * m.scale).floor() as u32;
+        Some((m.width, m.height, px(self.width()), px(self.height())))
     }
 
     /// Connects the focus, click and key controllers and the input method.

@@ -3,6 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 5, resize
+
+- The grid follows the size of the terminal view: window resize and
+  dragging the sidebar handle (product requirement 7). floor(px / cell)
+  in device pixels, clamped to 1×1…1000×500; `Session::resize` resizes
+  the PTY (with pixel sizes) and reflows the terminal. At most one resize
+  per frame. The view's natural size is 100×30 cells.
+- Automation: `GridSize`, `ViewGeometry`, `WindowSize`,
+  `SetSidebarWidth`, `SetWindowSize` (ADR 0009 addendum). Under Xvfb
+  without a window manager, `set_default_size` on the mapped window
+  resizes it.
+- 7 GUI tests (sidebar and window resize with `tput`, reflow of a long
+  line, no stale pixels, 51 quick resizes, a one-cell view) and 5 unit
+  tests for the grid computation. The golden tests now fix the view size;
+  the two scale-2 goldens were regenerated for the new view size. The box
+  drawing golden is pixel-identical in the old area. The attributes golden
+  now shows the full 80-cell 24-bit gradients: the old window cut them at
+  78–79 columns.
+
+Review (clean context): no bugs; resize, render and keyboard tests green,
+also with 4 parallel runs. Fixed: the grid computation rounds the device
+size down (at a fractional scale a column could overhang the widget by
+less than a pixel).
+- Found while checking the goldens: on row 2 of the attributes golden,
+  something paints the background color over the bottom of row 1 at the
+  columns of "overline" (it cuts the white "inverse" box). It is in the
+  goldens that the owner confirmed in feature 3; fix next, as its own
+  commit.
+
 ## 2026-12-08: M1 feature 4, keyboard input
 
 - Keys reach the program (ADR 0010): an `EventControllerKey` with an

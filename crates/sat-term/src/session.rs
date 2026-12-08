@@ -382,6 +382,8 @@ impl Session {
         let cols = cols.max(1);
         let rows = rows.max(1);
         let (cw, ch) = cell_px;
+        // The PTY first: if the terminal resize then fails, `self.size`
+        // keeps the old size, and the caller's next resize tries again.
         self.pty
             .resize(pty_process::Size::new_with_pixel(
                 rows,
@@ -393,6 +395,8 @@ impl Session {
         self.screen.resize(cols, rows, cw, ch)?;
         self.size = (cols, rows);
         self.cell_px = cell_px;
+        // A resize can trigger a report (in-band size reports, mode 2048).
+        self.answer_queries();
         Ok(())
     }
 

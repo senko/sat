@@ -21,6 +21,10 @@ const WAIT: Duration = Duration::from_secs(30);
 
 const SHELL: u64 = 1;
 
+/// The size of the terminal view in the golden screenshots, in logical
+/// pixels (at scale 2: 749 x 480).
+const VIEW: (u32, u32) = (749, 644);
+
 /// Hides the cursor, clears the screen and homes the cursor.
 const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
 
@@ -29,6 +33,13 @@ const CLEAR: &str = "\x1b[?25l\x1b[2J\x1b[H";
 fn show(name: &str, env: &[(&str, &str)], content: &str) -> Sat {
     let sat = Sat::start_with_env(name, env);
     sat.expect_text(SHELL, "$", WAIT);
+    // A fixed view size, so that the screenshots have a fixed size (the
+    // window gets no other size without a window manager).
+    if env.contains(&("GDK_SCALE", "2")) {
+        sat.fit_view(SHELL, (749, 480), 2, 100);
+    } else {
+        sat.fit_view(SHELL, VIEW, 1, 240);
+    }
     sat.feed_output(SHELL, format!("{CLEAR}{content}").as_bytes());
     sat
 }

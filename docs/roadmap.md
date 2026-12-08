@@ -70,7 +70,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
    config, so that they do not depend on the machine.
 4. (done) Keyboard input: libghostty-vt key encoder, input method (compose, dead
    keys).
-5. Resize: widget size to rows and columns, PTY and terminal resize.
+5. (done) Resize: widget size to rows and columns, PTY and terminal resize.
 6. Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
    input.
 7. Selection and clipboard.
@@ -194,6 +194,11 @@ needs attention (bell or notification; stays until the tab is shown).
   widget origin); preedit with per-segment attributes; Num lock is not
   reported (no GDK 4 mask); JIS and Hangul/Hanja keys (evdev 85, 89–95,
   122, 123) map to `Unidentified` (their text is still sent) (ADR 0010).
+- Resize: no debounce; a drag sends one SIGWINCH and one reflow per frame
+  (check with a large scrollback). The window size is not saved.
+  `ScreenText` shows soft-wrapped rows as separate lines. A D-Bus signal
+  or a server-side wait for a finished resize would replace the polling
+  in the resize tests.
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits; a mutable list of shells and

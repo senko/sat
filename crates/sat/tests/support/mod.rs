@@ -48,6 +48,10 @@ const OBJECT_PATH: &str = "/net/senko/Sat/Automation";
 /// The line that sat prints when the automation interface is ready.
 const READY_LINE: &str = "sat-automation-ready";
 
+/// Pixels that the window default size has more than the window size that
+/// `WindowSize` reports (the window frame, one value for both axes).
+const WINDOW_SHADOW: i32 = 10;
+
 /// How long Xvfb, dbus-daemon and sat may take to start.
 pub(crate) const START_DEADLINE: Duration = Duration::from_secs(60);
 
@@ -580,6 +584,98 @@ impl Sat {
         )
         .unwrap_or_else(|e| panic!("Screenshot: {e}\nlog:\n{}", self.log()));
         path
+    }
+
+    /// `GridSize(id)`: columns and rows of the terminal.
+    pub(crate) fn grid_size(&self, id: u64) -> (u16, u16) {
+        let reply = self
+            .call("GridSize", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .expect("GridSize");
+        reply.get::<(u16, u16)>().expect("GridSize replies (qq)")
+    }
+
+    /// `ViewGeometry(id)`: cell width, cell height, view width and view
+    /// height, all in device pixels.
+    pub(crate) fn view_geometry(&self, id: u64) -> (u32, u32, u32, u32) {
+        let reply = self
+            .call("ViewGeometry", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .expect("ViewGeometry");
+        reply
+            .get::<(u32, u32, u32, u32)>()
+            .expect("ViewGeometry replies (uuuu)")
+    }
+
+    /// `SetSidebarWidth(width)`.
+    pub(crate) fn set_sidebar_width(&self, width: i32) {
+        self.call(
+            "SetSidebarWidth",
+            Some(&(width,).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .expect("SetSidebarWidth");
+    }
+
+    /// `SetWindowSize(width, height)`.
+    pub(crate) fn set_window_size(&self, width: i32, height: i32) {
+        self.call(
+            "SetWindowSize",
+            Some(&(width, height).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .expect("SetWindowSize");
+    }
+
+    /// `WindowSize()`: the size of the window in logical pixels.
+    pub(crate) fn window_size(&self) -> (i32, i32) {
+        let reply = self
+            .call("WindowSize", None, CALL_TIMEOUT)
+            .expect("WindowSize");
+        reply.get::<(i32, i32)>().expect("WindowSize replies (ii)")
+    }
+
+    /// Sets the window size and waits until the window has it. The window
+    /// reports its size without the shadow margin of the window frame,
+    /// [`WINDOW_SHADOW`] on each side of the default size.
+    pub(crate) fn resize_window(&self, width: i32, height: i32) {
+        self.set_window_size(width, height);
+        let reported = (width - WINDOW_SHADOW, height - WINDOW_SHADOW);
+        let deadline = Instant::now() + START_DEADLINE;
+        while self.window_size() != reported {
+            assert!(
+                Instant::now() < deadline,
+                "the window did not get the size {width}x{height}; it has {:?}\nlog:\n{}",
+                self.window_size(),
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Makes the terminal view `size` logical pixels (at `scale`), so that
+    /// screenshots have a fixed size. The sidebar gets `sidebar` pixels.
+    /// Without a window manager nothing else sets the window size. GTK
+    /// limits the default size of a window to its monitor: choose a size
+    /// that fits. Panics when the view does not get the size.
+    pub(crate) fn fit_view(&self, id: u64, size: (u32, u32), scale: u32, sidebar: i32) {
+        self.set_sidebar_width(sidebar);
+        // Measure the space around the view with a probe size.
+        let probe = (700, 400);
+        self.resize_window(probe.0, probe.1);
+        let g = self.view_geometry(id);
+        let around = |probe: i32, view: u32| probe - (view / scale) as i32;
+        let (around_w, around_h) = (around(probe.0, g.2), around(probe.1, g.3));
+        let window = (size.0 as i32 + around_w, size.1 as i32 + around_h);
+        self.resize_window(window.0, window.1);
+        let g = self.view_geometry(id);
+        assert_eq!(
+            (g.2, g.3),
+            (size.0 * scale, size.1 * scale),
+            "the view does not have the wanted size; the window is {window:?}"
+        );
+        // Bash redraws its prompt after SIGWINCH. When it has run a command
+        // that was typed after the resizes, it has handled the signals.
+        self.send_text(id, "echo fit-$((1+1))\n");
+        self.expect_text(id, "fit-2", START_DEADLINE);
     }
 
     /// `WindowTitle()`.

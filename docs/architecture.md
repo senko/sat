@@ -82,6 +82,15 @@ without a display (ground rules, requirement 14).
   (hollow cursor without it), screenshot to PNG. It takes the focus on a
   click and handles keys with an `EventControllerKey` and an
   `IMMulticontext`; the preedit text is drawn at the cursor.
+- Sizing: on each size allocation the view computes
+  cols = floor(width / cell width) and rows = floor(height / cell height)
+  in device pixels (at least 1×1, at most 1000×500) and calls
+  `Terminal::resize` (PTY window size with pixels, and libghostty-vt's
+  reflow) when the grid changes. GTK allocates once per frame, so dragging
+  the window edge or the sidebar handle resizes at most once per frame.
+  The pixels left at the right and bottom show the background. The
+  renderer clears its row cache when the grid changes. The view's natural
+  size is 100×30 cells; the window's default size fits it.
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
   the encoder.

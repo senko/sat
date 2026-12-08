@@ -79,7 +79,7 @@ fn activate(app: &adw::Application, automation: bool) {
         window.present();
         return;
     }
-    let (window, paned) = build_window(app);
+    let (window, paned, sidebar) = build_window(app);
     let weak = window.downgrade();
     let title_window = window.downgrade();
     let callbacks = Callbacks {
@@ -108,11 +108,14 @@ fn activate(app: &adw::Application, automation: bool) {
     };
     let view = TerminalView::new(&shell);
     paned.set_end_child(Some(&view));
+    set_default_size(&window, &paned, &sidebar, &view);
+    window.present();
     view.grab_focus();
     if automation {
         let target = automation::Target {
             shells: vec![view.clone()],
             window: window.clone().upcast(),
+            paned: paned.clone(),
             app: app.clone().upcast(),
         };
         if let Err(e) = automation::export(target) {
@@ -128,9 +131,33 @@ fn activate(app: &adw::Application, automation: bool) {
     });
 }
 
-/// Creates and shows the main window. Returns it and the paned whose end
-/// child is the terminal pane.
-fn build_window(app: &adw::Application) -> (adw::ApplicationWindow, gtk::Paned) {
+/// Sets the default size of the window to what fits the sidebar (at its
+/// initial width) and the terminal view at its natural size
+/// ([`view::DEFAULT_GRID`]), plus the header bar and the window frame.
+/// The user's resizing, and the saved size of a later milestone, replace
+/// it.
+fn set_default_size(
+    window: &adw::ApplicationWindow,
+    paned: &gtk::Paned,
+    sidebar: &gtk::ScrolledWindow,
+    view: &TerminalView,
+) {
+    let width_of = |w: &gtk::Widget| w.measure(gtk::Orientation::Horizontal, -1).1;
+    let height_of = |w: &gtk::Widget| w.measure(gtk::Orientation::Vertical, -1).1;
+    // The paned asks for its children's natural widths plus the handle.
+    let handle =
+        width_of(paned.upcast_ref()) - width_of(sidebar.upcast_ref()) - width_of(view.upcast_ref());
+    let width = SIDEBAR_WIDTH + handle.max(0) + width_of(view.upcast_ref());
+    let bar = adw::HeaderBar::new();
+    let height = height_of(view.upcast_ref()) + height_of(bar.upcast_ref());
+    window.set_default_size(width, height);
+}
+
+/// Creates the main window (not yet shown). Returns it, the paned whose
+/// end child is the terminal pane, and the sidebar.
+fn build_window(
+    app: &adw::Application,
+) -> (adw::ApplicationWindow, gtk::Paned, gtk::ScrolledWindow) {
     let sidebar = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .child(&gtk::Label::new(Some("Projects")))
@@ -142,6 +169,8 @@ fn build_window(app: &adw::Application) -> (adw::ApplicationWindow, gtk::Paned) 
         .position(SIDEBAR_WIDTH)
         .resize_start_child(false)
         .shrink_start_child(false)
+        .resize_end_child(true)
+        .shrink_end_child(true)
         .build();
 
     let content = adw::ToolbarView::new();
@@ -151,10 +180,7 @@ fn build_window(app: &adw::Application) -> (adw::ApplicationWindow, gtk::Paned) 
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title(DEFAULT_TITLE)
-        .default_width(1000)
-        .default_height(700)
         .content(&content)
         .build();
-    window.present();
-    (window, paned)
+    (window, paned, sidebar)
 }

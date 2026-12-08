@@ -45,6 +45,10 @@ const MAX_KEYS: usize = 1000;
 /// The most bytes that one `FeedOutput` call takes (16 MiB).
 const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
 
+/// The largest width or height in pixels that `SetSidebarWidth` and
+/// `SetWindowSize` take.
+const MAX_PIXELS: i32 = 16_384;
+
 const INTROSPECTION_XML: &str = r#"
 <node>
   <interface name="net.senko.Sat.Automation">
@@ -84,6 +88,29 @@ const INTROSPECTION_XML: &str = r#"
     <method name="WindowTitle">
       <arg direction="out" name="title" type="s"/>
     </method>
+    <method name="GridSize">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="cols" type="q"/>
+      <arg direction="out" name="rows" type="q"/>
+    </method>
+    <method name="ViewGeometry">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="cell_width" type="u"/>
+      <arg direction="out" name="cell_height" type="u"/>
+      <arg direction="out" name="width" type="u"/>
+      <arg direction="out" name="height" type="u"/>
+    </method>
+    <method name="WindowSize">
+      <arg direction="out" name="width" type="i"/>
+      <arg direction="out" name="height" type="i"/>
+    </method>
+    <method name="SetSidebarWidth">
+      <arg direction="in" name="width" type="i"/>
+    </method>
+    <method name="SetWindowSize">
+      <arg direction="in" name="width" type="i"/>
+      <arg direction="in" name="height" type="i"/>
+    </method>
     <method name="Quit"/>
   </interface>
 </node>
@@ -95,6 +122,8 @@ pub(crate) struct Target {
     pub(crate) shells: Vec<TerminalView>,
     /// The main window.
     pub(crate) window: gtk::Window,
+    /// The paned between the sidebar and the terminal pane.
+    pub(crate) paned: gtk::Paned,
     /// The application, for `Quit`.
     pub(crate) app: gtk::Application,
 }
@@ -224,6 +253,12 @@ fn handle_call(
             let title = target.window.title().map(String::from).unwrap_or_default();
             invocation.return_value(Some(&(title,).to_variant()));
         }
+        "WindowSize" => {
+            let size = (target.window.width(), target.window.height());
+            invocation.return_value(Some(&size.to_variant()));
+        }
+        "GridSize" | "ViewGeometry" => view_info(target, method, params, invocation),
+        "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
         "Quit" => {
             invocation.return_value(None);
             target.app.quit();
@@ -249,6 +284,62 @@ fn send_keys(target: &Target, params: &glib::Variant, invocation: gio::DBusMetho
         }),
         None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
     }
+}
+
+/// `GridSize(id)` and `ViewGeometry(id)`.
+fn view_info(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let Some((id,)) = params.get::<(u64,)>() else {
+        return invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "wrong arguments for this method",
+        );
+    };
+    with_view(target, id, invocation, |view, invocation| {
+        let reply = if method == "GridSize" {
+            view.grid_size().map(|g| g.to_variant())
+        } else {
+            view.geometry().map(|g| g.to_variant())
+        };
+        match reply {
+            Some(reply) => invocation.return_value(Some(&reply)),
+            None => invocation.return_dbus_error(ERR_FAILED, "the view has no size yet"),
+        }
+    });
+}
+
+/// `SetSidebarWidth(width)` and `SetWindowSize(width, height)`: the sizes
+/// that tests use to resize the view without a window manager.
+fn set_size(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    let valid = 0..=MAX_PIXELS;
+    if method == "SetSidebarWidth"
+        && let Some((width,)) = params.get::<(i32,)>()
+        && valid.contains(&width)
+    {
+        target.paned.set_position(width);
+        return invocation.return_value(None);
+    }
+    if method == "SetWindowSize"
+        && let Some((w, h)) = params.get::<(i32, i32)>()
+        && (1..=MAX_PIXELS).contains(&w)
+        && (1..=MAX_PIXELS).contains(&h)
+    {
+        target.window.set_default_size(w, h);
+        return invocation.return_value(None);
+    }
+    invocation.return_dbus_error(
+        "org.freedesktop.DBus.Error.InvalidArgs",
+        "wrong arguments for this method",
+    );
 }
 
 /// `SetFocus(id, focused)`.

@@ -99,6 +99,17 @@ because Unix socket paths are limited to 108 bytes; the guard removes it. sat ru
 `GDK_DEBUG=no-portals` in the tests, so that the private bus starts no
 gvfs or portal helpers.
 
+## Resize tests
+
+`crates/sat/tests/resize.rs` changes the view size with `SetSidebarWidth`
+and `SetWindowSize` and checks `GridSize`, `tput cols` and `tput lines`,
+reflow, and that no stale pixels stay after a shrink and grow. There is
+no D-Bus signal for a finished resize, so these tests poll `GridSize` and
+`ViewGeometry` (every 20 ms, with the usual deadline). `Sat::fit_view`
+gives the view an exact size; the golden tests use it, because the window
+follows the natural size of the view. After a resize bash redraws its
+prompt: run a command and wait for its output before feeding content.
+
 ## Keyboard tests
 
 `crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a

@@ -74,3 +74,14 @@ Both exist only with `--automation`, like the other methods.
   `org.freedesktop.DBus.Error.InvalidArgs` and sends nothing.
 - `SetFocus(t id, b focused)`: focuses the terminal view, or clears the
   window focus.
+
+## Addendum: methods for resizing (2026-12-08)
+
+- `GridSize(t id) -> (qq)`: columns and rows of the terminal.
+- `ViewGeometry(t id) -> (uuuu)`: cell width and height, view width and
+  height, in device pixels.
+- `WindowSize() -> (ii)`: the window's size.
+- `SetSidebarWidth(i px)`: the position of the sidebar handle.
+- `SetWindowSize(i w, i h)`: the default size of the mapped window. Under
+  Xvfb without a window manager this resizes the window; GTK limits it to
+  the monitor size.

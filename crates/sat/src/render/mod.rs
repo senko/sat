@@ -6,7 +6,8 @@
 //! rectangles (curly underlines as a stroked path). Each row becomes one
 //! render node, cached by the row's identity and reused while the row is
 //! not dirty. The cursor is drawn last, outside the cache. Cell metrics are
-//! whole device pixels ([`model::CellMetrics`]).
+//! whole device pixels ([`model::CellMetrics`]). A change of the grid size
+//! (resize) empties the cache.
 //!
 //! Nothing here panics on program output: all indexing is checked, and a
 //! frame that cannot be read draws the background only.
@@ -84,6 +85,9 @@ pub(crate) struct Renderer {
     lines: Vec<Span<(Line, Paint)>>,
     runs: Vec<TextRun>,
     stats: Stats,
+    /// The grid size (columns, rows) of the last frame. A different size
+    /// empties the row cache.
+    grid: (u16, u16),
 }
 
 /// Reads the font values of `font` at `scale` from Pango.
@@ -173,6 +177,14 @@ impl Renderer {
         p: &DrawParams<'_>,
     ) {
         let metrics = self.metrics(p.pango, p.font, p.scale);
+        // After a resize every row can differ (reflow, new width), and
+        // libghostty-vt may keep row identities: rebuild all rows. Resizes
+        // are rare, so the cost does not matter.
+        let grid = (screen.cols(), screen.rows());
+        if grid != self.grid {
+            self.grid = grid;
+            self.cache.clear();
+        }
         let cache = &self.cache;
         let read = screen.read_frame(&mut self.frame, |key, dirty| {
             dirty || !cache.contains_key(&key)

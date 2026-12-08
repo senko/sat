@@ -11,6 +11,9 @@ use sat_term::frame::{Cell, CellStyle, CursorShape, Rgb, Underline};
 /// Pango units per pixel (`PANGO_SCALE`).
 const PANGO_UNITS: f64 = 1024.0;
 
+/// The largest grid (columns, rows) that the widget gives the terminal.
+pub(crate) const MAX_GRID: (u16, u16) = (1000, 500);
+
 /// Opacity of faint text (SGR 2), as Ghostty's default `faint-opacity`.
 pub(crate) const FAINT_ALPHA: u8 = 128;
 
@@ -116,6 +119,23 @@ impl CellMetrics {
             strike_top,
             strike_thickness,
         }
+    }
+
+    /// The grid that fits into a widget of `width` x `height` logical
+    /// pixels: whole cells, at least 1 x 1, at most [`MAX_GRID`]. The
+    /// leftover pixels at the right and bottom stay background. The
+    /// device size rounds down, so that at a fractional scale no column
+    /// overhangs the widget.
+    pub(crate) fn cells_in(&self, width: i32, height: i32) -> (u16, u16) {
+        let device = |logical: i32| (f64::from(logical.max(0)) * self.scale).floor() as u64;
+        let fit = |logical: i32, cell: u32, max: u16| {
+            let n = device(logical) / u64::from(cell.max(1));
+            u16::try_from(n).unwrap_or(max).clamp(1, max)
+        };
+        (
+            fit(width, self.width, MAX_GRID.0),
+            fit(height, self.height, MAX_GRID.1),
+        )
     }
 
     /// Device pixels to logical pixels.
@@ -394,6 +414,65 @@ mod tests {
             wide: false,
             style,
         }
+    }
+
+    fn metrics(scale: f64, width: u32, height: u32) -> CellMetrics {
+        CellMetrics {
+            scale,
+            width,
+            height,
+            ascent: height,
+            underline_top: 0,
+            line_thickness: 1,
+            strike_top: 0,
+            strike_thickness: 1,
+        }
+    }
+
+    #[test]
+    fn grid_rounds_down_to_whole_cells() {
+        let m = metrics(1.0, 9, 18);
+        assert_eq!(m.cells_in(900, 540), (100, 30));
+        assert_eq!(m.cells_in(908, 557), (100, 30));
+        assert_eq!(m.cells_in(909, 558), (101, 31));
+    }
+
+    #[test]
+    fn grid_is_at_least_one_cell() {
+        let m = metrics(1.0, 9, 18);
+        assert_eq!(m.cells_in(0, 0), (1, 1));
+        assert_eq!(m.cells_in(-5, 3), (1, 1));
+        assert_eq!(m.cells_in(8, 17), (1, 1));
+    }
+
+    #[test]
+    fn grid_is_capped() {
+        let m = metrics(1.0, 1, 1);
+        assert_eq!(m.cells_in(i32::MAX, i32::MAX), MAX_GRID);
+        assert_eq!(m.cells_in(1000, 501), (1000, 500));
+        let big = metrics(2.0, 1, 1);
+        assert_eq!(big.cells_in(i32::MAX, 10), (MAX_GRID.0, 20));
+    }
+
+    #[test]
+    fn grid_counts_device_pixels() {
+        // Scale 2: cells are 18 x 36 device pixels, 9 x 18 logical.
+        let m = metrics(2.0, 18, 36);
+        assert_eq!(m.cells_in(900, 540), (100, 30));
+        assert_eq!(m.cells_in(899, 539), (99, 29));
+        // Scale 1.5: 1000 logical pixels are 1500 device pixels.
+        let f = metrics(1.5, 10, 20);
+        assert_eq!(f.cells_in(1000, 100), (150, 7));
+        // 13 logical pixels are 19.5 device pixels: one column of 10.
+        // Rounding up to 20 would give a second column that overhangs.
+        assert_eq!(f.cells_in(13, 20), (1, 1));
+        assert_eq!(f.cells_in(14, 20), (2, 1));
+    }
+
+    #[test]
+    fn grid_with_zero_cell_size_does_not_divide_by_zero() {
+        let m = metrics(1.0, 0, 0);
+        assert_eq!(m.cells_in(10, 10), (10, 10));
     }
 
     /// `DejaVu Sans Mono` 11 pt at 96 dpi, as Pango reports it (rounded).

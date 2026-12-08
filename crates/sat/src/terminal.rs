@@ -35,7 +35,8 @@ const READ_CHUNK: usize = 64 * 1024;
 /// get the output that is still in the PTY (64 × 64 KiB = 4 MiB).
 const MAX_DRAIN_READS: usize = 64;
 
-/// Columns and rows until the renderer sizes the terminal.
+/// Columns and rows until the view gets its first size allocation and
+/// sizes the terminal ([`Terminal::resize`]).
 const INITIAL_SIZE: (u16, u16) = (80, 24);
 
 /// The window title when the shell sets none, or an unusable one.
@@ -226,6 +227,30 @@ impl Terminal {
     /// The size of the terminal in columns and rows.
     pub(crate) fn size(&self) -> (u16, u16) {
         self.shared.state.borrow().session.size()
+    }
+
+    /// The cell size in pixels that the last resize set, `(0, 0)` before.
+    pub(crate) fn cell_px(&self) -> (u32, u32) {
+        self.shared.state.borrow().session.cell_px()
+    }
+
+    /// Resizes the PTY (with the cell size in pixels) and the terminal,
+    /// which reflows its lines; the shell gets SIGWINCH. Handles events,
+    /// waiters and the redraw as after output.
+    pub(crate) fn resize(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell_px: (u32, u32),
+    ) -> Result<(), sat_term::Error> {
+        self.shared
+            .state
+            .borrow_mut()
+            .session
+            .resize(cols, rows, cell_px)?;
+        update_write_watch(&self.shared);
+        after_output(&self.shared);
+        Ok(())
     }
 
     /// Runs `f` with the screen, for the renderer. Returns `None` when the

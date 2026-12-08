@@ -210,6 +210,7 @@ fn focus_reports_follow_the_focus() {
 fn unfocused_cursor_is_hollow() {
     let sat = Sat::start("k-hollow");
     sat.expect_text(SHELL, "$", WAIT);
+    sat.fit_view(SHELL, (749, 644), 1, 240);
     sat.feed_output(SHELL, b"\x1b[2J\x1b[Hfocus test: type here\x1b[?25h");
     let focused = sat.screenshot(SHELL, "focused");
     sat.set_focus(SHELL, false);
