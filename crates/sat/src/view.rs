@@ -34,12 +34,15 @@
 //! Shift+PageDown ([`input::intercept`]) scroll one page in the primary
 //! screen. Input to the shell scrolls to the bottom (in `sat_term::Session`).
 
+mod pointer;
+
 use std::path::Path;
 
 use anyhow::{Context as _, anyhow};
 use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::*};
 
 use crate::{
+    clipboard::Kind,
     input::{self, Input, Shortcut},
     render::CellMetrics,
     terminal::Terminal,
@@ -127,6 +130,9 @@ mod imp {
         pub(super) wheel_rows: Cell<f64>,
         /// The handler of the scale changes of the surface.
         pub(super) surface_scale: RefCell<Option<glib::SignalHandlerId>>,
+        /// The start of the clock that times the clicks of the selection
+        /// gesture (set at the first press).
+        pub(super) epoch: OnceCell<Instant>,
     }
 
     #[glib::object_subclass]
@@ -347,14 +353,7 @@ impl TerminalView {
         });
         self.add_controller(focus);
 
-        let click = gtk::GestureClick::new();
-        let weak = self.downgrade();
-        click.connect_pressed(move |_, _, _, _| {
-            if let Some(view) = weak.upgrade() {
-                view.grab_focus();
-            }
-        });
-        self.add_controller(click);
+        self.setup_pointer();
 
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
         let weak = self.downgrade();
@@ -502,6 +501,14 @@ impl TerminalView {
                     return false;
                 }
                 terminal.scroll_pages(pages);
+                true
+            }
+            Shortcut::Copy => {
+                self.copy_selection();
+                true
+            }
+            Shortcut::Paste => {
+                self.paste_from(Kind::Clipboard);
                 true
             }
         }

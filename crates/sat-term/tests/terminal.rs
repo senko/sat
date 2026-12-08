@@ -6,9 +6,12 @@
 //! `SAT_RANDOM_STREAMS` (default 20), `SAT_RANDOM_STREAM_BYTES` (default
 //! 262144).
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use sat_term::{Frame, Screen};
+use sat_term::{Frame, Pointer, Screen};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
@@ -74,6 +77,33 @@ fn feed_and_check(bytes: &[u8], what: &str) {
         screen
             .plain_text()
             .unwrap_or_else(|e| panic!("{what}: plain_text after resize: {e}"));
+        // Selection (also a triple click) and paste on whatever the stream
+        // left on the screen.
+        let at = |x: f64, y: f64| Pointer { x, y };
+        for (i, (from, to)) in [((3.0, 3.0), (400.0, 90.0)), ((-5.0, 1e9), (0.0, 0.0))]
+            .into_iter()
+            .enumerate()
+        {
+            for click in 0..3u64 {
+                let time = Duration::from_millis((i as u64) * 10_000 + click);
+                screen
+                    .selection_press(at(from.0, from.1), time)
+                    .expect(what);
+                screen.selection_release(at(from.0, from.1)).expect(what);
+            }
+            screen.selection_drag(at(to.0, to.1)).expect(what);
+            let _ = screen
+                .selected_text()
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            screen.feed(bytes.get(..bytes.len().min(512)).unwrap_or(&[]));
+            let _ = screen
+                .selected_text()
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+        }
+        screen.clear_selection();
+        screen
+            .encode_paste(&String::from_utf8_lossy(bytes))
+            .expect(what);
         let _ = screen.take_events();
         let _ = screen.take_replies();
     }

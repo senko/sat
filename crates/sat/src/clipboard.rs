@@ -1,0 +1,138 @@
+//! The GDK clipboards that sat uses: the CLIPBOARD (Ctrl+Shift+C and
+//! Ctrl+Shift+V, OSC 52 writes with the target `c`) and the PRIMARY
+//! selection (set when a selection ends, pasted by the middle button, OSC
+//! 52 with the target `p` or `s`).
+//!
+//! Clipboard content is untrusted input from other applications: only text
+//! is read, and what the terminal does with it is limited by
+//! [`sat_term::Screen::encode_paste`] (sanitizing, 64 MiB at most).
+
+use gtk::{gdk, gio, glib, prelude::*};
+use sat_term::ClipboardTarget;
+
+/// Which clipboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The system clipboard.
+    Clipboard,
+    /// The primary selection.
+    Primary,
+}
+
+impl Kind {
+    /// Parses the name that the automation interface uses.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        match name {
+            "clipboard" => Some(Self::Clipboard),
+            "primary" => Some(Self::Primary),
+            _ => None,
+        }
+    }
+
+    /// The GDK clipboard of this kind on `display`.
+    pub(crate) fn on(self, display: &gdk::Display) -> gdk::Clipboard {
+        match self {
+            Self::Clipboard => display.clipboard(),
+            Self::Primary => display.primary_clipboard(),
+        }
+    }
+}
+
+impl From<ClipboardTarget> for Kind {
+    fn from(target: ClipboardTarget) -> Self {
+        match target {
+            ClipboardTarget::Clipboard => Self::Clipboard,
+            ClipboardTarget::Primary => Self::Primary,
+        }
+    }
+}
+
+/// Puts `text` into the clipboard `kind`.
+pub(crate) fn set_text(display: &gdk::Display, kind: Kind, text: &str) {
+    kind.on(display).set_text(text);
+}
+
+/// The most bytes that sat reads from a clipboard: the limit of the paste
+/// encoder. More is refused before it is in memory (another application
+/// can offer any amount).
+const MAX_CLIPBOARD_BYTES: usize = sat_term::screen::MAX_PASTE_BYTES;
+
+/// Bytes per read from the clipboard stream.
+const READ_CHUNK: usize = 64 * 1024;
+
+/// Text formats that sat asks for, in order; GDK picks one that the owner
+/// of the clipboard offers.
+const TEXT_MIME_TYPES: [&str; 5] = [
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+    "STRING",
+    "TEXT",
+];
+
+/// Reads the text of the clipboard `kind` and calls `done` with it: `None`
+/// when the clipboard holds no text (empty, or another content type), `Err`
+/// when the read failed or the text is larger than
+/// [`MAX_CLIPBOARD_BYTES`]. `done` runs later, from the main loop. Invalid
+/// UTF-8 becomes U+FFFD.
+pub(crate) fn read_text(
+    display: &gdk::Display,
+    kind: Kind,
+    done: impl FnOnce(Result<Option<String>, glib::Error>) + 'static,
+) {
+    let clipboard = kind.on(display);
+    glib::MainContext::default().spawn_local(async move {
+        done(read_bounded(&clipboard).await);
+    });
+}
+
+/// Reads the clipboard's text as a stream, at most [`MAX_CLIPBOARD_BYTES`].
+async fn read_bounded(clipboard: &gdk::Clipboard) -> Result<Option<String>, glib::Error> {
+    let stream = match clipboard
+        .read_future(&TEXT_MIME_TYPES, glib::Priority::DEFAULT)
+        .await
+    {
+        Ok((stream, _mime)) => stream,
+        // GDK reports "Format ... not supported" (NOT_FOUND) when no format
+        // of the content is text, also when the clipboard is empty.
+        Err(e)
+            if e.matches(gio::IOErrorEnum::NotFound)
+                || e.matches(gio::IOErrorEnum::NotSupported) =>
+        {
+            return Ok(None);
+        }
+        Err(e) => return Err(e),
+    };
+    let mut bytes = Vec::new();
+    loop {
+        let chunk = stream
+            .read_bytes_future(READ_CHUNK, glib::Priority::DEFAULT)
+            .await?;
+        if chunk.is_empty() {
+            break;
+        }
+        if bytes.len().saturating_add(chunk.len()) > MAX_CLIPBOARD_BYTES {
+            let _ = stream.close_future(glib::Priority::DEFAULT).await;
+            return Err(glib::Error::new(
+                gio::IOErrorEnum::MessageTooLarge,
+                "the clipboard text is larger than 64 MiB",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_of_the_clipboards() {
+        assert_eq!(Kind::parse("clipboard"), Some(Kind::Clipboard));
+        assert_eq!(Kind::parse("primary"), Some(Kind::Primary));
+        assert_eq!(Kind::parse("Clipboard"), None);
+        assert_eq!(Kind::parse(""), None);
+        assert_eq!(Kind::from(ClipboardTarget::Primary), Kind::Primary);
+    }
+}

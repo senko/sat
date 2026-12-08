@@ -30,7 +30,7 @@ use rustix::{
 };
 
 use crate::{
-    DEFAULT_SCROLLBACK_LINES, Error, Screen, ScreenOptions,
+    DEFAULT_SCROLLBACK_LINES, Error, MAX_PASTE_BYTES, Screen, ScreenOptions,
     env::{self, Env},
     input::{Action, KeyEvent, is_modifier_key},
     shell,
@@ -42,6 +42,15 @@ const READ_CHUNK: usize = 64 * 1024;
 /// The most bytes that wait for the PTY in the input buffer. A paste of
 /// more than this fails with [`Error::InputBufferFull`].
 const MAX_PENDING_INPUT: usize = 16 * 1024 * 1024;
+
+/// Bytes of a paste that move into the input buffer at once. Small enough
+/// that a long paste does not fill the 16 MiB buffer, large enough that the
+/// PTY always has data.
+const PASTE_CHUNK: usize = 1024 * 1024;
+
+/// The most bytes that wait behind the input buffer (a paste, and the input
+/// that came after it). [`MAX_PASTE_BYTES`] plus room for typing.
+const MAX_DEFERRED_INPUT: usize = MAX_PASTE_BYTES + 1024 * 1024;
 
 /// How to start a session.
 #[derive(Debug, Clone)]
@@ -113,6 +122,11 @@ pub struct Session {
     child: Reaper,
     screen: Screen,
     pending: VecDeque<u8>,
+    /// The rest of a paste, and input that came after it. Moves into
+    /// `pending` in chunks as the PTY takes data, so that the order of
+    /// bytes stays as the user made it and typing cannot land inside a
+    /// bracketed paste.
+    deferred: VecDeque<u8>,
     eof: bool,
     size: (u16, u16),
     cell_px: (u32, u32),
@@ -208,6 +222,7 @@ impl Session {
             child: Reaper(child),
             screen,
             pending: VecDeque::new(),
+            deferred: VecDeque::new(),
             eof: false,
             size: (cols, rows),
             cell_px: options.cell_px,
@@ -315,11 +330,15 @@ impl Session {
     /// without blocking. The viewport goes to the bottom first, so that the
     /// user sees what the input does. What the PTY does not take stays in
     /// the buffer; see [`Session::wants_write`] and [`Session::flush`]. Fails without
-    /// queueing anything when the buffer would pass 16 MiB: the caller
-    /// splits larger pastes and queues the rest when the PTY takes input
-    /// again.
+    /// queueing anything when the buffer would pass 16 MiB. Pastes go
+    /// through [`Session::paste`], which queues them in chunks.
     pub fn write_input(&mut self, data: &[u8]) -> Result<(), Error> {
-        if self.pending.len().saturating_add(data.len()) > MAX_PENDING_INPUT {
+        let (queued, cap) = if self.deferred.is_empty() {
+            (self.pending.len(), MAX_PENDING_INPUT)
+        } else {
+            (self.deferred.len(), MAX_DEFERRED_INPUT)
+        };
+        if queued.saturating_add(data.len()) > cap {
             return Err(Error::InputBufferFull);
         }
         self.screen.scroll_to_bottom();
@@ -356,7 +375,36 @@ impl Session {
         }
     }
 
+    /// Pastes `text`: encodes it for the program's modes
+    /// ([`Screen::encode_paste`]: bracketed paste when the program asked,
+    /// unsafe bytes replaced) and queues it behind earlier input. The
+    /// viewport goes to the bottom. The text moves to the PTY in chunks of
+    /// 1 MiB as the PTY takes it, so a paste larger than the 16 MiB input
+    /// buffer works; keep calling [`Session::flush`] while
+    /// [`Session::wants_write`] is true. Fails without queueing anything
+    /// when the text is longer than [`MAX_PASTE_BYTES`] or the queue is
+    /// full.
+    pub fn paste(&mut self, text: &str) -> Result<(), Error> {
+        let encoded = self.screen.encode_paste(text)?;
+        if encoded.is_empty() {
+            return Ok(());
+        }
+        if self.deferred.len().saturating_add(encoded.len()) > MAX_DEFERRED_INPUT {
+            return Err(Error::InputBufferFull);
+        }
+        self.screen.scroll_to_bottom();
+        self.deferred.extend(encoded);
+        self.flush()
+    }
+
     fn queue(&mut self, data: &[u8]) {
+        if !self.deferred.is_empty() {
+            // Behind a paste in progress: keep the order.
+            if self.deferred.len().saturating_add(data.len()) <= MAX_DEFERRED_INPUT {
+                self.deferred.extend(data);
+            }
+            return;
+        }
         // Replies of the terminal are small; the cap protects against a
         // child that never reads its input.
         if self.pending.len().saturating_add(data.len()) <= MAX_PENDING_INPUT {
@@ -371,7 +419,14 @@ impl Session {
 
     /// Writes pending input until the PTY would block. Never blocks.
     pub fn flush(&mut self) -> Result<(), Error> {
-        while !self.pending.is_empty() {
+        loop {
+            if self.pending.is_empty() {
+                let n = self.deferred.len().min(PASTE_CHUNK);
+                self.pending.extend(self.deferred.drain(..n));
+                if self.pending.is_empty() {
+                    break;
+                }
+            }
             let (front, _) = self.pending.as_slices();
             match rustix::io::write(self.pty_fd(), front) {
                 Ok(n) if n > 0 => {
@@ -382,6 +437,7 @@ impl Session {
                 Err(Errno::IO | Errno::PIPE) => {
                     // The child is gone; nobody will read this.
                     self.pending.clear();
+                    self.deferred.clear();
                     break;
                 }
                 Err(e) => return Err(io_err("write to the PTY", e)),
@@ -393,7 +449,7 @@ impl Session {
     /// True while input waits for the PTY. The caller then watches for
     /// writability and calls [`Session::flush`].
     pub fn wants_write(&self) -> bool {
-        !self.pending.is_empty()
+        !self.pending.is_empty() || !self.deferred.is_empty()
     }
 
     /// Changes the size of the PTY (with pixels) and of the terminal. The

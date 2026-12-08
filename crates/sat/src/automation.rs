@@ -19,6 +19,7 @@ use gtk::{
 };
 
 use crate::{
+    clipboard,
     terminal::{ShellId, Terminal},
     view::TerminalView,
 };
@@ -44,6 +45,9 @@ const MAX_KEYS: usize = 1000;
 
 /// The most bytes that one `FeedOutput` call takes (16 MiB).
 const MAX_FEED_BYTES: usize = 16 * 1024 * 1024;
+
+/// The most bytes of text that `SetClipboardText` takes (the paste limit).
+const MAX_CLIPBOARD_TEXT: usize = sat_term::MAX_PASTE_BYTES;
 
 /// The largest `dy` that `Scroll` takes, in wheel steps.
 const MAX_SCROLL_STEPS: f64 = 10_000.0;
@@ -123,6 +127,32 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="out" name="offset" type="t"/>
       <arg direction="out" name="total" type="t"/>
       <arg direction="out" name="visible" type="t"/>
+    </method>
+    <method name="MouseClick">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="col" type="u"/>
+      <arg direction="in" name="row" type="u"/>
+      <arg direction="in" name="button" type="u"/>
+      <arg direction="in" name="count" type="u"/>
+    </method>
+    <method name="MouseDrag">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="in" name="col0" type="u"/>
+      <arg direction="in" name="row0" type="u"/>
+      <arg direction="in" name="col1" type="u"/>
+      <arg direction="in" name="row1" type="u"/>
+    </method>
+    <method name="SelectionText">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="text" type="s"/>
+    </method>
+    <method name="ClipboardText">
+      <arg direction="in" name="which" type="s"/>
+      <arg direction="out" name="text" type="s"/>
+    </method>
+    <method name="SetClipboardText">
+      <arg direction="in" name="which" type="s"/>
+      <arg direction="in" name="text" type="s"/>
     </method>
     <method name="Quit"/>
   </interface>
@@ -271,6 +301,12 @@ fn handle_call(
             invocation.return_value(Some(&size.to_variant()));
         }
         "Scroll" | "ScrollPosition" => scroll_call(target, method, params, invocation),
+        "MouseClick" | "MouseDrag" | "SelectionText" => {
+            pointer_call(target, method, params, invocation);
+        }
+        "ClipboardText" | "SetClipboardText" => {
+            clipboard_call(target, method, params, invocation);
+        }
         "GridSize" | "ViewGeometry" => view_info(target, method, params, invocation),
         "SetSidebarWidth" | "SetWindowSize" => set_size(target, method, params, invocation),
         "Quit" => {
@@ -331,6 +367,94 @@ fn scroll_call(
                 None => invocation.return_dbus_error(ERR_FAILED, "the scroll position is unknown"),
             }
         }),
+        None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
+    }
+}
+
+/// `MouseClick`, `MouseDrag` and `SelectionText`: pointer input and its
+/// result, through the code of the real pointer events.
+fn pointer_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    let bad = |invocation: gio::DBusMethodInvocation| {
+        invocation.return_dbus_error(INVALID, "wrong arguments for this method");
+    };
+    let answer = |invocation: gio::DBusMethodInvocation, result: anyhow::Result<()>| match result {
+        Ok(()) => invocation.return_value(None),
+        Err(e) => invocation.return_dbus_error(INVALID, &format!("{e:#}")),
+    };
+    match method {
+        "MouseClick" => match params.get::<(u64, u32, u32, u32, u32)>() {
+            Some((id, col, row, button, count)) => {
+                with_view(target, id, invocation, |view, invocation| {
+                    answer(invocation, view.click_cell(col, row, button, count));
+                });
+            }
+            None => bad(invocation),
+        },
+        "MouseDrag" => match params.get::<(u64, u32, u32, u32, u32)>() {
+            Some((id, col0, row0, col1, row1)) => {
+                with_view(target, id, invocation, |view, invocation| {
+                    answer(invocation, view.drag_cells((col0, row0), (col1, row1)));
+                });
+            }
+            None => bad(invocation),
+        },
+        _ => match params.get::<(u64,)>() {
+            Some((id,)) => with_view(target, id, invocation, |view, invocation| {
+                match view.selection_text() {
+                    Ok(text) => {
+                        invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
+                    }
+                    Err(e) => invocation.return_dbus_error(ERR_FAILED, &format!("{e:#}")),
+                }
+            }),
+            None => bad(invocation),
+        },
+    }
+}
+
+/// `ClipboardText(which)` and `SetClipboardText(which, text)`; `which` is
+/// `clipboard` or `primary`. The read is asynchronous (GDK); a clipboard
+/// without text gives an empty string.
+fn clipboard_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    const INVALID: &str = "org.freedesktop.DBus.Error.InvalidArgs";
+    let display = WidgetExt::display(&target.window);
+    if method == "SetClipboardText" {
+        return match params.get::<(String, String)>() {
+            Some((which, text)) => match clipboard::Kind::parse(&which) {
+                Some(_) if text.len() > MAX_CLIPBOARD_TEXT => invocation.return_dbus_error(
+                    "org.freedesktop.DBus.Error.LimitsExceeded",
+                    "SetClipboardText takes at most 64 MiB",
+                ),
+                Some(kind) => {
+                    clipboard::set_text(&display, kind, &text);
+                    invocation.return_value(None);
+                }
+                None => invocation.return_dbus_error(INVALID, "which must be clipboard or primary"),
+            },
+            None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
+        };
+    }
+    match params.get::<(String,)>() {
+        Some((which,)) => match clipboard::Kind::parse(&which) {
+            Some(kind) => clipboard::read_text(&display, kind, move |result| match result {
+                Ok(text) => {
+                    invocation.return_value(Some(&(text.unwrap_or_default(),).to_variant()));
+                }
+                Err(e) => invocation.return_dbus_error(ERR_FAILED, &e.to_string()),
+            }),
+            None => invocation.return_dbus_error(INVALID, "which must be clipboard or primary"),
+        },
         None => invocation.return_dbus_error(INVALID, "wrong arguments for this method"),
     }
 }

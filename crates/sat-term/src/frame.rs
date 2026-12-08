@@ -161,6 +161,11 @@ pub struct Row {
     pub text: String,
     /// The cells, in column order.
     pub cells: Vec<Cell>,
+    /// The columns that the selection covers in this row, first and last
+    /// (inclusive); `None` when the row has no selected cell. Set for every
+    /// row, whether or not its cells were read. libghostty-vt marks the
+    /// rows dirty when the selection changes.
+    pub selection: Option<(u16, u16)>,
 }
 
 impl Row {
@@ -334,6 +339,7 @@ impl Reader {
                     break;
                 };
                 let key = RowKey(row.id()?);
+                out.selection = row.selection()?.map(|s| (s.start_x, s.end_x));
                 let dirty = full || row.dirty()?;
                 out.key = Some(key);
                 out.dirty = dirty;
@@ -462,6 +468,7 @@ mod tests {
             key: None,
             dirty: true,
             has_cells: true,
+            selection: None,
             text: "a界b".into(),
             cells: vec![
                 Cell {

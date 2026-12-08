@@ -3,6 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 7, selection and clipboard
+
+- Selection (ADR 0011) uses libghostty-vt's gesture and its
+  terminal-owned selection, which follows scrolling: drag by cells,
+  double click for a word, triple click for a line. Selected cells are
+  drawn inverted. The selection goes to PRIMARY on release; the middle
+  button pastes PRIMARY; Ctrl+Shift+C/V copy and paste CLIPBOARD.
+- Paste uses libghostty-vt's encoder (bracketed with mode 2004; control
+  bytes become spaces, so a paste cannot end the bracket early) and is
+  queued in `Session` in 1 MiB chunks: a 20 MiB paste arrives complete
+  while the UI answers.
+- OSC 52: writes set the clipboard or primary (at most 1 MiB); reads are
+  denied (an empty answer), so programs cannot read what the user copied.
+- Automation: `MouseClick`, `MouseDrag`, `SelectionText`,
+  `ClipboardText`, `SetClipboardText`. 16 GUI tests in `clipboard.rs` and
+  unit and session tests; the hostile streams now also go through
+  selection, copy and paste. A golden of a selection, confirmed by the
+  owner.
+- Found: GDK reports an empty clipboard as an error; a terminal in line
+  mode hands a partial last line to the reader only at end of file; bash
+  turns on bracketed paste at its prompt.
+
+Review (clean context): no bugs; the paste-injection, OSC 52 and queue
+bounds checks hold; clipboard tests green in 3 runs and 4 parallel runs.
+Fixed from it: the clipboard is read as a stream and stops at 64 MiB
+(before, a huge offer from another application was read whole); C1
+control characters in a paste become spaces (libghostty-vt replaces only
+C0 and DEL); the 20 MiB paste test allows 3 s for a call under load.
+
 ## 2026-12-08: M1 feature 6, scrollback
 
 - Scrollback of at least 10,000 lines. Found in libghostty-vt: it prunes

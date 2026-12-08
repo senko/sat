@@ -13,6 +13,7 @@ pub mod env;
 pub mod frame;
 pub mod input;
 pub mod screen;
+pub mod selection;
 pub mod session;
 pub mod shell;
 pub mod terminfo;
@@ -20,8 +21,10 @@ pub mod terminfo;
 pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
 pub use screen::{
-    DEFAULT_SCROLLBACK_LINES, Event, Progress, Screen, ScreenOptions, ScrollPosition,
+    ClipboardTarget, DEFAULT_SCROLLBACK_LINES, Event, MAX_CLIPBOARD_BYTES, MAX_PASTE_BYTES,
+    Progress, Screen, ScreenOptions, ScrollPosition,
 };
+pub use selection::Pointer;
 pub use session::{Poll, ReadOutcome, Session, SessionOptions};
 
 /// Errors from the terminal engine and the PTY.
@@ -52,6 +55,9 @@ pub enum Error {
     /// The input buffer is full; the input was not queued.
     #[error("the pending input buffer is full")]
     InputBufferFull,
+    /// The pasted text is longer than [`MAX_PASTE_BYTES`].
+    #[error("the pasted text is too large")]
+    PasteTooLarge,
 }
 
 /// Returns the version of the libghostty-vt library, for example "1.0.2".

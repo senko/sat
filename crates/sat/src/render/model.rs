@@ -241,6 +241,23 @@ pub(crate) struct DrawCell {
     pub(crate) overline: bool,
 }
 
+/// The cell as it is drawn when the selection covers the columns `range`
+/// (first and last, inclusive): the colors inverted, as xterm and Ghostty
+/// do by default. The text stays readable on any color, and the selection
+/// needs no theme setting. A cell that is inverse already (SGR 7) turns
+/// back to normal. A wide cell counts as selected when one of its two
+/// columns is.
+pub(crate) fn select(cell: &Cell, range: Option<(u16, u16)>) -> Cell {
+    let mut cell = *cell;
+    if let Some((first, last)) = range
+        && cell.col <= last
+        && cell.col.saturating_add(cell.span() - 1) >= first
+    {
+        cell.style.inverse = !cell.style.inverse;
+    }
+    cell
+}
+
 /// Resolves the colors of one cell: default colors, inverse (SGR 7: the
 /// foreground and background swap, defaults included), faint (SGR 2: the
 /// text and its lines at [`FAINT_ALPHA`]), and the underline color (SGR 58;
@@ -574,6 +591,35 @@ mod tests {
         let d = resolve(&cell(0, style), FG, BG);
         assert_eq!(d.fg.rgb, BLUE);
         assert_eq!(d.bg, Some(RED));
+    }
+
+    #[test]
+    fn selected_cells_are_inverted_and_inverse_cells_turn_back() {
+        let plain = cell(3, CellStyle::default());
+        assert!(!select(&plain, None).style.inverse);
+        assert!(!select(&plain, Some((0, 2))).style.inverse);
+        assert!(!select(&plain, Some((4, 9))).style.inverse);
+        for range in [(3, 3), (0, 3), (3, 9), (0, 9)] {
+            assert!(select(&plain, Some(range)).style.inverse, "{range:?}");
+        }
+        let inverse = cell(
+            3,
+            CellStyle {
+                inverse: true,
+                ..CellStyle::default()
+            },
+        );
+        assert!(!select(&inverse, Some((3, 3))).style.inverse);
+        // A wide cell on the columns 3 and 4 is selected by either column.
+        let wide = Cell {
+            wide: true,
+            ..plain
+        };
+        assert!(select(&wide, Some((4, 6))).style.inverse);
+        assert!(!select(&wide, Some((5, 6))).style.inverse);
+        // A cell at the last column does not overflow.
+        let last = cell(u16::MAX, CellStyle::default());
+        assert!(select(&last, Some((0, u16::MAX))).style.inverse);
     }
 
     #[test]

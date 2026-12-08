@@ -8,6 +8,7 @@
 //! structure.
 
 mod automation;
+mod clipboard;
 mod font;
 mod input;
 mod render;
@@ -17,7 +18,7 @@ mod view;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gdk, gio, glib};
 
 use terminal::{Callbacks, DEFAULT_TITLE, Terminal};
 use view::TerminalView;
@@ -86,6 +87,13 @@ fn activate(app: &adw::Application, automation: bool) {
         title_changed: Box::new(move |title| {
             if let Some(window) = title_window.upgrade() {
                 window.set_title(Some(title));
+            }
+        }),
+        clipboard_write: Box::new(|target, text| {
+            // OSC 52 write by the program (allowed; reads are denied in
+            // `sat_term`, ADR 0011).
+            if let Some(display) = gdk::Display::default() {
+                clipboard::set_text(&display, target.into(), text);
             }
         }),
         exited: Box::new(move || {

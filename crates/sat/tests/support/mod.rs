@@ -626,6 +626,94 @@ impl Sat {
             .expect("ScrollPosition replies (ttt)")
     }
 
+    /// `MouseClick(id, col, row, button, count)`.
+    pub(crate) fn mouse_click(&self, id: u64, col: u32, row: u32, button: u32, count: u32) {
+        self.try_mouse_click(id, col, row, button, count)
+            .expect("MouseClick");
+    }
+
+    /// `MouseClick(id, col, row, button, count)`, with the error.
+    pub(crate) fn try_mouse_click(
+        &self,
+        id: u64,
+        col: u32,
+        row: u32,
+        button: u32,
+        count: u32,
+    ) -> Result<(), glib::Error> {
+        self.call(
+            "MouseClick",
+            Some(&(id, col, row, button, count).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// `MouseDrag(id, col0, row0, col1, row1)`.
+    pub(crate) fn mouse_drag(&self, id: u64, from: (u32, u32), to: (u32, u32)) {
+        self.try_mouse_drag(id, from, to).expect("MouseDrag");
+    }
+
+    /// `MouseDrag(id, col0, row0, col1, row1)`, with the error.
+    pub(crate) fn try_mouse_drag(
+        &self,
+        id: u64,
+        from: (u32, u32),
+        to: (u32, u32),
+    ) -> Result<(), glib::Error> {
+        self.call(
+            "MouseDrag",
+            Some(&(id, from.0, from.1, to.0, to.1).to_variant()),
+            CALL_TIMEOUT,
+        )
+        .map(|_| ())
+    }
+
+    /// `SelectionText(id)`.
+    pub(crate) fn selection_text(&self, id: u64) -> String {
+        let reply = self
+            .call("SelectionText", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .expect("SelectionText");
+        reply
+            .get::<(String,)>()
+            .expect("SelectionText replies (s)")
+            .0
+    }
+
+    /// `ClipboardText(which)`, with the error.
+    pub(crate) fn try_clipboard_text(&self, which: &str) -> Result<String, glib::Error> {
+        let reply = self.call("ClipboardText", Some(&(which,).to_variant()), CALL_TIMEOUT)?;
+        Ok(reply
+            .get::<(String,)>()
+            .expect("ClipboardText replies (s)")
+            .0)
+    }
+
+    /// `ClipboardText(which)`.
+    pub(crate) fn clipboard_text(&self, which: &str) -> String {
+        self.try_clipboard_text(which).expect("ClipboardText")
+    }
+
+    /// `SetClipboardText(which, text)`.
+    pub(crate) fn set_clipboard_text(&self, which: &str, text: &str) {
+        self.try_set_clipboard_text(which, text)
+            .expect("SetClipboardText");
+    }
+
+    /// `SetClipboardText(which, text)`, with the error.
+    pub(crate) fn try_set_clipboard_text(
+        &self,
+        which: &str,
+        text: &str,
+    ) -> Result<(), glib::Error> {
+        self.call(
+            "SetClipboardText",
+            Some(&(which, text).to_variant()),
+            Duration::from_secs(60),
+        )
+        .map(|_| ())
+    }
+
     /// `SetSidebarWidth(width)`.
     pub(crate) fn set_sidebar_width(&self, width: i32) {
         self.call(

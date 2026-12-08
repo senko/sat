@@ -73,7 +73,7 @@ Record: [m1-survey.md](m1-survey.md); spike code on the branch
 5. (done) Resize: widget size to rows and columns, PTY and terminal resize.
 6. (done) Scrollback: wheel and touchpad, Shift+PgUp/PgDn, back to the bottom on
    input.
-7. Selection and clipboard.
+7. (done) Selection and clipboard.
 8. Config file. The GUI test harness then writes an explicit config
    (font, colors), so that the goldens no longer depend on the GNOME
    schema default "Monospace 11".
@@ -178,8 +178,12 @@ needs attention (bell or notification; stays until the tab is shown).
   before showing them.
 - `Session` has no kill helper: a child that ignores SIGHUP stays a zombie
   until sat exits, unless the GUI's child watch reaps it.
-- Effects not registered yet: clipboard (OSC 52, M1 feature 7), color
-  scheme query, kitty graphics.
+- Effects not registered yet: color scheme query, kitty graphics.
+- Selection: autoscroll while dragging past the top or bottom edge;
+  Shift+click to extend; rectangle selection; whether typing clears the
+  selection; a setting for OSC 52 (ask, deny writes); a timeout for the
+  clipboard read; a paste over 64 MiB is refused with only a log line
+  (show it in the UI).
 - When the shell cannot start, the window shows no message (M1 has the
   error only in the log).
 - Renderer: scale emoji and other wide fallback glyphs to the cell height

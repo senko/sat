@@ -57,3 +57,9 @@ IMEs) must work, and the owner types Croatian letters (č ć š đ ž).
 runs the shortcut; when it does not apply (Shift+PgUp/PgDn in the
 alternate screen), the key goes to the program as a normal key. Only
 exact modifiers match (Shift+PgUp, not Ctrl+Shift+PgUp).
+
+## Addendum: copy and paste keys (2026-12-08)
+
+`input::intercept` also takes Ctrl+Shift+C (copy) and Ctrl+Shift+V
+(paste), with exactly the modifiers Ctrl and Shift; both are always
+consumed. Plain Ctrl+C still goes to the program (ADR 0011).

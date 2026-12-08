@@ -58,27 +58,43 @@ pub(crate) enum Shortcut {
     /// Scroll the scrollback by this many pages (negative: up). Applies in
     /// the primary screen only: full-screen programs get the key.
     ScrollPages(isize),
+    /// Copy the selection to the CLIPBOARD (Ctrl+Shift+C). Always taken:
+    /// with no selection it does nothing, and the program does not get the
+    /// key.
+    Copy,
+    /// Paste the text of the CLIPBOARD (Ctrl+Shift+V). Always taken.
+    Paste,
 }
 
 /// Keys that sat handles itself, before the encoder. Returns the shortcut
 /// when sat takes the key. Bindings: Shift+PageUp and Shift+PageDown
 /// scroll the scrollback by one page (ground rules, decision of
-/// 2026-12-07; plain `PageUp` and `PageDown` always go to the program). The
-/// modifiers must be exactly Shift; Caps lock and Num lock do not count.
-/// Ctrl+Shift+C/V (copy and paste) and Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0
-/// (zoom) arrive with roadmap items 7 and 9 and go here.
+/// 2026-12-07; plain `PageUp` and `PageDown` always go to the program);
+/// Ctrl+Shift+C copies and Ctrl+Shift+V pastes (roadmap item 7, ADR 0011).
+/// The modifiers must be exactly those; Caps lock and Num lock do not
+/// count. Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 (zoom) arrive with roadmap
+/// item 9 and go here.
 pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Shortcut> {
     use gdk::ModifierType as M;
     let held =
         state & (M::SHIFT_MASK | M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK);
-    if held != M::SHIFT_MASK {
-        return None;
+    if held == M::SHIFT_MASK {
+        return match keyval {
+            gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(Shortcut::ScrollPages(-1)),
+            gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(Shortcut::ScrollPages(1)),
+            _ => None,
+        };
     }
-    match keyval {
-        gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Some(Shortcut::ScrollPages(-1)),
-        gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Some(Shortcut::ScrollPages(1)),
-        _ => None,
+    if held == M::SHIFT_MASK | M::CONTROL_MASK {
+        // With Shift held the keyval is the upper-case letter; an
+        // accelerator string gives the lower-case one.
+        return match keyval {
+            gdk::Key::C | gdk::Key::c => Some(Shortcut::Copy),
+            gdk::Key::V | gdk::Key::v => Some(Shortcut::Paste),
+            _ => None,
+        };
     }
+    None
 }
 
 /// The libghostty-vt key for a Linux evdev code.
@@ -427,6 +443,25 @@ mod tests {
             intercept(gdk::Key::KP_Page_Up, M::SHIFT_MASK | M::BUTTON1_MASK),
             Some(Shortcut::ScrollPages(-1))
         );
+    }
+
+    #[test]
+    fn ctrl_shift_c_and_v_copy_and_paste() {
+        use gdk::ModifierType as M;
+        let both = M::CONTROL_MASK | M::SHIFT_MASK;
+        assert_eq!(intercept(gdk::Key::C, both), Some(Shortcut::Copy));
+        assert_eq!(intercept(gdk::Key::c, both), Some(Shortcut::Copy));
+        assert_eq!(
+            intercept(gdk::Key::V, both | M::LOCK_MASK),
+            Some(Shortcut::Paste)
+        );
+        assert_eq!(intercept(gdk::Key::v, both), Some(Shortcut::Paste));
+        // Other modifier sets go to the program (Ctrl+C is the interrupt).
+        assert_eq!(intercept(gdk::Key::c, M::CONTROL_MASK), None);
+        assert_eq!(intercept(gdk::Key::C, M::SHIFT_MASK), None);
+        assert_eq!(intercept(gdk::Key::C, both | M::ALT_MASK), None);
+        assert_eq!(intercept(gdk::Key::C, both | M::SUPER_MASK), None);
+        assert_eq!(intercept(gdk::Key::X, both), None);
     }
 
     #[test]

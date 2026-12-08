@@ -288,11 +288,13 @@ impl Renderer {
             return None;
         };
         self.cells.clear();
-        self.cells.extend(
-            row.cells
-                .iter()
-                .map(|c| model::resolve(c, frame.foreground, frame.background)),
-        );
+        self.cells.extend(row.cells.iter().map(|c| {
+            model::resolve(
+                &model::select(c, row.selection),
+                frame.foreground,
+                frame.background,
+            )
+        }));
         model::background_spans(&self.cells, &mut self.backgrounds);
         model::line_spans(&self.cells, &mut self.lines);
         model::text_runs(&self.cells, &mut self.runs);
@@ -568,6 +570,7 @@ mod tests {
             key: None,
             dirty: true,
             has_cells: true,
+            selection: None,
             text: text.into(),
             cells: cells
                 .iter()

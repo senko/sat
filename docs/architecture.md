@@ -68,6 +68,14 @@ without a display (ground rules, requirement 14).
   `plain_text` is the text of the viewport. `Session::write_input`
   scrolls to the bottom first, so typing and pasting return there; output
   while the user is scrolled up does not move the viewport.
+- `selection` ([ADR 0011](adr/0011-selection-and-clipboard.md)):
+  `Screen::selection_press/drag/release`, `clear_selection`,
+  `selected_text`. The selection is libghostty-vt's (owned by the
+  terminal, follows scrolling); its gesture object turns clicks and drags
+  into cell, word and line selections. `Frame` rows carry the selected
+  columns. `Screen::encode_paste` encodes pasted text (bracketed with mode
+  2004; control bytes become spaces); `Session::paste` queues it in 1 MiB
+  chunks. OSC 52 writes become `Event::ClipboardWrite`; reads are denied.
 - `input`: `KeyEvent` in libghostty-vt's key model. `Screen::encode_key`
   encodes it with the options of the terminal's current modes;
   `Screen::encode_focus` encodes focus reports (mode 1004);
@@ -102,7 +110,11 @@ without a display (ground rules, requirement 14).
   size is 100×30 cells; the window's default size fits it.
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
-  the encoder (Shift+PgUp/PgDn so far).
+  the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V).
+- `view/pointer.rs`: left-button selection (`GestureDrag`), middle-button
+  paste of PRIMARY; `pointer_target` is the one place that decides between
+  selection and mouse reports (T4). `clipboard.rs`: the GDK clipboards
+  (CLIPBOARD, PRIMARY). The renderer draws selected cells inverted.
 - Scrolling: a vertical `EventControllerScroll` on the view (3 rows per
   wheel step; touchpad deltas accumulate). `scroll_target` is the one
   place that decides where a scroll goes: the scrollback in the primary

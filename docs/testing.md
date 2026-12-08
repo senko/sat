@@ -121,6 +121,19 @@ viewport only: a needle that scrolls out of view within one read is not
 seen, and output does not move a viewport that was scrolled up. Wait for
 the last line of a long output, or `Scroll` first.
 
+## Clipboard tests
+
+`crates/sat/tests/clipboard.rs` drives the pointer with `MouseClick` and
+`MouseDrag` (in cells, through the code of the real pointer events), reads
+and sets the GDK clipboards with `ClipboardText` and `SetClipboardText`,
+and reads the selection with `SelectionText`; content comes from
+`FeedOutput`. Paste tests run `cat -vT` on a terminal set with
+`stty -icanon -echo -icrnl -isig`. The 20 MiB paste test writes with
+`head -c N > file` on a terminal in line mode: N must be a multiple of the
+line length (line mode hands a partial last line to the reader only at
+end of file). Bash turns on bracketed paste at its prompt, so tests that
+paste into a command wait until the command runs. Golden: `selection`.
+
 ## Keyboard tests
 
 `crates/sat/tests/keys.rs` sends keys with `SendKeys` into `cat -vT` on a
@@ -141,7 +154,8 @@ confirms new goldens, then the file is renamed to `<name>.png`.
 `SAT_UPDATE_GOLDENS=1` rewrites all goldens (after an intended change;
 the owner confirms the new images). Cases: text attributes and colors
 (scale 1 and 2), wide characters and emoji, box drawing (scale 1 and 2),
-cursor shapes (filled block, bar, underline, hollow block without focus).
+cursor shapes (filled block, bar, underline, hollow block without focus),
+a selection.
 
 Fonts: the harness sets `FONTCONFIG_FILE` to
 `crates/sat/tests/fonts/fonts.conf`, which loads only DejaVu Sans Mono

@@ -8,8 +8,17 @@
 //! PTY, drained with [`Screen::take_replies`].
 //!
 //! Sequences: <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html>
-//! (XTVERSION, DSR, DA, XTWINOPS), OSC 7 (working directory), OSC 9 and
-//! OSC 777 (notification), OSC 9;4 (progress, `ConEmu`).
+//! (XTVERSION, DSR, DA, XTWINOPS, OSC 52 clipboard), OSC 7 (working
+//! directory), OSC 9 and OSC 777 (notification), OSC 9;4 (progress,
+//! `ConEmu`).
+//!
+//! Clipboard (OSC 52): a program's write becomes [`Event::ClipboardWrite`]
+//! (at most [`MAX_CLIPBOARD_BYTES`]); a program's read is always denied,
+//! and the program gets an empty clipboard. A program that can print to the
+//! terminal could otherwise read what the user copied from another
+//! application (passwords), so the content of the clipboard never goes to
+//! the program. Writes are allowed: the user cannot tell the program from
+//! the shell, and the common use (remote `vim`, `tmux`) needs them.
 //!
 //! libghostty-vt aborts the process when a callback panics. The callbacks
 //! here do not index, unwrap or allocate without bound.
@@ -17,14 +26,16 @@
 use libghostty_vt::{
     Terminal,
     effect::{
-        DesktopNotification, OnBell, OnDesktopNotification, OnProgressReport, OnPtyWrite,
-        OnPwdChanged, OnSize, OnTitleChanged, OnXtversion, ProgressReport, ProgressState,
+        ClipboardLocation, ClipboardRead, ClipboardReadError, ClipboardWrite, ClipboardWriteError,
+        DesktopNotification, OnBell, OnClipboardRead, OnClipboardWrite, OnDesktopNotification,
+        OnProgressReport, OnPtyWrite, OnPwdChanged, OnSize, OnTitleChanged, OnXtversion,
+        ProgressReport, ProgressState, Replied,
     },
     fmt::{Format, Formatter},
     mode::Mode,
     point::{Coordinate, Point},
     report::SizeReportSize,
-    selection::Selection,
+    selection::{Selection, gesture::Gesture},
     terminal::ScrollViewport,
 };
 
@@ -46,6 +57,15 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 /// The longest text (title, directory, notification) that an event keeps,
 /// in bytes. The rest is cut at a character boundary.
 const MAX_TEXT_BYTES: usize = 4096;
+
+/// The longest clipboard text from a program (OSC 52) that the screen
+/// accepts, in bytes after decoding. A longer write is denied. At most one
+/// write per target waits in the event queue (a later write replaces an
+/// earlier one), so the queue holds at most twice this.
+pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+
+/// The longest paste that [`Screen::encode_paste`] takes, in bytes.
+pub const MAX_PASTE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The default number of scrollback lines (roadmap M1 item 6).
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
@@ -121,6 +141,15 @@ pub enum Progress {
     Pause,
 }
 
+/// The clipboard that a program writes with OSC 52.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardTarget {
+    /// The system clipboard (`c`).
+    Clipboard,
+    /// The primary selection (`p`, and `s`, the selection).
+    Primary,
+}
+
 /// Something that the running program asked the terminal to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -145,6 +174,15 @@ pub enum Event {
         /// Percentage 0 to 100, when the program gave one.
         percent: Option<u8>,
     },
+    /// The program set the clipboard (OSC 52). The text is untrusted, at
+    /// most [`MAX_CLIPBOARD_BYTES`]; invalid UTF-8 became U+FFFD. A write
+    /// that clears the clipboard produces no event.
+    ClipboardWrite {
+        /// Which clipboard.
+        target: ClipboardTarget,
+        /// The text.
+        text: String,
+    },
 }
 
 /// Collects effects of the terminal. Lives inside the libghostty-vt
@@ -161,6 +199,14 @@ impl Handler {
         if self.events.len() < MAX_EVENTS {
             self.events.push(event);
         }
+    }
+
+    /// Queues a clipboard write. It replaces an earlier one for the same
+    /// target that nobody has taken yet.
+    fn push_clipboard(&mut self, target: ClipboardTarget, text: String) {
+        self.events
+            .retain(|e| !matches!(e, Event::ClipboardWrite { target: t, .. } if *t == target));
+        self.push(Event::ClipboardWrite { target, text });
     }
 }
 
@@ -240,6 +286,47 @@ impl OnProgressReport for Handler {
     }
 }
 
+impl OnClipboardWrite for Handler {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _terminal: &'t Terminal<'_>,
+        write: ClipboardWrite<'t>,
+    ) -> Replied {
+        let target = match write.location() {
+            ClipboardLocation::Standard => ClipboardTarget::Clipboard,
+            _ => ClipboardTarget::Primary,
+        };
+        let text = write
+            .contents()
+            .find(|c| c.mime.starts_with(b"text/"))
+            .map(|c| c.data);
+        let result = match text {
+            Some(data) if data.len() > MAX_CLIPBOARD_BYTES => Err(ClipboardWriteError::Denied),
+            Some([]) => Ok(()),
+            Some(data) => {
+                self.push_clipboard(target, String::from_utf8_lossy(data).into_owned());
+                Ok(())
+            }
+            // No text representation, or a request to clear the clipboard.
+            None if write.contents().len() == 0 => Ok(()),
+            None => Err(ClipboardWriteError::Unsupported),
+        };
+        write.reply(result).finish()
+    }
+}
+
+impl OnClipboardRead for Handler {
+    fn on_clipboard_read<'t>(
+        &mut self,
+        _terminal: &'t Terminal<'_>,
+        read: ClipboardRead<'t>,
+    ) -> Replied {
+        // Never give the clipboard to a program: the answer is an empty
+        // clipboard (OSC 52) or an error status (OSC 5522).
+        read.reply(Err(ClipboardReadError::Denied)).finish()
+    }
+}
+
 impl OnXtversion for Handler {
     fn on_xtversion<'t>(&mut self, _terminal: &'t Terminal<'_>) -> Option<&'t [u8]> {
         Some(concat!("sat ", env!("CARGO_PKG_VERSION")).as_bytes())
@@ -261,11 +348,13 @@ impl OnSize for Handler {
 
 /// The terminal state of one shell: screen, cursor and scrollback.
 pub struct Screen {
-    terminal: Terminal<'static>,
+    pub(crate) terminal: Terminal<'static>,
     /// The key encoder; its options follow the terminal's modes.
     encoder: libghostty_vt::key::Encoder<'static>,
     /// The render state that [`Screen::read_frame`] reads.
     reader: Reader,
+    /// The state of the selection gesture (clicks, drags).
+    pub(crate) gesture: Gesture<'static>,
 }
 
 impl Screen {
@@ -301,6 +390,8 @@ impl Screen {
             .with_on_pwd_changed()?
             .with_on_desktop_notification()?
             .with_on_progress_report()?
+            .with_on_clipboard_write()?
+            .with_on_clipboard_read()?
             .with_on_xtversion()?
             .with_on_size()?;
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
@@ -311,6 +402,7 @@ impl Screen {
             terminal,
             encoder: libghostty_vt::key::Encoder::new()?,
             reader: Reader::new()?,
+            gesture: Gesture::new()?,
         })
     }
 
@@ -335,6 +427,14 @@ impl Screen {
                 .then_some((cell_width_px, cell_height_px));
         }
         Ok(())
+    }
+
+    /// The size of one cell in pixels, `None` while unknown.
+    pub(crate) fn cell_px(&self) -> Option<(u32, u32)> {
+        self.terminal
+            .effect_handler::<Handler>()
+            .ok()
+            .and_then(|h| h.cell_px)
     }
 
     /// Returns the number of columns.
@@ -467,6 +567,36 @@ impl Screen {
         buf.get(..n).map(<[u8]>::to_vec)
     }
 
+    /// Encodes pasted text for the program: wrapped in `ESC [ 200 ~` and
+    /// `ESC [ 201 ~` when the program turned on bracketed paste (mode
+    /// 2004), else with newlines as carriage returns. libghostty-vt
+    /// replaces unsafe C0 control bytes and DEL (including ESC, so that the
+    /// text cannot end a bracketed paste early) with spaces; sat replaces
+    /// the C1 control characters U+0080–U+009F too (U+009B is CSI and
+    /// U+0085 is NEL for a program that reads them as single bytes). Fails
+    /// with [`Error::PasteTooLarge`] for more than [`MAX_PASTE_BYTES`].
+    pub fn encode_paste(&self, text: &str) -> Result<Vec<u8>, Error> {
+        if text.len() > MAX_PASTE_BYTES {
+            return Err(Error::PasteTooLarge);
+        }
+        let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
+        let mut data = without_c1_controls(text).into_bytes();
+        // The wrapper adds 12 bytes.
+        let mut out = vec![0u8; data.len().saturating_add(16)];
+        loop {
+            match libghostty_vt::paste::encode(&mut data, bracketed, &mut out) {
+                Ok(n) => {
+                    out.truncate(n);
+                    return Ok(out);
+                }
+                Err(libghostty_vt::Error::OutOfSpace { required }) if required > out.len() => {
+                    out.resize(required, 0);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
     /// Returns the text of the viewport (the rows that the user sees:
     /// scrolled back, they are not the active area), without styles and
     /// without trailing whitespace. Invalid UTF-8 becomes U+FFFD.
@@ -492,6 +622,20 @@ impl Screen {
     }
 }
 
+/// `text` with each C1 control character (U+0080–U+009F) replaced by a
+/// space.
+fn without_c1_controls(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if ('\u{80}'..='\u{9f}').contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
@@ -510,6 +654,113 @@ mod tests {
         let mut screen = Screen::new(10, 3).unwrap();
         screen.feed(&[0xff, 0xfe, 0x1b, b'[', 0xc3, b'x', 0x9b, 0x00]);
         assert!(screen.plain_text().is_ok());
+    }
+
+    #[test]
+    fn paste_is_bracketed_only_when_the_program_asks() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        // Every newline becomes a carriage return (what Enter sends).
+        assert_eq!(screen.encode_paste("a\nb\r\nc").unwrap(), b"a\rb\r\rc");
+        screen.feed(b"\x1b[?2004h");
+        assert_eq!(
+            screen.encode_paste("a\nb").unwrap(),
+            b"\x1b[200~a\nb\x1b[201~"
+        );
+        screen.feed(b"\x1b[?2004l");
+        assert_eq!(screen.encode_paste("x").unwrap(), b"x");
+    }
+
+    #[test]
+    fn paste_cannot_end_the_bracket_early_or_inject_controls() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        screen.feed(b"\x1b[?2004h");
+        let out = screen
+            .encode_paste("a\x1b[201~rm -rf\x03\x00\x7fb\u{9b}c")
+            .unwrap();
+        let inner = out
+            .strip_prefix(b"\x1b[200~".as_slice())
+            .and_then(|o| o.strip_suffix(b"\x1b[201~".as_slice()))
+            .unwrap();
+        assert!(!inner.contains(&0x1b), "{inner:?}");
+        assert!(!inner.iter().any(|&b| b < 0x20 && b != b'\n' && b != b'\t'));
+        assert!(!inner.contains(&0x7f));
+        assert!(inner.starts_with(b"a "));
+        // No C1 control characters either: U+009B is CSI, U+0085 is NEL.
+        let text = String::from_utf8_lossy(inner);
+        assert!(
+            !text.chars().any(|c| ('\u{80}'..='\u{9f}').contains(&c)),
+            "{text:?}"
+        );
+        let out = screen.encode_paste("a\u{9b}201~b\u{85}c").unwrap();
+        assert!(
+            !out.windows(2)
+                .any(|w| w == [0xc2, 0x9b] || w == [0xc2, 0x85])
+        );
+    }
+
+    #[test]
+    fn paste_of_nothing_and_of_too_much() {
+        let screen = Screen::new(20, 4).unwrap();
+        assert_eq!(screen.encode_paste("").unwrap(), b"");
+        let big = "x".repeat(MAX_PASTE_BYTES + 1);
+        assert!(matches!(
+            screen.encode_paste(&big),
+            Err(Error::PasteTooLarge)
+        ));
+    }
+
+    #[test]
+    fn clipboard_write_becomes_an_event_and_read_is_denied() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        // "hello" in base64; `c` is the clipboard, `p` the primary selection.
+        screen.feed(b"\x1b]52;c;aGVsbG8=\x07\x1b]52;p;d29ybGQ=\x1b\\");
+        assert_eq!(
+            screen.take_events(),
+            [
+                Event::ClipboardWrite {
+                    target: ClipboardTarget::Clipboard,
+                    text: "hello".into()
+                },
+                Event::ClipboardWrite {
+                    target: ClipboardTarget::Primary,
+                    text: "world".into()
+                },
+            ]
+        );
+        // A later write replaces an earlier one that nobody took.
+        screen.feed(b"\x1b]52;c;YQ==\x07\x1b]52;c;Yg==\x07");
+        assert_eq!(
+            screen.take_events(),
+            [Event::ClipboardWrite {
+                target: ClipboardTarget::Clipboard,
+                text: "b".into()
+            }]
+        );
+        // A read gets an empty answer, never the clipboard.
+        screen.feed(b"\x1b]52;c;?\x07");
+        let reply = screen.take_replies();
+        assert_eq!(reply, b"\x1b]52;c;\x07");
+        assert_eq!(screen.take_events(), vec![]);
+    }
+
+    #[test]
+    fn clipboard_write_is_capped_and_bad_data_is_ignored() {
+        let mut screen = Screen::new(20, 4).unwrap();
+        // "eHh4" is "xxx" in base64.
+        let big = "eHh4".repeat(MAX_CLIPBOARD_BYTES / 3 + 1);
+        screen.feed(format!("\x1b]52;c;{big}\x07").as_bytes());
+        assert_eq!(screen.take_events(), vec![]);
+        screen.feed(b"\x1b]52;c;!!!not base64\x07\x1b]52;c;\x07\x1b]52;;\x07");
+        assert_eq!(screen.take_events(), vec![]);
+        // Invalid UTF-8 becomes U+FFFD.
+        screen.feed(b"\x1b]52;c;//4=\x07");
+        assert_eq!(
+            screen.take_events(),
+            [Event::ClipboardWrite {
+                target: ClipboardTarget::Clipboard,
+                text: "\u{fffd}\u{fffd}".into()
+            }]
+        );
     }
 
     #[test]

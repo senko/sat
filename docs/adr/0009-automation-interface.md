@@ -97,3 +97,17 @@ Both exist only with `--automation`, like the other methods.
   Shift+PgDn) through the same shortcut code as the keyboard.
 - Change: `ScreenText` and `WaitForText` see the viewport, not the
   scrollback. Tests use `Scroll` to look at older lines.
+
+## Addendum: methods for selection and clipboard (2026-12-08)
+
+- `MouseClick(t id, u col, u row, u button, u count)`: `count` (1 to 3)
+  clicks with `button` (1 left, 2 middle, 3 right; right does nothing) at
+  the middle of the cell, through the code of the real pointer events. A
+  cell outside the grid, or a bad button or count: `InvalidArgs`.
+- `MouseDrag(t id, u col0, u row0, u col1, u row1)`: press, drag and
+  release with the left button; both cells are in the selection.
+- `SelectionText(t id) -> s`: the selected text; empty without one.
+- `ClipboardText(s which) -> s`: the text of the GDK clipboard
+  `clipboard` or `primary` (empty when it holds no text).
+  `SetClipboardText(s which, s text)`: sets it (at most 64 MiB,
+  `LimitsExceeded`). A bad `which`: `InvalidArgs`.

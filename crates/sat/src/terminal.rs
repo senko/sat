@@ -23,7 +23,9 @@ use std::{
 };
 
 use gtk::glib::{self, IOCondition, Priority, SourceId};
-use sat_term::{Event, KeyEvent, Screen, ScrollPosition, Session, SessionOptions};
+use sat_term::{
+    ClipboardTarget, Event, KeyEvent, Pointer, Screen, ScrollPosition, Session, SessionOptions,
+};
 
 /// The ID of a shell. IDs are never reused within one run.
 pub(crate) type ShellId = u64;
@@ -45,6 +47,9 @@ pub(crate) const DEFAULT_TITLE: &str = "sat";
 /// The most characters of a title that sat uses.
 const MAX_TITLE_CHARS: usize = 200;
 
+/// Called with the target and the text of an OSC 52 clipboard write.
+pub(crate) type ClipboardWriteFn = Box<dyn Fn(ClipboardTarget, &str)>;
+
 /// What the owner of a [`Terminal`] wants to hear about.
 pub(crate) struct Callbacks {
     /// The shell set a new title. The text is sanitized
@@ -52,6 +57,9 @@ pub(crate) struct Callbacks {
     pub(crate) title_changed: Box<dyn Fn(&str)>,
     /// The shell ended (the PTY closed, or the child exited). Called once.
     pub(crate) exited: Box<dyn Fn()>,
+    /// The program wrote a clipboard (OSC 52). The text is untrusted and
+    /// not empty, at most `sat_term::MAX_CLIPBOARD_BYTES`.
+    pub(crate) clipboard_write: ClipboardWriteFn,
 }
 
 /// True for characters that a program must not put into a title that sat
@@ -304,6 +312,46 @@ impl Terminal {
         after_output(&self.shared);
     }
 
+    /// The left button went down at `p` (device pixels from the top left
+    /// of the grid), `time` after a fixed start. See
+    /// [`Screen::selection_press`].
+    pub(crate) fn selection_press(&self, p: Pointer, time: Duration) {
+        self.select_with(|screen| screen.selection_press(p, time));
+    }
+
+    /// The pointer moved to `p` with the left button down.
+    pub(crate) fn selection_drag(&self, p: Pointer) {
+        self.select_with(|screen| screen.selection_drag(p));
+    }
+
+    /// The left button went up at `p`.
+    pub(crate) fn selection_release(&self, p: Pointer) {
+        self.select_with(|screen| screen.selection_release(p));
+    }
+
+    fn select_with(&self, f: impl FnOnce(&mut Screen) -> Result<(), sat_term::Error>) {
+        let result = f(self.shared.state.borrow_mut().session.screen_mut());
+        if let Err(e) = result {
+            log::warn!("selection: {e}");
+        }
+        after_output(&self.shared);
+    }
+
+    /// The selected text, `None` without a selection.
+    pub(crate) fn selected_text(&self) -> Result<Option<String>, sat_term::Error> {
+        self.shared.state.borrow().session.screen().selected_text()
+    }
+
+    /// Pastes `text` into the shell (bracketed when the program asked).
+    /// The viewport goes to the bottom. The text goes out in chunks as the
+    /// PTY takes it, so a large paste does not block.
+    pub(crate) fn paste(&self, text: &str) -> Result<(), sat_term::Error> {
+        let result = self.shared.state.borrow_mut().session.paste(text);
+        update_write_watch(&self.shared);
+        after_output(&self.shared);
+        result
+    }
+
     /// The plain text of the visible screen.
     pub(crate) fn screen_text(&self) -> Result<String, sat_term::Error> {
         self.shared.state.borrow().session.screen().plain_text()
@@ -498,8 +546,14 @@ fn after_output(shared: &Rc<Shared>) {
         (screen.take_events(), screen.needs_redraw())
     };
     for event in events {
-        if let Event::TitleChanged(title) = event {
-            (shared.callbacks.title_changed)(&sanitize_title(&title));
+        match event {
+            Event::TitleChanged(title) => {
+                (shared.callbacks.title_changed)(&sanitize_title(&title));
+            }
+            Event::ClipboardWrite { target, text } if !text.is_empty() => {
+                (shared.callbacks.clipboard_write)(target, &text);
+            }
+            _ => {}
         }
     }
     check_waiters(shared);

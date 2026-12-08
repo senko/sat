@@ -347,6 +347,52 @@ fn large_input_is_written_without_blocking() {
 }
 
 #[test]
+fn paste_larger_than_the_input_buffer_arrives_completely() {
+    let mut shell = Shell::start("paste-large");
+    shell.send("stty -echo; echo ready-$((40+2)); cat > $HOME/big.txt\n");
+    shell.wait_until("cat to start", |s| s.has_line("ready-42"));
+    // 20 MiB in lines of 100 bytes (a terminal in line mode takes at most
+    // 4096 bytes per line); more than the 16 MiB input buffer.
+    let line = format!("{}\n", "y".repeat(99));
+    let lines = 20 * 1024 * 1024 / line.len();
+    let text = line.repeat(lines);
+    shell.session.paste(&text).expect("paste");
+    // Typing during the paste lands after it.
+    shell.send("\x04");
+    shell.wait_until("the paste to drain", |s| !s.session.wants_write());
+    shell.send("wc -c < $HOME/big.txt\n");
+    let expected = text.len().to_string();
+    shell.wait_until("the byte count", |s| s.has_line(&expected));
+    shell.finish();
+}
+
+#[test]
+fn paste_is_bracketed_and_sanitized_when_the_program_asks() {
+    let mut shell = Shell::start("paste-bracketed");
+    shell.send("stty -icanon -echo -icrnl; printf '\\033[?2004h'; echo ready-$((40+2)); cat -vT\n");
+    shell.wait_until("cat", |s| s.has_line("ready-42"));
+    shell
+        .session
+        .paste("one\ntwo\x1b[201~three\x03")
+        .expect("paste");
+    // The text of the paste, with ESC and ^C replaced by spaces.
+    shell.wait_until("the pasted text", |s| {
+        s.text().contains("two [201~three ^[[201~")
+    });
+    assert!(
+        shell.text().contains("^[[200~one\ntwo"),
+        "{:?}",
+        shell.text()
+    );
+    // Ctrl+C ends `cat`.
+    shell.send("\x03");
+    shell.wait_until("the prompt", |s| s.text().trim_end().ends_with('$'));
+    // `exit` returns the status of the last command, which was killed.
+    shell.send("true\n");
+    shell.finish();
+}
+
+#[test]
 fn program_that_does_not_exist_is_an_error() {
     let result = Session::spawn(SessionOptions {
         program: Some("/nonexistent/sat-test-program".into()),
