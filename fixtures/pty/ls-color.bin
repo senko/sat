@@ -1,0 +1,7 @@
+total 16
+drwxrwxr-x 2 4096 2026-01-02 04:04 [0m[01;34mbin[0m
+lrwxrwxrwx 1   12 2026-01-02 04:04 [01;36mbroken-link[0m -> /nonexistent
+-rw-rw-r-- 1 2048 2026-01-02 04:04 data.bin
+lrwxrwxrwx 1    9 2026-01-02 04:04 [01;36mlink-to-readme[0m -> README.md
+-rw-rw-r-- 1    6 2026-01-02 04:04 README.md
+drwxrwxr-x 2 4096 2026-01-02 04:04 [01;34msrc[0m

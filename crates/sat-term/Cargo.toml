@@ -10,6 +10,9 @@ publish = false
 
 [dependencies]
 libghostty-vt.workspace = true
+log.workspace = true
+pty-process.workspace = true
+rustix.workspace = true
 thiserror.workspace = true
 
 [lints]

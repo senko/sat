@@ -26,12 +26,31 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events. | Terminal state only (`Screen`). |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events; the fixture recorder `sat-record`. | `Screen`, `Session`, helpers (M1 feature 1). |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | Window layout only. |
 | `sat-core` | no | Planned (M1/M2): config file, projects and shells model, saved state. | Not created yet. |
 
 Crates that do not need GTK stay free of it, so that their tests run
 without a display (ground rules, requirement 14).
+
+## sat-term
+
+- `Screen` wraps the libghostty-vt terminal. It registers the terminal
+  effects and turns them into plain-data `Event`s (title, bell, working
+  directory, desktop notification, progress report), drained with
+  `take_events()`. Answers to queries (DSR, DA, XTVERSION, size reports)
+  collect in a reply queue that the session writes to the PTY. Queues and
+  texts are capped. Grapheme clustering (mode 2027) is on.
+- `Session` runs a child on a PTY (`pty-process`): non-blocking
+  `read_available(max)` (feeds the screen, writes the replies, reports
+  EOF), buffered non-blocking input, resize, `try_wait`. The caller owns
+  the event loop: it watches `Session::fd()`, calls `read_available`,
+  drains the events, and reaps the child with a child watch. Dropping a
+  session closes the PTY (the child gets SIGHUP).
+- Pure helpers: `shell` (which shell to start), `terminfo` (does
+  `xterm-ghostty` exist), `env` (the child environment, ADR 0007).
+- `sat-record` (binary) records the PTY output of a non-interactive
+  command into `fixtures/pty/`.
 
 ## External components
 
@@ -51,17 +70,18 @@ without a display (ground rules, requirement 14).
 These parts follow from the product requirements. Each one gets an ADR when
 it is implemented.
 
-- **Threads.** libghostty-vt handles are not `Send`. Each terminal lives on
-  the GTK main thread. The main loop watches the PTY file descriptor
-  (non-blocking), reads a bounded amount per wakeup, feeds the terminal and
-  queues a redraw; the frame clock limits redraws to the display rate.
-  M1 measures throughput; if the main thread is too slow, reading moves to
-  a thread that hands byte chunks to the main thread.
-- **Renderer.** A `GtkWidget` subclass draws in `snapshot()`: background
-  rectangles, text as Pango glyph runs (GTK's GPU renderer caches glyphs),
-  cursor and selection. It reads libghostty-vt's render state and redraws
-  only dirty rows, with a cache per row ID. M1 starts with this design and
-  measures it; a custom OpenGL renderer is the fallback.
+- **Threads and I/O** ([ADR 0007](adr/0007-pty-sessions.md)).
+  libghostty-vt handles are not `Send`; each terminal lives on the GTK
+  main thread. A GLib fd watch at `DEFAULT_IDLE` priority (below GTK's
+  redraw priority) reads the non-blocking PTY, up to 64 KiB per wakeup,
+  feeds the terminal and queues a redraw; the frame clock limits redraws
+  to the display rate. `sat-term` exposes the PTY descriptor and a
+  bounded read; the `sat` crate owns the GLib watches.
+- **Renderer** ([ADR 0006](adr/0006-renderer.md)). A `GtkWidget`
+  subclass builds render nodes in `snapshot()`: background rectangles,
+  text as Pango glyph runs placed on the cell grid, cursor. One cached
+  node per row, keyed by the libghostty-vt row ID, reused when the row is
+  not dirty.
 - **Model.** Projects and shells have stable IDs. A shell refers to its
   project by ID, and order is a position within the parent. Moving a shell
   to another project is then a change of two fields, not a new structure

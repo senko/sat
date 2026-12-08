@@ -1,0 +1,313 @@
+//! Session tests: a real `bash --norc --noprofile` on a PTY with a fixed
+//! environment. No waiting by sleeping: every wait is a poll with a timeout,
+//! and each test has an overall deadline.
+
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    process::ExitStatus,
+    time::{Duration, Instant},
+};
+
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    process::{Pid, PidfdFlags, pidfd_open, test_kill_process},
+};
+use sat_term::{Event, Progress, Session, SessionOptions};
+
+const DEADLINE: Duration = Duration::from_secs(30);
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("session-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create the scratch directory");
+    dir.canonicalize()
+        .expect("canonicalize the scratch directory")
+}
+
+struct Shell {
+    session: Session,
+    deadline: Instant,
+    events: Vec<Event>,
+    home: PathBuf,
+}
+
+impl Shell {
+    fn start(name: &str) -> Self {
+        Self::start_with(name, |_| {})
+    }
+
+    fn start_with(name: &str, adjust: impl FnOnce(&mut SessionOptions)) -> Self {
+        let home = scratch(name);
+        let env = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
+        let mut options = SessionOptions {
+            program: Some("/bin/bash".into()),
+            args: vec!["--norc".into(), "--noprofile".into()],
+            cols: 200,
+            rows: 40,
+            base_env: Some(vec![
+                env("HOME", home.to_str().expect("UTF-8 path")),
+                env("PS1", "$ "),
+                env("PATH", "/usr/bin:/bin"),
+                env("LC_ALL", "C.UTF-8"),
+                // The caller's terminal says VTE; the child must not see it.
+                env("VTE_VERSION", "7600"),
+                env("TMUX", "/tmp/tmux-0/default,1,0"),
+            ]),
+            ..SessionOptions::default()
+        };
+        adjust(&mut options);
+        let session = Session::spawn(options).expect("start bash");
+        let mut shell = Self {
+            session,
+            deadline: Instant::now() + DEADLINE,
+            events: Vec::new(),
+            home,
+        };
+        shell.wait_until("the first prompt", |s| s.text().contains('$'));
+        shell
+    }
+
+    fn text(&self) -> String {
+        self.session.screen().plain_text().expect("plain text")
+    }
+
+    /// Runs one step of the event loop: flush, poll, read, collect events.
+    /// Returns true at end of file.
+    fn step(&mut self) -> bool {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        assert!(
+            !left.is_zero(),
+            "deadline passed; screen:\n{}\nevents: {:?}",
+            self.text(),
+            self.events
+        );
+        let ready = self
+            .session
+            .poll(Some(left.min(Duration::from_millis(500))))
+            .expect("poll");
+        if ready.writable {
+            self.session.flush().expect("flush");
+        }
+        let eof = if ready.readable {
+            self.session.read_available(64 * 1024).expect("read").eof
+        } else {
+            false
+        };
+        let events = self.session.screen_mut().take_events();
+        self.events.extend(events);
+        eof
+    }
+
+    fn wait_until(&mut self, what: &str, done: impl Fn(&Self) -> bool) {
+        while !done(self) {
+            assert!(
+                !self.step(),
+                "end of file while waiting for {what}:\n{}",
+                self.text()
+            );
+        }
+    }
+
+    fn send(&mut self, input: &str) {
+        self.session.write_input(input.as_bytes()).expect("write");
+    }
+
+    /// True when a screen line equals `line`.
+    fn has_line(&self, line: &str) -> bool {
+        self.text().lines().any(|l| l == line)
+    }
+
+    fn wait_event(&mut self, wanted: &Event) {
+        self.wait_until("an event", |s| s.events.contains(wanted));
+    }
+
+    fn wait_eof(&mut self) {
+        while !self.session.is_eof() {
+            self.step();
+        }
+    }
+
+    /// Waits for the exit of the child with a pidfd, then reaps it.
+    fn wait_exit(&mut self) -> ExitStatus {
+        let pid = Pid::from_raw(i32::try_from(self.session.pid()).expect("pid fits")).expect("pid");
+        let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+        loop {
+            if let Some(status) = self.session.try_wait().expect("try_wait") {
+                return status;
+            }
+            let left = self.deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "the child did not exit");
+            let spec = Timespec {
+                tv_sec: left.as_secs().try_into().expect("seconds"),
+                tv_nsec: 0,
+            };
+            let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
+            let _ = poll(&mut fds, Some(&spec));
+        }
+    }
+
+    /// Ends bash and checks that no process is left.
+    fn finish(mut self) {
+        self.send("exit\n");
+        self.wait_eof();
+        let pid = Pid::from_raw(i32::try_from(self.session.pid()).expect("pid fits")).expect("pid");
+        assert!(self.wait_exit().success());
+        assert!(test_kill_process(pid).is_err(), "the child is still there");
+    }
+}
+
+#[test]
+fn echo_and_read_back() {
+    let mut shell = Shell::start("echo");
+    shell.send("echo hello-$((40+2))\n");
+    shell.wait_until("the output", |s| s.has_line("hello-42"));
+    shell.finish();
+}
+
+#[test]
+fn resize_reaches_the_child() {
+    let mut shell = Shell::start("resize");
+    shell.session.resize(100, 30, (9, 18)).expect("resize");
+    assert_eq!(shell.session.size(), (100, 30));
+    assert_eq!(shell.session.screen().cols(), 100);
+    shell.send("tput cols; tput lines\n");
+    shell.wait_until("tput output", |s| s.has_line("100") && s.has_line("30"));
+    shell.finish();
+}
+
+#[test]
+fn exit_status_and_eof() {
+    let mut shell = Shell::start("exit");
+    shell.send("exit 3\n");
+    shell.wait_eof();
+    let status = shell.wait_exit();
+    assert_eq!(status.code(), Some(3));
+    // The status stays available.
+    assert_eq!(
+        shell
+            .session
+            .try_wait()
+            .expect("try_wait")
+            .and_then(|s| s.code()),
+        Some(3)
+    );
+}
+
+#[test]
+fn child_environment() {
+    let mut shell = Shell::start("env");
+    shell.send("echo tp=$TERM_PROGRAM/${VTE_VERSION-unset}/${TMUX-unset}/$COLORTERM/${TERM_PROGRAM_VERSION:+versioned}\n");
+    shell.wait_until("the output", |s| {
+        s.has_line("tp=sat/unset/unset/truecolor/versioned")
+    });
+    shell.send("echo term=$TERM\n");
+    shell.wait_until("TERM", |s| {
+        s.has_line("term=xterm-256color") || s.has_line("term=xterm-ghostty")
+    });
+    shell.finish();
+}
+
+#[test]
+fn working_directory() {
+    let dir = scratch("cwd-target");
+    let mut shell = Shell::start_with("cwd", |o| o.cwd = Some(dir.clone()));
+    shell.send("pwd\n");
+    let expected = dir.to_str().expect("UTF-8 path").to_owned();
+    shell.wait_until("pwd", |s| s.has_line(&expected));
+    shell.finish();
+}
+
+#[test]
+fn missing_working_directory_falls_back_to_home() {
+    let mut shell = Shell::start_with("cwd-missing", |o| {
+        o.cwd = Some("/nonexistent/sat-test-directory".into());
+    });
+    shell.send("pwd\n");
+    let expected = shell.home.to_str().expect("UTF-8 path").to_owned();
+    shell.wait_until("pwd", |s| s.has_line(&expected));
+    shell.finish();
+}
+
+#[test]
+fn title_bell_notification_progress_events() {
+    let mut shell = Shell::start("events");
+    shell.send(r"printf '\e]2;my title\a'; printf '\a'; printf '\e]9;build done\a'; printf '\e]9;4;1;50\a'; printf '\e]7;file://host/tmp/x\a'");
+    shell.send("\n");
+    shell.wait_event(&Event::TitleChanged("my title".into()));
+    shell.wait_event(&Event::Bell);
+    shell.wait_event(&Event::Notification {
+        title: String::new(),
+        body: "build done".into(),
+    });
+    shell.wait_event(&Event::ProgressReport {
+        state: Progress::Set,
+        percent: Some(50),
+    });
+    shell.wait_event(&Event::WorkingDirectory("file://host/tmp/x".into()));
+    shell.finish();
+}
+
+#[test]
+fn device_status_report_is_answered() {
+    let mut shell = Shell::start("dsr");
+    // The terminal answers ESC [ row ; col R on the PTY; `read` takes it
+    // from the input of bash.
+    shell.send(r#"printf '\033[6n'; IFS= read -r -s -d R r; echo "reply=${r:2}""#);
+    shell.send("\n");
+    // The echoed reply (`^[[2;1R`) may come before `reply=` on the same line.
+    shell.wait_until("the reply", |s| {
+        s.text().lines().any(|l| {
+            l.split("reply=").skip(1).any(|rest| {
+                rest.split_once(';')
+                    .is_some_and(|(a, b)| a.parse::<u16>().is_ok() && b.parse::<u16>().is_ok())
+            })
+        })
+    });
+    shell.finish();
+}
+
+#[test]
+fn large_input_is_written_without_blocking() {
+    let mut shell = Shell::start("paste");
+    // More than the PTY buffer takes at once: the rest waits in the session.
+    let line = format!("{}\n", "x".repeat(200));
+    let mut input = String::from("cat > /dev/null\n");
+    for _ in 0..2000 {
+        input.push_str(&line);
+    }
+    shell.send(&input);
+    // Ctrl-D ends `cat`.
+    shell.send("\x04");
+    shell.wait_until("the input to drain", |s| !s.session.wants_write());
+    shell.send("echo done-$((1+1))\n");
+    shell.wait_until("the prompt after cat", |s| s.has_line("done-2"));
+    shell.finish();
+}
+
+#[test]
+fn program_that_does_not_exist_is_an_error() {
+    let result = Session::spawn(SessionOptions {
+        program: Some("/nonexistent/sat-test-program".into()),
+        ..SessionOptions::default()
+    });
+    assert!(result.is_err());
+}
+
+#[test]
+fn drop_hangs_up_the_child() {
+    let shell = Shell::start("drop");
+    let pid = Pid::from_raw(i32::try_from(shell.session.pid()).expect("pid fits")).expect("pid");
+    let pidfd = pidfd_open(pid, PidfdFlags::empty()).expect("pidfd_open");
+    let deadline = shell.deadline;
+    drop(shell);
+    // bash gets SIGHUP from the closed PTY and exits.
+    let left = deadline.saturating_duration_since(Instant::now());
+    let spec = Timespec {
+        tv_sec: left.as_secs().try_into().expect("seconds"),
+        tv_nsec: 0,
+    };
+    let mut fds = [PollFd::new(&pidfd, PollFlags::IN)];
+    let ready = poll(&mut fds, Some(&spec)).expect("poll");
+    assert_eq!(ready, 1, "bash did not exit after the PTY was closed");
+}

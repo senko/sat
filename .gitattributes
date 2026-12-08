@@ -1,4 +1,3 @@
 * text=auto eol=lf
-fixtures/pty/** binary
-fixtures/hostile/** binary
+*.bin binary
 *.png binary

@@ -1,0 +1,237 @@
+//! Terminal tests: recorded and hostile PTY streams fed into `Screen`. No
+//! PTY, no child process.
+//!
+//! Environment variables for the random-stream test (the M1 exit test uses
+//! 1000 streams of 1 MiB):
+//! `SAT_RANDOM_STREAMS` (default 20), `SAT_RANDOM_STREAM_BYTES` (default
+//! 262144).
+
+use std::path::{Path, PathBuf};
+
+use sat_term::Screen;
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
+}
+
+fn replay(name: &str, cols: u16, rows: u16) -> Screen {
+    let bytes = std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture");
+    let mut screen = Screen::new(cols, rows).expect("screen");
+    screen.feed(&bytes);
+    screen
+}
+
+#[test]
+fn replay_ls_color() {
+    let screen = replay("ls-color.bin", 80, 24);
+    let text = screen.plain_text().expect("plain text");
+    let expected = [
+        "total 16",
+        "drwxrwxr-x 2 4096 2026-01-02 04:04 bin",
+        "lrwxrwxrwx 1   12 2026-01-02 04:04 broken-link -> /nonexistent",
+        "-rw-rw-r-- 1 2048 2026-01-02 04:04 data.bin",
+        "lrwxrwxrwx 1    9 2026-01-02 04:04 link-to-readme -> README.md",
+        "-rw-rw-r-- 1    6 2026-01-02 04:04 README.md",
+        "drwxrwxr-x 2 4096 2026-01-02 04:04 src",
+    ]
+    .join("\n");
+    assert_eq!(text, expected);
+}
+
+#[test]
+fn replay_ls_color_keeps_the_text_at_another_size() {
+    // Narrower than the longest line: the line wraps, no text is lost.
+    let screen = replay("ls-color.bin", 40, 24);
+    let text = screen.plain_text().expect("plain text");
+    assert!(text.contains("README.md"));
+    assert!(text.contains("/nonexistent"));
+}
+
+/// Feeds `bytes` in one piece and in small chunks, then exercises the
+/// screen: nothing panics, text and events can be read.
+fn feed_and_check(bytes: &[u8], what: &str) {
+    for chunk in [bytes.len().max(1), 4093, 7] {
+        let mut screen = Screen::new(80, 24).expect("screen");
+        for piece in bytes.chunks(chunk) {
+            screen.feed(piece);
+            // Drain as the GUI does, so that queues stay small.
+            let _ = screen.take_events();
+            let _ = screen.take_replies();
+        }
+        screen
+            .plain_text()
+            .unwrap_or_else(|e| panic!("{what}: plain_text: {e}"));
+        screen.resize(13, 5, 9, 18).expect("resize");
+        screen.feed(bytes.get(..bytes.len().min(4096)).unwrap_or(&[]));
+        screen.resize(120, 40, 0, 0).expect("resize");
+        screen
+            .plain_text()
+            .unwrap_or_else(|e| panic!("{what}: plain_text after resize: {e}"));
+        let _ = screen.take_events();
+        let _ = screen.take_replies();
+    }
+}
+
+#[test]
+fn hostile_files_do_not_panic() {
+    let dir = fixtures().join("hostile/pty");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&dir).expect("hostile directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().is_some_and(|e| e == "bin") {
+            let bytes = std::fs::read(&path).expect("read");
+            feed_and_check(&bytes, &path.display().to_string());
+            count += 1;
+        }
+    }
+    assert!(
+        count >= 15,
+        "only {count} hostile files found in {}",
+        dir.display()
+    );
+}
+
+#[test]
+fn hostile_generated_streams() {
+    const MIB: usize = 1 << 20;
+    let mut unterminated_osc = b"\x1b]2;".to_vec();
+    unterminated_osc.resize(MIB, b'a');
+    let mut unterminated_dcs = b"\x1bP1;2|".to_vec();
+    unterminated_dcs.resize(MIB, b'b');
+    let mut unterminated_apc = b"\x1b_Gf=100;".to_vec();
+    unterminated_apc.resize(MIB, b'c');
+    let mut osc52 = b"\x1b]52;c;".to_vec();
+    osc52.resize(MIB, b'Q');
+    let mut csi = b"\x1b[".to_vec();
+    csi.resize(MIB, b'1');
+    let mut csi_semicolons = b"\x1b[".to_vec();
+    csi_semicolons.resize(MIB, b';');
+    for (name, stream) in [
+        ("unterminated OSC", unterminated_osc),
+        ("unterminated DCS", unterminated_dcs),
+        ("unterminated APC", unterminated_apc),
+        ("OSC 52 without end", osc52),
+        ("CSI digits without final byte", csi),
+        ("CSI semicolons", csi_semicolons),
+    ] {
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.feed(&stream);
+        // The terminal still works afterwards.
+        screen.feed(b"\x18\x1b\\\x1b[0m\x1bc\r\nafter");
+        let text = screen.plain_text().expect(name);
+        assert!(text.contains("after"), "{name}: {text:?}");
+        let _ = screen.take_events();
+        let _ = screen.take_replies();
+    }
+}
+
+/// xorshift64*: a small, seeded generator, so that a failure repeats.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+}
+
+/// A byte stream that is mostly random bytes with many escape sequence
+/// parts, so that the parser reaches its states.
+fn random_stream(seed: u64, len: usize) -> Vec<u8> {
+    const PARTS: &[&[u8]] = &[
+        b"\x1b[",
+        b"\x1b]",
+        b"\x1bP",
+        b"\x1b_",
+        b"\x1b^",
+        b"\x1bX",
+        b"\x1b\\",
+        b"\x07",
+        b"\x9c",
+        b"\x9b",
+        b";",
+        b":",
+        b"?",
+        b"!",
+        b"$",
+        b"0",
+        b"1",
+        b"65535",
+        b"99999999999",
+        b"m",
+        b"H",
+        b"r",
+        b"h",
+        b"l",
+        b"t",
+        b"n",
+        b"c",
+        b"q",
+        b"2;",
+        b"7;file://",
+        b"9;4;1;",
+        b"52;c;",
+        b"G",
+        b"\r\n",
+        b"\x08",
+        b"\t",
+        b"\xe2\x82",
+        b"\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd",
+        b"\xe2\x80\x8d",
+        b"\xcc\x81",
+    ];
+    let mut rng = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut out = Vec::with_capacity(len + 16);
+    while out.len() < len {
+        if rng.below(3) == 0 {
+            out.push(rng.next().to_le_bytes()[0]);
+        } else if let Some(part) = PARTS.get(rng.below(PARTS.len() as u64) as usize) {
+            out.extend_from_slice(part);
+        }
+    }
+    out.truncate(len);
+    out
+}
+
+fn env_number(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+#[test]
+fn random_streams_do_not_panic() {
+    let streams = env_number("SAT_RANDOM_STREAMS", 20);
+    let bytes = env_number("SAT_RANDOM_STREAM_BYTES", 256 * 1024);
+    for seed in 1..=streams as u64 {
+        let stream = random_stream(seed, bytes);
+        let mut screen = Screen::new(80, 24).expect("screen");
+        for (i, piece) in stream.chunks(8191).enumerate() {
+            screen.feed(piece);
+            let _ = screen.take_events();
+            let _ = screen.take_replies();
+            // Change the size now and then, as a window does.
+            if i % 16 == 7 {
+                let cols = 1 + (seed as u16 * 7 + i as u16) % 200;
+                let rows = 1 + (seed as u16 * 3 + i as u16) % 60;
+                screen.resize(cols, rows, 8, 16).expect("resize");
+            }
+        }
+        screen
+            .plain_text()
+            .unwrap_or_else(|e| panic!("seed {seed}: {e}"));
+    }
+}
+
+#[test]
+fn random_streams_are_repeatable() {
+    assert_eq!(random_stream(5, 4096), random_stream(5, 4096));
+    assert_ne!(random_stream(5, 4096), random_stream(6, 4096));
+}

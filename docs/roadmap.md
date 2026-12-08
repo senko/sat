@@ -29,33 +29,32 @@ empty window with the sidebar layout, and `just check` passes.
 
 ## M1: T1, daily shell (next)
 
-### Survey (spikes)
+### Survey (done, 2026-12-08)
 
-- Renderer: draw a 200×60 screen of mixed styled text with `GtkSnapshot`
-  and Pango glyph runs. Measure frame time and throughput (`cat` of a
-  100 MB file) with the release build and the GPU renderer, and compare
-  the throughput with Ghostty 1.2.3. Decide: snapshot renderer, or custom
-  OpenGL (ADR).
-- PTY: open a PTY and start the shell with a controlling terminal, without
-  `unsafe` code in sat (choose a crate; ADR).
-- Main-thread I/O: measure whether reading the PTY on the main thread keeps
-  the UI responsive during heavy output.
-- GUI test backend: Xvfb (installed, GDK's X11 backend) or a headless
-  Wayland compositor (for example `weston --backend=headless` or
-  `gnome-shell --headless`). Find out what each can test (scaling, primary
-  selection, input methods), and how to run the GPU renderer without
-  windows on the owner's session (ADR).
-- Terminal type: `TERM=xterm-ghostty` (its terminfo entry comes with the
-  Ghostty package) or `xterm-256color`; which one matches libghostty-vt's
-  behaviour, and what happens on remote hosts without the entry.
+Record: [m1-survey.md](m1-survey.md); spike code on the branch
+`spike/m1-renderer`.
 
-### Plan (draft, ordered)
+- Renderer: GtkSnapshot with Pango glyph runs on the cell grid and a
+  per-row node cache; 2.7 ms CPU for a full 200×60 rebuild, 60 fps under
+  software rendering. No custom OpenGL ([ADR 0006](adr/0006-renderer.md)).
+- PTY: `pty-process`; I/O on the main thread with an fd watch at
+  `DEFAULT_IDLE` priority, 64 KiB per wakeup: 100 MB in about 1.2 s, frame
+  gaps under 50 ms ([ADR 0007](adr/0007-pty-sessions.md)).
+- Terminal type: `TERM=xterm-ghostty` when its terminfo entry exists, else
+  `xterm-256color` (ADR 0007).
+- GUI test backend: Xvfb. Headless gnome-shell works with the GPU but
+  contacts logind and GDM; the owner chose owner checks for the Wayland
+  and GPU path ([ADR 0008](adr/0008-gui-test-backend.md)).
 
-1. PTY session in `sat-term`: start the shell in a directory, environment
+### Plan (ordered)
+
+1. (done) PTY session in `sat-term`: start the shell in a directory, environment
    (`TERM`, `COLORTERM`, no variables from sat's own launch), read and
    write, resize, exit status, terminal effects as events. With it: the
-   fixture recorder (records a program's PTY output into
-   `fixtures/pty/`) and the first hostile-input set (`fixtures/hostile/`).
+   fixture recorder `sat-record` (records a program's PTY output into
+   `fixtures/pty/`; util-linux `script` adds a header line to its log, so
+   it does not fit) and the first hostile-input set
+   (`fixtures/hostile/`).
 2. Automation API (`--automation`, D-Bus) and the GUI test harness. The
    harness starts its own display server and D-Bus session, and clears
    `DISPLAY`, `WAYLAND_DISPLAY` and `DBUS_SESSION_BUS_ADDRESS`, so that
@@ -81,7 +80,7 @@ empty window with the sidebar layout, and `just check` passes.
 11. Exit test (including the throughput measurement and the random-stream
     test), maintenance pass.
 
-### Works list (draft, the owner must confirm)
+### Works list (confirmed by the owner, 2026-12-08)
 
 1. `sat` opens one window with one terminal. It runs `$SHELL` (from the
    password database if `$SHELL` is not set; `/bin/bash` if neither
@@ -96,8 +95,7 @@ empty window with the sidebar layout, and `just check` passes.
    đ ž); Ctrl and Alt combinations; arrows, Home, End, PgUp, PgDn, Insert,
    Delete, F1–F12, Tab, Shift+Tab, Backspace. The kitty keyboard protocol
    works when a program asks for it. Dead keys and the compose key:
-   **owner check**, unless the survey finds a way to test the input method
-   automatically.
+   **owner check**.
 4. Selection and clipboard: drag selects text, double click selects a word,
    triple click selects a line. Ctrl+Shift+C copies, Ctrl+Shift+V pastes,
    middle click pastes the primary selection. Pasted text uses bracketed
@@ -126,13 +124,14 @@ empty window with the sidebar layout, and `just check` passes.
 10. The window title is the terminal title.
 11. When the shell exits, the window closes. (M1 has one terminal. From M2
     on, the tab closes and the project stays: ground rules, 2026-12-07.)
-12. Throughput: while a program writes 100 MB of text, the UI stays
-    responsive (it redraws, and Ctrl+C stops the program). Measured with
-    the release build and the GPU renderer; the time limit comes from the
-    survey measurement, and the owner confirms it.
+12. Throughput, with the 100 MB corpus of the survey (`cat`, 200×60
+    terminal, release build): under Xvfb, at most 3.0 s, and no gap
+    between frames longer than 150 ms (automated). On the owner's desktop
+    (GPU): at most 2.0 s, the UI stays responsive, and Ctrl+C stops the
+    output within 0.5 s (**owner check**).
 13. Scaling: at 200 % the text is drawn at device resolution (golden
-    screenshot at scale 2). Fractional scaling: **owner check**, unless the
-    survey finds a test backend for it.
+    screenshot under Xvfb with `GDK_SCALE=2`). Fractional scaling:
+    **owner check**.
 14. Robustness: the hostile-input set and 1,000 seeded random byte streams
     (1 MB each) pass without a panic or a hang.
 15. `just install` installs sat so that it starts from the GNOME
@@ -168,3 +167,16 @@ needs attention (bell or notification; stays until the tab is shown).
 - Kitty graphics (images) in the renderer.
 - An application icon.
 - T4 (full-screen programs): mouse reporting, cursor shapes.
+- `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
+  (ADR 0007).
+- GUI: turn the OSC 7 URI into a path (percent-decoding, host check); remove
+  bidi and invisible control characters from titles and notifications
+  before showing them.
+- `Session` has no kill helper: a child that ignores SIGHUP stays a zombie
+  until sat exits, unless the GUI's child watch reaps it.
+- Effects not registered yet: clipboard (OSC 52, M1 feature 7), color
+  scheme query, kitty graphics.
+- Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the
+  row cache does not help during output; a content check per row could
+  (ADR 0006). Also check the survey result that a newline inside a scroll
+  region kept no row IDs, even outside the region.

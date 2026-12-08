@@ -15,7 +15,9 @@ contains, list the symbol families of `libghostty-vt.a` with `nm` (in
 | [simdutf](https://github.com/simdutf/simdutf) | as bundled in libghostty-vt 1.0.2 (`pkg/simdutf/vendor`) | Apache-2.0 OR MIT | UTF-8 validation and conversion, compiled into libghostty-vt. |
 | [uucode](https://github.com/jacobsandlund/uucode) | 0.2.0 | MIT | Unicode data and functions, compiled into libghostty-vt. Contains data from the Unicode Character Database (Unicode-3.0). |
 | [libghostty-rs](https://github.com/uzaaft/libghostty-rs) | git `89a9fb1` | MIT OR Apache-2.0 | Rust bindings (`libghostty-vt`, `libghostty-vt-sys`). |
-| Rust crates from crates.io | see `Cargo.lock` | see `deny.toml` (permissive licenses only) | `cargo deny check licenses` lists them. |
+| [pty-process](https://crates.io/crates/pty-process) | 0.5.4 | MIT | PTY and child process (ADR 0007). |
+| [rustix](https://crates.io/crates/rustix) | 1.1.x | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | System calls (non-blocking mode, poll). |
+| Other Rust crates from crates.io | see `Cargo.lock` | see `deny.toml` (permissive licenses only) | `cargo deny check licenses` lists them. |
 
 ## Linked dynamically (system libraries)
 

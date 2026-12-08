@@ -39,20 +39,52 @@ Rules:
 - The GUI test harness starts its own virtual display server and D-Bus
   session, and clears `DISPLAY`, `WAYLAND_DISPLAY` and
   `DBUS_SESSION_BUS_ADDRESS` for sat. `cargo test` therefore never opens
-  windows on the owner's session, from any terminal. (The display backend,
-  Xvfb or a headless Wayland compositor, is decided in the M1 survey.)
+  windows on the owner's session, from any terminal. The display server
+  is Xvfb; behaviour that needs Wayland or the GPU is an owner check
+  ([ADR 0008](adr/0008-gui-test-backend.md)).
 - GUI tests use a fixed set of fonts (their own fontconfig file) and an
   explicit sat config, so that screenshots do not depend on the fonts and
   settings of the machine.
 - The owner confirms each new golden screenshot once. After that, a change
   in the image fails the test.
 
+## Fixture recorder
+
+`sat-record` runs a non-interactive command on a PTY with sat's child
+environment and records every output byte:
+
+```sh
+cargo run -p sat-term --bin sat-record -- --cols 80 --rows 24 \
+    --out fixtures/pty/NAME.bin [--term T] [--cwd DIR] [--timeout S] -- CMD ARGS
+```
+
+It writes `NAME.bin` (raw bytes) and `NAME.bin.meta` (cols, rows, term,
+command, exit status, date). A failing command still gives both files,
+and `sat-record` then exits with status 1. On timeout it removes
+`NAME.bin`. For deterministic output, unset `LS_COLORS` and similar
+variables, and use files with fixed times. Interactive recording (Claude
+Code) comes in M3.
+
 ## Hostile inputs
 
 Program output, config files and the saved state file are untrusted input:
-they must never cause a panic. The hostile-input set (from M1,
-`fixtures/hostile/`) holds malformed byte streams, config files and state
-files. Each feature that reads such input adds cases to it.
+they must never cause a panic. The hostile-input set (`fixtures/hostile/`)
+holds malformed inputs; each feature that reads such input adds cases.
+
+- `fixtures/hostile/pty/*.bin` (see its README):
+  `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
+  whole and in small chunks, then checks text, events and a resize.
+- Seeded random streams in the same test: `SAT_RANDOM_STREAMS` streams
+  (default 20) of `SAT_RANDOM_STREAM_BYTES` bytes (default 262144). The M1
+  exit test runs 1000 × 1048576.
+
+## Session tests
+
+`crates/sat-term/tests/session.rs` runs `bash --norc --noprofile` with an
+explicit environment. The tests need `bash`, `sh` and `tput` (ncurses) on
+`PATH`. Each test waits with `poll` and a 30 s deadline (no
+sleeps), ends with exit, EOF and reap, and checks that the process is
+gone.
 
 ## Flaky tests
 

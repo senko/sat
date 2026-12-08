@@ -1,0 +1,5 @@
+cols = 80
+rows = 24
+term = xterm-256color
+command = env -u LS_COLORS ls --color=always -lgo --time-style=long-iso
+date = 2026-12-08T10:17:12Z

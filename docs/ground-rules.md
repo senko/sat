@@ -95,3 +95,14 @@ repository. Read them before you start work. The product requirements
   go to the program.
 - Moving shells between projects is not required now. The data model must
   not make it hard to add later.
+
+## Decisions from 2026-12-08
+
+- The M1 works list is confirmed (docs/roadmap.md).
+- Behaviour that needs the real Wayland and GPU path (GPU frame times,
+  fractional scaling, input methods) is an owner check at the end of a
+  milestone. No system changes for testing
+  ([ADR 0008](adr/0008-gui-test-backend.md)).
+- Throughput limits for the 100 MB corpus: at most 3.0 s and no frame gap
+  over 150 ms under Xvfb (automated); at most 2.0 s and Ctrl+C within
+  0.5 s on the owner's desktop (owner check).

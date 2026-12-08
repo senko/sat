@@ -3,6 +3,58 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-08: M1 feature 1, PTY sessions
+
+`sat-term` can now run a shell on a PTY (ADR 0007). Still no GUI change.
+
+- `Screen` registers libghostty-vt's effects and queues them as events
+  (title, bell, working directory, desktop notification, progress
+  report). Query answers (DSR, DA, XTVERSION, size reports) go back to the
+  PTY. Grapheme clustering is on. Event and reply queues are capped.
+- `Session`: child on a PTY with `pty-process`, non-blocking read and
+  write, resize, exit status. Helpers for the shell, the terminfo check
+  and the child environment.
+- `sat-record`: records a command's PTY output as a fixture. First
+  fixture: `ls --color` output.
+- First hostile-input set: 19 handcrafted streams, generated 1 MiB
+  streams, and seeded random streams.
+- 48 tests, among them 11 with a real bash (echo, resize and `tput`, exit
+  status, environment, working directory, title, bell, notification,
+  progress, DSR answer).
+
+Review (clean context) found no bugs. Fixed: a failed answer to a terminal
+query no longer hides the end-of-file report of the same read; the start
+directory falls back to `/` when `$HOME` is not a directory; dropped
+answers are logged; `sat-record` rejects a zero size, records the exit
+status in `.meta` and removes a partial recording on timeout; test
+temporary directories are removed. Documented: the GUI reaps with the
+child watch only, and splits pastes over 16 MiB.
+
+Found: libghostty-vt answers DSR and DA itself; it drops titles that are
+not valid UTF-8. The exit status is not an event in `sat-term`; the GUI's
+child watch will report it (ADR 0007 corrected before its first commit).
+
+## 2026-12-08: M1 survey
+
+The owner confirmed the M1 works list. The survey answered the open design
+questions; the record is `docs/m1-survey.md`, the spike code is on the
+branch `spike/m1-renderer` (not merged).
+
+- Renderer (ADR 0006): GtkSnapshot with Pango glyph runs placed on the
+  cell grid, and a node cache per row. A full 200×60 rebuild costs 2.7 ms
+  CPU; 60 fps hold with software rendering. No custom OpenGL.
+- PTY and I/O (ADR 0007): `pty-process`; reading on the main thread at
+  `DEFAULT_IDLE` priority keeps the UI at 60 fps during a 100 MB `cat`
+  (1.2 s). At `DEFAULT` priority the UI froze for up to 480 ms; a reader
+  thread did not help. `TERM=xterm-ghostty` when the terminfo entry
+  exists.
+- Test backend (ADR 0008): Xvfb. A headless gnome-shell gives Wayland and
+  the GPU, but it contacts logind and GDM on the system bus and fails
+  without it. The owner chose owner checks for the Wayland and GPU path,
+  and confirmed the throughput limits (works item 12).
+- libghostty-vt 1.0.2 marks all rows dirty on a scroll, so the row cache
+  helps only between scrolls (backlog).
+
 ## 2026-12-07: M0, project setup
 
 The owner described the product (now in `docs/product.md`) and the
