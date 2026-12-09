@@ -473,6 +473,32 @@ impl Bounds {
     }
 }
 
+/// The cells of a terminal view in window surface coordinates
+/// ([`Sat::cells`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Cells {
+    /// The bounds of the view; the grid starts at its top left.
+    pub(crate) view: Bounds,
+    /// Cell width and height in logical pixels.
+    pub(crate) cell: (f64, f64),
+}
+
+impl Cells {
+    /// The point at the fractions `fx`, `fy` of cell `col`, `row`
+    /// (0-based; may be outside the grid or negative).
+    pub(crate) fn point(&self, col: f64, row: f64, fx: f64, fy: f64) -> (f64, f64) {
+        (
+            self.view.x + (col + fx) * self.cell.0,
+            self.view.y + (row + fy) * self.cell.1,
+        )
+    }
+
+    /// The middle of cell `col`, `row`.
+    pub(crate) fn center(&self, col: u32, row: u32) -> (f64, f64) {
+        self.point(f64::from(col), f64::from(row), 0.5, 0.5)
+    }
+}
+
 /// The drag state of the sidebar as `DragState()` reports it: row names,
 /// empty when there is none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1255,6 +1281,19 @@ impl Sat {
         reply
             .get::<(u32, u32, u32, u32)>()
             .expect("ViewGeometry replies (uuuu)")
+    }
+
+    /// Where the cells of shell `id`'s view (widget `view-ID`) are in the
+    /// window surface, for [`xtest::Xtest`]. Read it again after a resize.
+    pub(crate) fn cells(&self, id: u64) -> Cells {
+        let bounds = self.widget_bounds(&format!("view-{id}"));
+        let (cell_w, cell_h, view_w, _) = self.view_geometry(id);
+        // Device pixels per logical pixel (an integer scale in the tests).
+        let scale = (f64::from(view_w) / bounds.width).round().max(1.0);
+        Cells {
+            view: bounds,
+            cell: (f64::from(cell_w) / scale, f64::from(cell_h) / scale),
+        }
     }
 
     /// `FrameStats(id, reset)`: the draws of the view and the longest gap

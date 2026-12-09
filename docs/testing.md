@@ -335,10 +335,22 @@ The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
   `_NET_WM_PID`. Positions are window surface coordinates from
   `Sat::widget_bounds(name)` (`WidgetBounds`); `Bounds::at`, `upper` and
   `lower` pick a point in a widget.
-- `move_to`, `press`, `release`, `click`, `wheel` (buttons 4 and 5),
-  `key(modifiers, keysym)` (keycodes from the server's keyboard map; the
-  pointer must be over the window, because the X focus follows it), and
-  `drag(from, to)`, which leaves the button down.
+- `move_to`, `press`, `release`, `click`, `wheel` (buttons 4 to 7; GDK
+  makes 6 and 7 horizontal scrolling), `key(modifiers, keysym)` (keycodes
+  from the server's keyboard map; the pointer must be over the window,
+  because the X focus follows it), `key_down` and `key_up` (a modifier
+  held during pointer events; the X server puts it into their state),
+  `with_keys(modifiers, f)`, `drag(from, to)` (left button) and
+  `drag_with(button, from, to)`, which leave the button down. Button
+  constants: `LEFT`, `MIDDLE`, `RIGHT`, `WHEEL_UP`, `WHEEL_DOWN`,
+  `WHEEL_LEFT`, `WHEEL_RIGHT`, `BACK` (8), `FORWARD` (9); keysyms include
+  `SHIFT_L`, `CONTROL_L` and `ALT_L`.
+- Terminal cells: `Sat::cells(id)` reads the bounds of the view
+  (`view-ID`) and its cell size once; `Cells::center(col, row)` and
+  `Cells::point(col, row, fx, fy)` give window coordinates (also outside
+  the grid). A press in the first few pixels of a view goes to the handle
+  of the sidebar's paned, which reaches into the view: aim at column 1 or
+  later, or drag from right to left to reach column 0.
 
 Pacing rules (no fixed pauses):
 
@@ -366,6 +378,30 @@ Not testable with XTEST: touchpad scrolling (no smooth-scroll events), the
 Wayland drag path, and Escape to cancel a drag (an XTest Escape during a
 drag did not end it within 30 s in the review of M2 feature 4; cause not
 known). These are owner checks.
+
+## Mouse tests
+
+`crates/sat/tests/mouse.rs` (M4 works items 1, 2, 3 and 9; ADR 0018,
+addendum "GUI") uses real pointer and key events (XTest). The program is
+`cat -vT` (`Sat::exec_cat`) after a `printf` that turns on the mouse
+modes; each check clears the screen with `FeedOutput`, acts, types a
+marker with `SendText` and compares what `cat -v` printed before the
+marker (input and reports go through one queue in order, so no wait is
+needed for "nothing was reported"). Cases: press and release of each
+button in SGR and once in X10, buttons 8 and 9 not reported, a drag in
+1002 (one motion per new cell, left and right button), motion without a
+button in 1003 and not in 1002, the wheel in four directions (one report
+per notch), Ctrl, Alt, Shift+wheel and Ctrl+wheel bits, a release over the
+sidebar and outside the window; Shift+drag, double and triple click select
+while tracking is on, a Shift press keeps its release, a plain press gets
+its release with the Shift bit, Shift+middle pastes PRIMARY; a reported
+middle click does not paste, the wheel neither scrolls nor sends arrow
+keys (also in the alternate screen with 1007), a reported press and a
+wheel step clear the selection, a scrolled-back view selects and scrolls,
+tracking switched off again gives sat's mouse; the automation methods
+follow the same routing; a shell switch with a button down releases it;
+and a hostile flood (`mouse-modes.bin` in a loop while the test clicks,
+drags and scrolls) leaves sat, the shell and a second shell working.
 
 ## Scroll tests
 

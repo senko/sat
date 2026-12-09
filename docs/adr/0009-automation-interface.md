@@ -233,7 +233,8 @@ input through XTest (ADR 0015):
   two).
 - `FocusedWidget() -> s`: the name of the main window's focus widget
   (GTK's default name, the class name, when sat set none, for example
-  `SatTerminalView`); empty without a focus widget.
+  `GtkText`); empty without a focus widget. Terminal views are `view-ID`
+  (addendum of 2026-12-09).
 - `WaitFrames(u count)`: replies after `count` (1 to 1000, else
   `InvalidArgs`) frames of the main window's frame clock. A frame first
   delivers the input events that GDK has read, so after the reply sat has
@@ -275,3 +276,20 @@ visible and its parent shows it as a child (`gtk_widget_get_child_visible`):
 the page of a `GtkStack` that is not the visible one reports false. For an
 `AdwStatusPage`, `text` is its title, a newline and its description. The
 "No shell open" page has the widget name `status-page`.
+
+## Addendum (2026-12-09): mouse reports (M4 feature 2a)
+
+No new methods. Changes (ADR 0018, addendum "GUI"):
+
+- `MouseClick` and `MouseDrag` go through the routing of the real pointer
+  events, without modifiers: while the program has the mouse, they are
+  reported to it (press, motion, release) and clear the selection;
+  otherwise they act as before (selection, PRIMARY paste). The right
+  button gives the view the focus when sat gets it.
+- `Scroll(id, dy)` sends wheel reports while the program has the mouse,
+  at the last pointer position over the view (the top left cell when the
+  pointer has not been over it).
+- The terminal view has the widget name `view-ID` (ID of the shell), so
+  `WidgetBounds("view-ID")` gives its bounds and `FocusedWidget` returns
+  `view-ID` when a terminal has the focus. Tests with real pointer events
+  aim at cells with `Sat::cells`.

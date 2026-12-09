@@ -41,7 +41,8 @@ use std::{
 use gtk::glib::{self, IOCondition, Priority, SourceId};
 use sat_core::model::ShellId;
 use sat_term::{
-    ClipboardTarget, Event, KeyEvent, Pointer, Screen, ScrollPosition, Session, SessionOptions,
+    ClipboardTarget, Event, KeyEvent, MouseEvent, Pointer, Screen, ScrollPosition, Session,
+    SessionOptions,
     activity::{Activity, State as ActivityState},
 };
 
@@ -386,6 +387,37 @@ impl Terminal {
         let state = self.shared.state.borrow();
         let screen = state.session.screen();
         (screen.is_alternate_screen(), screen.alternate_scroll())
+    }
+
+    /// Tells whether mouse events can go to the program now (ADR 0018,
+    /// "GUI"): a program has turned a tracking mode on, the viewport shows
+    /// the bottom (no reports for rows of the scrollback), and the cell size
+    /// is known.
+    pub(crate) fn program_has_mouse(&self) -> bool {
+        let state = self.shared.state.borrow();
+        let screen = state.session.screen();
+        screen.mouse_tracking()
+            && screen
+                .scroll_position()
+                .is_none_or(|position| position.at_bottom())
+            && state.session.cell_px() != (0, 0)
+    }
+
+    /// Encodes a mouse event with the terminal's current modes and sends
+    /// the report to the program as one write. Sends nothing when the mode
+    /// does not want the event. Neither scrolls nor clears the selection.
+    pub(crate) fn send_mouse(&self, event: &MouseEvent) -> Result<(), sat_term::Error> {
+        let result = self.shared.state.borrow_mut().session.send_mouse(event);
+        update_write_watch(&self.shared);
+        result
+    }
+
+    /// Clears the selection (when it exists) and redraws.
+    pub(crate) fn clear_selection(&self) {
+        self.select_with(|screen| {
+            screen.clear_selection();
+            Ok(())
+        });
     }
 
     /// Feeds `bytes` to the screen as if the shell had written them (for

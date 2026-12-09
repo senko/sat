@@ -576,7 +576,11 @@ fn scroll_call(
                     .return_dbus_error(ERR_INVALID_ARGS, "dy must be finite, at most 10000 steps");
             }
             with_view(target, id, invocation, |view, invocation| {
-                view.on_scroll(dy);
+                view.on_scroll(
+                    crate::view::ScrollAmount::Steps { dx: 0.0, dy },
+                    None,
+                    sat_term::Mods::empty(),
+                );
                 invocation.return_value(None);
             });
         }),

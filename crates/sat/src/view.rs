@@ -26,11 +26,14 @@
 //! 1004) and to the cursor shape. The preedit text of the input method is
 //! drawn at the cursor.
 //!
-//! Scrolling: a vertical scroll controller takes the wheel (steps, 3 rows
-//! each) and the touchpad (fractions; the remainder carries over to the
-//! next event). [`scroll_target`] decides where a scroll goes: the
-//! scrollback in the primary screen, Up and Down arrow keys in the
-//! alternate screen (alternate scroll, mode 1007). Shift+PageUp and
+//! Scrolling: a scroll controller takes the wheel (steps, 3 rows each) and
+//! the touchpad (fractions; the remainder carries over to the next event).
+//! [`scroll_target`] decides where a scroll goes: wheel reports to a
+//! program that has the mouse (one per notch or per cell height of
+//! touchpad movement, both axes; ADR 0018), else the scrollback in the
+//! primary screen, Up and Down arrow keys in the alternate screen
+//! (alternate scroll, mode 1007); sat's own scrolling is vertical only.
+//! Shift+PageUp and
 //! Shift+PageDown ([`input::intercept`]) scroll one page in the primary
 //! screen. Input to the shell scrolls to the bottom (in `sat_term::Session`).
 //!
@@ -39,8 +42,8 @@
 //! theirs. The change queues a resize, which measures the new cells and
 //! fits the grid.
 //!
-//! Pointer input (selection, copy and paste, middle-click paste): see
-//! [`pointer`].
+//! Pointer input (mouse reports, selection, copy and paste, middle-click
+//! paste): see [`pointer`] and [`route`].
 //!
 //! Lifetime: the view owns its [`Terminal`] (the only strong reference),
 //! so the terminal and its PTY go when the view goes. Nothing that the
@@ -50,6 +53,7 @@
 //! only while the view is realized (ADR 0014 addendum "Lifetimes").
 
 mod pointer;
+mod route;
 
 use std::{
     path::Path,
@@ -66,22 +70,25 @@ use crate::{
     render::CellMetrics,
     terminal::{StartSize, Terminal},
 };
-use sat_term::{Action, Key, KeyEvent, ScrollPosition};
+use sat_term::{Action, Key, KeyEvent, Mods, MouseAction, ScrollPosition};
+
+pub(crate) use route::ScrollAmount;
 
 /// Rows that one notch of a mouse wheel scrolls (the same count as the
 /// arrow keys that it sends in the alternate screen).
 pub(crate) const ROWS_PER_WHEEL_STEP: f64 = 3.0;
 
 /// The most arrow keys that one scroll event sends in the alternate
-/// screen. A huge delta (the automation interface takes any) must not
-/// flood the program.
+/// screen, and the most wheel reports per axis. A huge delta (the
+/// automation interface takes any) must not flood the program.
 const MAX_WHEEL_KEYS: usize = 100;
 
 /// Where a scroll of the wheel or the touchpad goes. [`scroll_target`] is
-/// the one place that decides; mouse reporting to programs (backlog T4)
-/// adds a case there.
+/// the one place that decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ScrollTarget {
+    /// Wheel reports for the program, which has the mouse (ADR 0018).
+    Report,
     /// The scrollback of the primary screen.
     Scrollback,
     /// Up and Down arrow keys for the program (alternate scroll, mode
@@ -91,12 +98,19 @@ enum ScrollTarget {
     Nothing,
 }
 
-/// Chooses the target from the state of the terminal.
-fn scroll_target(alternate_screen: bool, alternate_scroll: bool) -> ScrollTarget {
-    match (alternate_screen, alternate_scroll) {
-        (false, _) => ScrollTarget::Scrollback,
-        (true, true) => ScrollTarget::ArrowKeys,
-        (true, false) => ScrollTarget::Nothing,
+/// Chooses the target from the state of the terminal. `program_has_mouse`
+/// is [`Terminal::program_has_mouse`]; Shift does not matter (Shift+wheel
+/// goes to the program with the Shift bit).
+fn scroll_target(
+    program_has_mouse: bool,
+    alternate_screen: bool,
+    alternate_scroll: bool,
+) -> ScrollTarget {
+    match (program_has_mouse, alternate_screen, alternate_scroll) {
+        (true, _, _) => ScrollTarget::Report,
+        (false, false, _) => ScrollTarget::Scrollback,
+        (false, true, true) => ScrollTarget::ArrowKeys,
+        (false, true, false) => ScrollTarget::Nothing,
     }
 }
 
@@ -151,6 +165,19 @@ mod imp {
         pub(super) down: RefCell<HashSet<u32>>,
         /// Fractional rows of scrolling that no whole row has used yet.
         pub(super) wheel_rows: Cell<f64>,
+        /// Fractional wheel steps for the program (horizontal, vertical)
+        /// that no whole step has used yet.
+        pub(super) wheel_steps: Cell<(f64, f64)>,
+        /// True when the last scroll went to the program as wheel reports
+        /// (a change resets the remainders above).
+        pub(super) wheel_reporting: Cell<bool>,
+        /// The mouse buttons that are down, with the side that got each
+        /// at its press (ADR 0018, addendum "GUI").
+        pub(super) held: Cell<super::route::Held>,
+        /// The last pointer position in view coordinates (for the wheel
+        /// reports of the automation interface, and the release of
+        /// [`super::TerminalView::cancel_buttons`]).
+        pub(super) pointer: Cell<Option<(f64, f64)>>,
         /// The handler of the scale changes of the surface.
         pub(super) surface_scale: RefCell<Option<glib::SignalHandlerId>>,
         /// The start of the clock that times the clicks of the selection
@@ -228,6 +255,12 @@ mod imp {
                 });
                 self.surface_scale.replace(Some(id));
             }
+        }
+
+        fn unmap(&self) {
+            // GTK's grab ends: a reported button gets its release now.
+            self.obj().cancel_buttons();
+            self.parent_unmap();
         }
 
         fn unrealize(&self) {
@@ -493,19 +526,32 @@ impl TerminalView {
 
         self.setup_pointer();
 
-        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        // Both axes: horizontal scrolling goes to programs that have the
+        // mouse (sat's own scrolling uses only the vertical one).
+        let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
         let weak = self.downgrade();
-        scroll.connect_scroll(move |controller, _, dy| {
+        scroll.connect_scroll(move |controller, dx, dy| {
             let Some(view) = weak.upgrade() else {
                 return glib::Propagation::Proceed;
             };
             // A wheel reports steps; a touchpad reports its own unit, in
             // pixels of the surface, when GDK knows it.
-            let steps = match controller.unit() {
-                gdk::ScrollUnit::Surface => view.pixels_to_steps(dy),
-                _ => dy,
+            // Without a program that has the mouse, only the vertical axis
+            // is sat's: a horizontal scroll goes on, as it did before
+            // mouse reporting.
+            let has_mouse = view.terminal().is_some_and(Terminal::program_has_mouse);
+            if !has_mouse && dy == 0.0 {
+                return glib::Propagation::Proceed;
+            }
+            let amount = match controller.unit() {
+                gdk::ScrollUnit::Surface => view.pixels_to_rows(dx, dy),
+                _ => ScrollAmount::Steps { dx, dy },
             };
-            view.on_scroll(steps);
+            let point = controller
+                .current_event()
+                .and_then(|event| view.event_point(&event));
+            let mods = input::mods_from_gdk(controller.current_event_state());
+            view.on_scroll(amount, point, mods);
             glib::Propagation::Stop
         });
         self.add_controller(scroll);
@@ -698,32 +744,57 @@ impl TerminalView {
         f64::from(self.imp().size_pt())
     }
 
-    /// Converts a scroll delta in surface pixels to wheel steps.
-    fn pixels_to_steps(&self, pixels: f64) -> f64 {
+    /// Converts a scroll delta in surface pixels to rows (cell heights,
+    /// on both axes).
+    fn pixels_to_rows(&self, dx: f64, dy: f64) -> ScrollAmount {
         let Some(metrics) = self.metrics() else {
-            return 0.0;
+            return ScrollAmount::Rows { dx: 0.0, dy: 0.0 };
         };
         // The cell height is in device pixels, the delta in logical ones.
         let row_px = f64::from(metrics.height.max(1)) / metrics.scale.max(1.0);
-        pixels / row_px / ROWS_PER_WHEEL_STEP
+        ScrollAmount::Rows {
+            dx: dx / row_px,
+            dy: dy / row_px,
+        }
     }
 
-    /// Handles a scroll of `steps` wheel steps (positive: down; a
-    /// touchpad sends fractions). The controller and the automation
-    /// method `Scroll` both call this.
-    pub(crate) fn on_scroll(&self, steps: f64) {
+    /// Handles a scroll at `point` (view coordinates; `None`: the last
+    /// known pointer position) with the modifiers `mods`. The controller
+    /// and the automation method `Scroll` both call this.
+    ///
+    /// A program that has the mouse gets wheel reports: one per notch, one
+    /// per cell height of touchpad movement (the remainder carries over),
+    /// both axes, and the selection is cleared. Otherwise the vertical
+    /// axis scrolls the scrollback or sends arrow keys ([`scroll_target`]),
+    /// [`ROWS_PER_WHEEL_STEP`] rows per notch.
+    pub(crate) fn on_scroll(&self, amount: ScrollAmount, point: Option<(f64, f64)>, mods: Mods) {
         let Some(terminal) = self.terminal() else {
             return;
         };
+        if point.is_some() {
+            self.imp().pointer.set(point);
+        }
         let (alternate, alternate_scroll) = terminal.wheel_modes();
+        let target = scroll_target(terminal.program_has_mouse(), alternate, alternate_scroll);
+        // A change of target (the program switched tracking on or off)
+        // drops the remainders of the old one.
+        let reporting = target == ScrollTarget::Report;
+        if self.imp().wheel_reporting.replace(reporting) != reporting {
+            self.imp().wheel_rows.set(0.0);
+            self.imp().wheel_steps.set((0.0, 0.0));
+        }
+        if reporting {
+            self.report_wheel(amount, mods);
+            return;
+        }
         let wheel_rows = &self.imp().wheel_rows;
         let mut pending = wheel_rows.get();
-        let rows = take_rows(&mut pending, steps * ROWS_PER_WHEEL_STEP);
+        let rows = take_rows(&mut pending, amount.rows_y(ROWS_PER_WHEEL_STEP));
         wheel_rows.set(pending);
         if rows == 0 {
             return;
         }
-        match scroll_target(alternate, alternate_scroll) {
+        match target {
             ScrollTarget::Scrollback => terminal.scroll_rows(rows),
             ScrollTarget::ArrowKeys => {
                 let key = if rows < 0 {
@@ -743,7 +814,37 @@ impl TerminalView {
                     }
                 }
             }
-            ScrollTarget::Nothing => {}
+            ScrollTarget::Report | ScrollTarget::Nothing => {}
+        }
+    }
+
+    /// Sends the whole wheel steps of `amount` (plus the remainders of
+    /// earlier scrolls) to the program as wheel presses at the last
+    /// pointer position, vertical first, at most [`MAX_WHEEL_KEYS`] per
+    /// axis. Clears the selection when a step goes out.
+    fn report_wheel(&self, amount: ScrollAmount, mods: Mods) {
+        let Some(terminal) = self.terminal() else {
+            return;
+        };
+        let imp = self.imp();
+        let (dx, dy) = amount.report_steps();
+        let (mut pending_x, mut pending_y) = imp.wheel_steps.get();
+        let x = take_rows(&mut pending_x, dx);
+        let y = take_rows(&mut pending_y, dy);
+        imp.wheel_steps.set((pending_x, pending_y));
+        if x == 0 && y == 0 {
+            return;
+        }
+        terminal.clear_selection();
+        let point = imp.pointer.get().unwrap_or_default();
+        let buttons = route::wheel_buttons(y, false, MAX_WHEEL_KEYS).chain(route::wheel_buttons(
+            x,
+            true,
+            MAX_WHEEL_KEYS,
+        ));
+        for button in buttons {
+            // A wheel step is a press without a release (ADR 0018).
+            self.report(MouseAction::Press, Some(button), point, mods, true);
         }
     }
 
@@ -864,9 +965,21 @@ mod tests {
 
     #[test]
     fn the_wheel_goes_where_the_screen_says() {
-        assert_eq!(scroll_target(false, true), ScrollTarget::Scrollback);
-        assert_eq!(scroll_target(false, false), ScrollTarget::Scrollback);
-        assert_eq!(scroll_target(true, true), ScrollTarget::ArrowKeys);
-        assert_eq!(scroll_target(true, false), ScrollTarget::Nothing);
+        assert_eq!(scroll_target(false, false, true), ScrollTarget::Scrollback);
+        assert_eq!(scroll_target(false, false, false), ScrollTarget::Scrollback);
+        assert_eq!(scroll_target(false, true, true), ScrollTarget::ArrowKeys);
+        assert_eq!(scroll_target(false, true, false), ScrollTarget::Nothing);
+    }
+
+    #[test]
+    fn the_wheel_goes_to_a_program_that_has_the_mouse() {
+        for (alternate, alternate_scroll) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            assert_eq!(
+                scroll_target(true, alternate, alternate_scroll),
+                ScrollTarget::Report
+            );
+        }
     }
 }

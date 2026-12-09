@@ -124,8 +124,8 @@ without a display (ground rules, requirement 14).
   a program has the mouse; `Screen::disable_mouse_reporting` switches
   modes 9, 1000, 1002, 1003 and the formats off; `Session::send_mouse`
   writes a report as one write, without scrolling and without clearing the
-  selection ([ADR 0018](adr/0018-mouse-reporting.md)). The GUI routing
-  (which side gets a button) is a separate feature.
+  selection ([ADR 0018](adr/0018-mouse-reporting.md)). The GUI decides
+  which side gets a button (`view/route.rs`, `view/pointer.rs`).
 - I/O and threads ([ADR 0007](adr/0007-pty-sessions.md)): libghostty-vt
   handles are not `Send`, so each terminal lives on the GTK main thread.
   `sat-term` exposes the PTY descriptor and a bounded read; the `sat`
@@ -253,16 +253,29 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
   the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
-- `view/pointer.rs`: left-button selection (`GestureDrag`), middle-button
-  paste of PRIMARY; `pointer_target` is the one place that decides between
-  selection and mouse reports (T4). `clipboard.rs`: the GDK clipboards
-  (CLIPBOARD, PRIMARY). The renderer draws selected cells inverted.
-- Scrolling: a vertical `EventControllerScroll` on the view (3 rows per
-  wheel step; touchpad deltas accumulate). `scroll_target` is the one
-  place that decides where a scroll goes: the scrollback in the primary
-  screen; Up/Down arrow keys in the alternate screen when mode 1007 is on
-  (full-screen programs); later also mouse reports (T4). No scrollbar
-  (product requirement 7).
+- Mouse ([ADR 0018](adr/0018-mouse-reporting.md), addendum "GUI"):
+  `view/route.rs` (no GTK calls) has `pointer_target`, the one place that
+  decides at each press whether the program (mouse reports) or sat
+  (selection, paste) gets a button, and `Held`, which keeps that decision
+  per button until the release. `view/pointer.rs`: an
+  `EventControllerLegacy` in the capture phase sees the raw button and
+  motion events first; it sends reports with `Terminal::send_mouse` and
+  stops the press and release of a reported button, so that sat's
+  gestures (left-button selection with `GestureDrag`, middle-button paste
+  of PRIMARY with `GestureClick`) only see sat's buttons.
+  `Terminal::program_has_mouse` (tracking on, view at the bottom, cell size
+  known) is the input of both decisions. `clipboard.rs`: the GDK
+  clipboards (CLIPBOARD, PRIMARY). The renderer draws selected cells
+  inverted.
+- Scrolling: an `EventControllerScroll` on the view, both axes.
+  `scroll_target` is the one place that decides where a scroll goes: wheel
+  reports when the program has the mouse (one per notch, one per cell
+  height of touchpad movement, both axes); else the scrollback in the
+  primary screen (3 rows per wheel step; touchpad deltas accumulate) or
+  Up/Down arrow keys in the alternate screen when mode 1007 is on
+  (full-screen programs). sat's own scrolling is vertical only. No
+  scrollbar (product requirement 7).
+- The terminal view has the widget name `view-ID` (for `WidgetBounds`).
 - `render/` ([ADR 0006](adr/0006-renderer.md)): the renderer builds
   render nodes in `snapshot()`: `model` (cell metrics in device pixels,
   color resolution, run merging), `text` (Pango glyph runs on the grid),

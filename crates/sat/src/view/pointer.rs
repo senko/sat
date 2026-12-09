@@ -1,21 +1,35 @@
-//! Pointer input of the terminal view: selecting text with the left
+//! Pointer input of the terminal view: mouse reports to programs that ask
+//! for the mouse (ADR 0018, addendum "GUI"), selecting text with the left
 //! button, pasting with the middle button, and the clipboard commands
 //! (ADR 0011).
 //!
-//! - Left button: press, drag and release go to the selection gesture of
+//! Routing: at each press of the left, middle or right button,
+//! [`route::pointer_target`] decides who gets the button, and the view
+//! keeps the decision until the release ([`route::Held`]):
+//!
+//! - The program, when it turned a tracking mode on, Shift is not held, the
+//!   view shows the bottom and the cell size is known. The press, the
+//!   motion while the button is down, and the release become reports
+//!   (`Terminal::send_mouse`); the press clears sat's selection. A legacy
+//!   event controller in the capture phase sees the raw button and motion
+//!   events before the gestures below, and stops the press and the release
+//!   of a reported button, so that the gestures never see them (no
+//!   selection, no paste). GTK's implicit grab sends the motion and the
+//!   release to the view also when the pointer is outside it.
+//! - sat, otherwise. The gestures handle the button as before mouse
+//!   reporting: left press, drag and release go to the selection gesture of
 //!   libghostty-vt (`sat_term::Screen::selection_press` and friends): a
 //!   drag selects cells, a double click a word, a triple click a line, a
-//!   plain click clears the selection. The renderer draws the selected
-//!   cells inverted. When the button goes up and a selection exists, its
-//!   text becomes the PRIMARY selection.
-//! - Middle button: pastes the PRIMARY selection.
-//! - Ctrl+Shift+C copies the selection to the CLIPBOARD, Ctrl+Shift+V pastes
-//!   the CLIPBOARD ([`crate::input::intercept`]).
+//!   plain click clears the selection. When the button goes up and a
+//!   selection exists, its text becomes the PRIMARY selection. The middle
+//!   button pastes the PRIMARY selection. The right button does nothing.
 //!
-//! [`pointer_target`] is the one place that decides where pointer events go:
-//! the selection now; mouse reports to programs that ask for them (backlog
-//! T4) add a case there (with Shift forcing the selection, as in other
-//! terminals).
+//! Motion without a button goes to the program while it has the mouse (the
+//! encoder sends it only in mode 1003). The back and forward buttons are
+//! not reported. The wheel is in [`TerminalView::on_scroll`].
+//!
+//! Ctrl+Shift+C copies the selection to the CLIPBOARD, Ctrl+Shift+V pastes
+//! the CLIPBOARD ([`crate::input::intercept`]).
 //!
 //! The same code runs for real pointer events and for the automation
 //! methods `MouseClick` and `MouseDrag` ([`TerminalView::click_cell`],
@@ -23,42 +37,47 @@
 //! Gesture times come from a monotonic clock, not from GDK events.
 
 use anyhow::{anyhow, bail};
-use gtk::{gdk, prelude::*, subclass::prelude::ObjectSubclassIsExt as _};
-use sat_term::Pointer;
+use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::ObjectSubclassIsExt as _};
+use sat_term::{Mods, MouseAction, MouseButton, MouseEvent, Pointer};
 
-use super::TerminalView;
-use crate::clipboard::{self, Kind};
+use super::{
+    Terminal, TerminalView,
+    route::{self, PointerTarget, PressContext},
+};
+use crate::{
+    clipboard::{self, Kind},
+    input,
+};
 
 /// The most clicks that one `click_cell` call makes (single, double,
 /// triple).
 const MAX_CLICKS: u32 = 3;
 
-/// Where pointer events go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PointerTarget {
-    /// The selection of the terminal.
-    Selection,
-}
-
-/// Chooses the target. Mouse reporting (backlog T4) adds `Report` here:
-/// when the program turned a mouse mode on and Shift is not held.
-fn pointer_target() -> PointerTarget {
-    PointerTarget::Selection
-}
-
 impl TerminalView {
-    /// Connects the click and drag controllers. Grouped, so that the focus
-    /// click and the selection drag do not deny each other.
+    /// Connects the pointer controllers: the legacy controller of the mouse
+    /// reports first (capture phase), then the click and drag gestures of
+    /// sat's own mouse. The gestures are grouped, so that the focus click
+    /// and the selection drag do not deny each other.
     pub(super) fn setup_pointer(&self) {
+        let reports = gtk::EventControllerLegacy::new();
+        reports.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = self.downgrade();
+        reports.connect_event(move |_, event| {
+            let Some(view) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            view.on_pointer_event(event)
+        });
+        self.add_controller(reports);
+
         let click = gtk::GestureClick::new();
         click.set_button(0);
         let weak = self.downgrade();
         click.connect_pressed(move |gesture, _, _, _| {
             let Some(view) = weak.upgrade() else { return };
             view.grab_focus();
-            if gesture.current_button() == gdk::BUTTON_MIDDLE
-                && pointer_target() == PointerTarget::Selection
-            {
+            // A middle press that reaches the gesture is sat's.
+            if gesture.current_button() == gdk::BUTTON_MIDDLE {
                 view.paste_from(Kind::Primary);
             }
         });
@@ -88,6 +107,215 @@ impl TerminalView {
         self.add_controller(drag);
     }
 
+    /// Handles a raw event of the legacy controller. Stops the press and
+    /// the release of a button that goes to the program; everything else
+    /// goes on to the gestures.
+    fn on_pointer_event(&self, event: &gdk::Event) -> glib::Propagation {
+        let kind = event.event_type();
+        if !matches!(
+            kind,
+            gdk::EventType::ButtonPress
+                | gdk::EventType::ButtonRelease
+                | gdk::EventType::MotionNotify
+        ) {
+            return glib::Propagation::Proceed;
+        }
+        let Some(point) = self.event_point(event) else {
+            return glib::Propagation::Proceed;
+        };
+        let state = event.modifier_state();
+        let mods = input::mods_from_gdk(state);
+        if kind == gdk::EventType::MotionNotify {
+            self.release_lost(state, point);
+            self.pointer_moved(point, mods);
+            return glib::Propagation::Proceed;
+        }
+        let Some(button) = event
+            .downcast_ref::<gdk::ButtonEvent>()
+            .and_then(|e| route::button_from_gdk(e.button()))
+        else {
+            return glib::Propagation::Proceed;
+        };
+        let target = if kind == gdk::EventType::ButtonPress {
+            // The state of a press does not have the pressed button yet.
+            self.release_lost(state, point);
+            Some(self.button_pressed(button, point, mods))
+        } else {
+            self.button_released(button, point, mods)
+        };
+        if target == Some(PointerTarget::Report) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    }
+
+    /// The position of a pointer event in view coordinates (logical
+    /// pixels; outside the view during a grab). `None` for an event of
+    /// another surface or without a position.
+    pub(super) fn event_point(&self, event: &gdk::Event) -> Option<(f64, f64)> {
+        let (x, y) = event.position()?;
+        let native = self.native()?;
+        if event.surface()? != native.surface()? {
+            return None;
+        }
+        // Surface coordinates include the window's shadow; the native
+        // widget's coordinates do not.
+        let (dx, dy) = native.surface_transform();
+        let point = graphene::Point::new((x - dx) as f32, (y - dy) as f32);
+        let point = native.compute_point(self, &point)?;
+        Some((f64::from(point.x()), f64::from(point.y())))
+    }
+
+    /// A button went down at `point` (view coordinates). Decides who gets
+    /// it, keeps the decision until the release, and reports the press when
+    /// it goes to the program. For [`PointerTarget::Selection`], the
+    /// caller runs sat's action (the gestures do it for real events).
+    fn button_pressed(&self, button: MouseButton, point: (f64, f64), mods: Mods) -> PointerTarget {
+        let imp = self.imp();
+        imp.pointer.set(Some(point));
+        let Some(terminal) = self.terminal() else {
+            return PointerTarget::Selection;
+        };
+        let target = route::pointer_target(PressContext {
+            program_has_mouse: terminal.program_has_mouse(),
+            shift: mods.contains(Mods::SHIFT),
+        });
+        let mut held = imp.held.get();
+        // A press over a held button means its release was lost. The
+        // release guard (`release_lost`) normally sends it before; log
+        // what is left.
+        if let Some(old) = held.press(button, target) {
+            log::debug!("press of {button:?} replaces a held press ({old:?}) without a release");
+        }
+        imp.held.set(held);
+        if target == PointerTarget::Report {
+            self.grab_focus();
+            terminal.clear_selection();
+            self.report(MouseAction::Press, Some(button), point, mods, true);
+        }
+        target
+    }
+
+    /// A button went up at `point`. Reports the release when the press
+    /// went to the program; returns the side that got the press (`None`
+    /// when the press did not reach the view).
+    fn button_released(
+        &self,
+        button: MouseButton,
+        point: (f64, f64),
+        mods: Mods,
+    ) -> Option<PointerTarget> {
+        let imp = self.imp();
+        imp.pointer.set(Some(point));
+        let mut held = imp.held.get();
+        let target = held.release(button);
+        imp.held.set(held);
+        if target == Some(PointerTarget::Report) {
+            self.report(
+                MouseAction::Release,
+                Some(button),
+                point,
+                mods,
+                held.any_reported(),
+            );
+        }
+        target
+    }
+
+    /// The pointer moved to `point`. Reports the motion while a reported
+    /// button is down, or while no button is down and the program has the
+    /// mouse (the encoder drops what the mode does not want and motion
+    /// within one cell). Nothing while only sat's buttons are down.
+    fn pointer_moved(&self, point: (f64, f64), mods: Mods) {
+        let imp = self.imp();
+        imp.pointer.set(Some(point));
+        let held = imp.held.get();
+        if let Some(button) = held.motion_button() {
+            self.report(MouseAction::Motion, Some(button), point, mods, true);
+        } else if !held.any() && self.terminal().is_some_and(Terminal::program_has_mouse) {
+            self.report(MouseAction::Motion, None, point, mods, false);
+        }
+    }
+
+    /// Releases the buttons whose release the view did not get (the button
+    /// masks of `state` say they are up): a reported one gets its release
+    /// report at `point`.
+    fn release_lost(&self, state: gdk::ModifierType, point: (f64, f64)) {
+        let imp = self.imp();
+        let mut held = imp.held.get();
+        let lost = held.lost(state);
+        if lost.is_empty() {
+            return;
+        }
+        for (button, _) in &lost {
+            held.release(*button);
+        }
+        imp.held.set(held);
+        for (button, target) in lost {
+            if target == PointerTarget::Report {
+                log::debug!("lost release of {button:?}; reported now");
+                self.report(
+                    MouseAction::Release,
+                    Some(button),
+                    point,
+                    Mods::empty(),
+                    held.any_reported(),
+                );
+            }
+        }
+    }
+
+    /// Forgets the buttons that are down, and reports the release of those
+    /// that went to the program at the last pointer position. Runs when the
+    /// view is unmapped (another shell is shown), which ends GTK's grab.
+    pub(super) fn cancel_buttons(&self) {
+        let imp = self.imp();
+        let mut held = imp.held.get();
+        let reported = held.take_reported();
+        imp.held.set(held);
+        let point = imp.pointer.get().unwrap_or_default();
+        for button in reported {
+            self.report(
+                MouseAction::Release,
+                Some(button),
+                point,
+                Mods::empty(),
+                false,
+            );
+        }
+    }
+
+    /// Sends one mouse event at `point` (view coordinates) to the program;
+    /// logs a failure. Nothing after the end of the shell.
+    pub(super) fn report(
+        &self,
+        action: MouseAction,
+        button: Option<MouseButton>,
+        point: (f64, f64),
+        mods: Mods,
+        any_button_pressed: bool,
+    ) {
+        let Some(terminal) = self.terminal() else {
+            return;
+        };
+        if terminal.has_ended() {
+            return;
+        }
+        let p = self.device_point(point.0, point.1);
+        let event = MouseEvent {
+            action,
+            button,
+            mods,
+            x: p.x as f32,
+            y: p.y as f32,
+            any_button_pressed,
+        };
+        if let Err(e) = terminal.send_mouse(&event) {
+            log::warn!("cannot send a mouse report: {e}");
+        }
+    }
+
     /// A view coordinate (logical pixels) as a pointer position in device
     /// pixels from the top left of the grid.
     fn device_point(&self, x: f64, y: f64) -> Pointer {
@@ -98,12 +326,10 @@ impl TerminalView {
         }
     }
 
-    /// The left button went down at view coordinates `x`, `y`.
+    /// The left button went down at view coordinates `x`, `y`, and the
+    /// selection gets it.
     fn pointer_press(&self, x: f64, y: f64) {
         self.grab_focus();
-        if pointer_target() != PointerTarget::Selection {
-            return;
-        }
         let time = self
             .imp()
             .epoch
@@ -207,9 +433,37 @@ impl TerminalView {
         ))
     }
 
+    /// A press without modifiers as the controllers handle it: reported
+    /// to the program, or sat's action (selection, paste, focus).
+    fn automation_press(&self, button: MouseButton, (x, y): (f64, f64)) {
+        if self.button_pressed(button, (x, y), Mods::empty()) == PointerTarget::Report {
+            return;
+        }
+        match button {
+            MouseButton::Left => self.pointer_press(x, y),
+            MouseButton::Middle => {
+                self.grab_focus();
+                self.paste_from(Kind::Primary);
+            }
+            _ => {
+                self.grab_focus();
+            }
+        }
+    }
+
+    /// A release without modifiers as the controllers handle it.
+    fn automation_release(&self, button: MouseButton, (x, y): (f64, f64)) {
+        let target = self.button_released(button, (x, y), Mods::empty());
+        if button == MouseButton::Left && target == Some(PointerTarget::Selection) {
+            self.pointer_release(x, y);
+        }
+    }
+
     /// Clicks `count` times (1 to 3) with `button` (1 left, 2 middle, 3
-    /// right) at the middle of cell `col`, `row`, through the code of the
-    /// real pointer events. The right button does nothing yet. For the
+    /// right) at the middle of cell `col`, `row`, through the routing of
+    /// the real pointer events (without modifiers): a program that has the
+    /// mouse gets the clicks; otherwise the left button selects, the middle
+    /// button pastes PRIMARY and the right button only focuses. For the
     /// automation interface.
     pub(crate) fn click_cell(
         &self,
@@ -221,28 +475,20 @@ impl TerminalView {
         if !(1..=MAX_CLICKS).contains(&count) {
             bail!("the click count must be 1 to {MAX_CLICKS}, not {count}");
         }
-        let (x, y) = self.cell_point(col, row, 0.5, 0.5)?;
-        match button {
-            1 => {
-                for _ in 0..count {
-                    self.pointer_press(x, y);
-                    self.pointer_release(x, y);
-                }
-            }
-            2 => {
-                self.grab_focus();
-                for _ in 0..count {
-                    self.paste_from(Kind::Primary);
-                }
-            }
-            3 => {}
-            _ => bail!("the button must be 1, 2 or 3, not {button}"),
+        let Some(mouse_button) = route::button_from_gdk(button) else {
+            bail!("the button must be 1, 2 or 3, not {button}");
+        };
+        let point = self.cell_point(col, row, 0.5, 0.5)?;
+        for _ in 0..count {
+            self.automation_press(mouse_button, point);
+            self.automation_release(mouse_button, point);
         }
         Ok(())
     }
 
     /// Drags with the left button from cell `from` to cell `to` (column,
-    /// row), selecting both cells and everything between them: the press
+    /// row), through the routing of the real pointer events. sat's
+    /// selection then has both cells and everything between them: the press
     /// is in the near part of the first cell and the release in the far
     /// part of the last one, in the direction of the drag. For the
     /// automation interface.
@@ -252,21 +498,14 @@ impl TerminalView {
         // when the pointer is in the half that faces the selection).
         let forward = (to.1, to.0) >= (from.1, from.0);
         let (near, far) = if forward { (0.25, 0.75) } else { (0.75, 0.25) };
-        let (x0, y0) = self.cell_point(from.0, from.1, near, 0.5)?;
-        let (x1, y1) = self.cell_point(to.0, to.1, far, 0.5)?;
-        self.pointer_press(x0, y0);
-        self.pointer_drag(x1, y1);
-        self.pointer_release(x1, y1);
+        let start = self.cell_point(from.0, from.1, near, 0.5)?;
+        let end = self.cell_point(to.0, to.1, far, 0.5)?;
+        self.automation_press(MouseButton::Left, start);
+        self.pointer_moved(end, Mods::empty());
+        if self.imp().held.get().target(MouseButton::Left) == Some(PointerTarget::Selection) {
+            self.pointer_drag(end.0, end.1);
+        }
+        self.automation_release(MouseButton::Left, end);
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pointer_events_go_to_the_selection() {
-        assert_eq!(pointer_target(), PointerTarget::Selection);
     }
 }

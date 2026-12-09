@@ -3,6 +3,37 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 feature 2a, mouse routing in the GUI
+
+ADR 0018, addendum "GUI". One implementer (hard), a review (no bug), one
+fix round for test gaps and small points. Works items 1, 2, 3 and 9; 2b
+adds the focus click, the pointer shape, the switch-off at the prompt and
+the vim test.
+
+- `view/route.rs` decides at each press who gets the button: the program
+  when it has the mouse, Shift is not held, the view shows the bottom and
+  the cell size is known; otherwise sat. The decision holds until the
+  release, also outside the view and the window. Buttons 8 and up are
+  not reported.
+- A raw event controller in the capture phase sends the reports and
+  hides reported buttons from sat's gestures, so a reported click never
+  selects or pastes. Motion with a reported button, and motion without a
+  button in mode 1003, are reported.
+- The wheel sends one step per notch, the touchpad one per cell height
+  (remainder per axis), both axes; Shift+wheel goes to the program with
+  the Shift bit. While a program has the mouse, the wheel neither
+  scrolls the scrollback nor sends arrow keys. Without one, scrolling is
+  as before.
+- A reported press or wheel step clears the selection; a reported middle
+  click does not paste; Shift keeps sat's selection and middle-click
+  paste. A shell switch with a button down sends its release.
+- The terminal view is named `view-ID`; `MouseClick`, `MouseDrag` and
+  `Scroll` of the automation interface go through the same routing. The
+  harness can hold modifiers during pointer events, press any button and
+  find the window coordinates of a cell (`Sat::cells`).
+- Tests: `crates/sat/tests/mouse.rs` (19, real XTEST events and a child
+  that prints what it reads), 10 unit tests in `route.rs`.
+
 ## 2026-12-09: Activity tests: markers without a line break
 
 `activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` failed

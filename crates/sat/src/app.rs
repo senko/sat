@@ -279,6 +279,9 @@ impl App {
             }
         };
         let view = TerminalView::new(&terminal);
+        // For the automation interface (`WidgetBounds`); not `shell-ID`,
+        // which is the name of the shell's sidebar row.
+        view.set_widget_name(&format!("view-{id}"));
         self.stack
             .add_named(&view, Some(&sidebar::row_name(Row::Shell(id))));
         let shell = Shell {

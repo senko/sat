@@ -35,10 +35,22 @@ use super::Sat;
 
 /// Left mouse button.
 pub(crate) const LEFT: u8 = 1;
+/// Middle mouse button.
+pub(crate) const MIDDLE: u8 = 2;
+/// Right mouse button.
+pub(crate) const RIGHT: u8 = 3;
 /// Wheel up (X button 4).
 pub(crate) const WHEEL_UP: u8 = 4;
 /// Wheel down (X button 5).
 pub(crate) const WHEEL_DOWN: u8 = 5;
+/// Wheel left (X button 6; GDK makes it a horizontal scroll).
+pub(crate) const WHEEL_LEFT: u8 = 6;
+/// Wheel right (X button 7).
+pub(crate) const WHEEL_RIGHT: u8 = 7;
+/// The back button (X button 8).
+pub(crate) const BACK: u8 = 8;
+/// The forward button (X button 9).
+pub(crate) const FORWARD: u8 = 9;
 
 /// Keysyms (X11 `keysymdef.h`).
 pub(crate) mod keysym {
@@ -52,6 +64,7 @@ pub(crate) mod keysym {
     pub(crate) const SPACE: u32 = 0x0020;
     pub(crate) const ESCAPE: u32 = 0xff1b;
     pub(crate) const SHIFT_L: u32 = 0xffe1;
+    pub(crate) const ALT_L: u32 = 0xffe9;
     /// Lower-case letters are their ASCII codes: `b'a'`... as `u32`.
     pub(crate) const T: u32 = 0x74;
     pub(crate) const W: u32 = 0x77;
@@ -194,8 +207,8 @@ impl<'a> Xtest<'a> {
         self.release(LEFT);
     }
 
-    /// `steps` wheel steps (button [`WHEEL_UP`] or [`WHEEL_DOWN`]) at the
-    /// pointer's position.
+    /// `steps` wheel steps (button [`WHEEL_UP`], [`WHEEL_DOWN`],
+    /// [`WHEEL_LEFT`] or [`WHEEL_RIGHT`]) at the pointer's position.
     pub(crate) fn wheel(&self, button: u8, steps: u32) {
         for _ in 0..steps {
             self.press(button);
@@ -219,12 +232,40 @@ impl<'a> Xtest<'a> {
         }
     }
 
+    /// Presses the key of `keysym` and keeps it down (a modifier for the
+    /// pointer events that follow). The pointer must be over the window.
+    pub(crate) fn key_down(&self, keysym: u32) {
+        self.fake(xproto::KEY_PRESS_EVENT, self.keycode(keysym), 0, 0);
+    }
+
+    /// Releases the key of `keysym`.
+    pub(crate) fn key_up(&self, keysym: u32) {
+        self.fake(xproto::KEY_RELEASE_EVENT, self.keycode(keysym), 0, 0);
+    }
+
+    /// Runs `f` while the keys of `modifiers` (keysyms) are down: presses
+    /// them in order before, releases them in reverse order after.
+    pub(crate) fn with_keys(&self, modifiers: &[u32], f: impl FnOnce()) {
+        for &m in modifiers {
+            self.key_down(m);
+        }
+        f();
+        for &m in modifiers.iter().rev() {
+            self.key_up(m);
+        }
+    }
+
     /// Starts a drag with the left button: press at `from`, then move to
     /// `to` in steps. The button stays down: the caller checks the state
     /// over the target and then calls [`Xtest::release`].
     pub(crate) fn drag(&self, from: (f64, f64), to: (f64, f64)) {
+        self.drag_with(LEFT, from, to);
+    }
+
+    /// Like [`Xtest::drag`], with any button.
+    pub(crate) fn drag_with(&self, button: u8, from: (f64, f64), to: (f64, f64)) {
         self.move_to(from);
-        self.press(LEFT);
+        self.press(button);
         for i in 1..=DRAG_STEPS {
             let t = f64::from(i) / f64::from(DRAG_STEPS);
             self.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));

@@ -403,7 +403,8 @@ ground rules ("Decisions for M4").
    the bottom. Tests with real bytes (a child that prints what it gets)
    for each mode and format; hostile cases (mode floods, contradictory
    modes) in the hostile-input set.
-2. Mouse routing in `sat` (hard): at each press, decide whether the
+2. (2a done: works items 1, 2, 3 and 9; 2b next: items 4, 5, 6 and 8)
+   Mouse routing in `sat` (hard): at each press, decide whether the
    program or sat gets the button, and send the release and drags the
    same way; motion for modes 1002 and 1003; the wheel and the touchpad;
    Shift for sat's selection; the focus click; the middle click; the
@@ -492,6 +493,12 @@ ground rules ("Decisions for M4").
   program; decide before a Ctrl+scroll zoom); switching off other modes
   that a crashed program leaves on (kitty keyboard, bracketed paste,
   alternate screen) when the shell is back at its prompt.
+- Sidebar: the resize handle of the sidebar reaches a few pixels into
+  the terminal view; a press in column 0 there starts a sidebar resize
+  instead of a selection or a mouse report (found in M4).
+- Mouse: Shift+wheel and touchpad units on Wayland are not checked (the
+  tests run on X11); the guard for a lost button release has unit tests
+  only (Xvfb cannot produce a lost release).
 - Mouse: libghostty-vt 1.0.2 has no getter for the effective tracking
   mode. `Screen::mouse_tracking()` ORs the mode bits, so after 1000,
   1003, `?1003l` it says yes while the encoder sends nothing (a click is
