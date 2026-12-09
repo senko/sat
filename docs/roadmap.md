@@ -412,7 +412,7 @@ ground rules ("Decisions for M4").
    foreground observation). Test harness: pointer events with modifiers
    held, more buttons, cell coordinates. GUI tests for each works item;
    one with vim (`-u NONE`, `mouse=a`).
-3. Exit test, maintenance pass.
+3. Exit test (done, devlog 2026-12-09 "M4 exit test"), maintenance pass.
 
 ### Works list (confirmed by the owner, 2026-12-09)
 

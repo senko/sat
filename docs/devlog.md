@@ -3,6 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 exit test
+
+Measured on 054d825, release, Xvfb, cairo, load 0.15-0.5 (no build):
+
+- M1 throughput, 3 runs: `cat` of the 100 MB corpus 1.10-1.16 s (limit
+  3.0 s), longest gap 18-51 ms (limit 150 ms), Ctrl+C to the next output
+  0.9-8.7 ms.
+- M2 hidden flood, 3 runs: visible view longest gap 17.8-18.1 ms (limit
+  150 ms), 34-35 frames; hidden view 0 frames.
+- 1,000 random 1 MiB streams without a panic (46.7 s).
+- Mouse GUI tests (25) and the vim test, 3 runs each: all pass.
+- Coverage map of the M4 works list (read-only review): items 1 to 6, 8
+  and 9 covered. Gaps, now tested in `crates/sat/tests/mouse.rs`:
+  touchpad fractions add up to whole wheel steps and a reversal drops the
+  remainder; SGR-pixels (1016) and urxvt (1015) end to end; the
+  switch-off when the program ends or is killed with SIGKILL while the
+  shell is hidden (the mouse is off before the shell is shown again) and
+  when it is suspended with Ctrl+Z; a flood in one shell leaves another
+  shell's mouse alone; a stricter "nothing reached the program" check
+  with the view scrolled back. No product bug found.
+- Review of the gap tests: the hidden-shell tests now check the pointer
+  before the shell is shown again (showing it observes the program too);
+  the pixel tolerance allows for scale 2; one shape helper instead of
+  two.
+- One run in ten of the mouse tests failed in the implementer's worktree;
+  its output was not kept, so the test is unknown. Not reproduced in 8
+  runs of the mouse tests, 2 full `just check` runs under load and 20
+  runs of the most likely test (the isolation test with a flood in a
+  hidden shell). If a mouse test fails again, keep the whole output.
+- Not tested automatically (owner checks): Claude Code, htop, neovim,
+  less, Midnight Commander and tmux with the mouse; Wayland (focus click
+  order, Shift+wheel, touchpad units).
+
+Next: the M4 maintenance pass.
+
 ## 2026-12-09: M4 feature 2b, focus click, pointer, switch-off, vim
 
 ADR 0018, addendum "GUI (M4 feature 2b)". One implementer (hard), a

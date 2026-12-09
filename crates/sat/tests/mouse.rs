@@ -31,24 +31,39 @@ fn start(name: &str, modes: &str) -> Sat {
 /// Clears the screen of shell 1 (the program's output starts at the top
 /// left again).
 fn clear(sat: &Sat) {
-    sat.feed_output(SHELL, CLEAR.as_bytes());
+    clear_in(sat, SHELL);
+}
+
+/// Clears the screen of shell `id`.
+fn clear_in(sat: &Sat, id: u64) {
+    sat.feed_output(id, CLEAR.as_bytes());
 }
 
 /// Types the marker and returns what `cat -v` printed before it since the
 /// last [`clear`] (from the top left), with the soft line breaks removed.
 fn printed(sat: &Sat) -> String {
-    sat.send_text(SHELL, "|");
-    sat.expect_text(SHELL, "|", WAIT);
-    let text = sat.screen_text(SHELL).replace('\n', "");
+    printed_in(sat, SHELL)
+}
+
+/// [`printed`] for shell `id`.
+fn printed_in(sat: &Sat, id: u64) -> String {
+    sat.send_text(id, "|");
+    sat.expect_text(id, "|", WAIT);
+    let text = sat.screen_text(id).replace('\n', "");
     let (before, _) = text.split_once('|').expect("the marker");
     before.to_owned()
 }
 
 /// Clears the screen, runs `act`, and returns what the program got.
 fn reports(sat: &Sat, act: impl FnOnce()) -> String {
-    clear(sat);
+    reports_in(sat, SHELL, act)
+}
+
+/// [`reports`] for shell `id`.
+fn reports_in(sat: &Sat, id: u64, act: impl FnOnce()) -> String {
+    clear_in(sat, id);
     act();
-    printed(sat)
+    printed_in(sat, id)
 }
 
 /// An SGR report as `cat -v` shows it: button code, column and row (from
@@ -416,11 +431,13 @@ fn a_scrolled_back_view_keeps_the_mouse() {
     x.wheel(xtest::WHEEL_UP, 1);
     let (after, _, _) = sat.scroll_position(SHELL);
     assert!(after < offset, "{after} {offset}");
-    // Nothing reached the program (the marker scrolls to the bottom).
+    // Nothing reached the program: the marker follows the last fed line
+    // directly (it scrolls the view to the bottom).
     sat.send_text(SHELL, "|");
     sat.expect_text(SHELL, "|", WAIT);
-    let text = sat.screen_text(SHELL);
-    assert!(!text.contains("^["), "{text}");
+    let text = sat.screen_text(SHELL).replace('\n', "");
+    let (before, _) = text.split_once('|').expect("the marker");
+    assert!(before.ends_with("line 200"), "{before:?}");
     // At the bottom the program gets the mouse again.
     x.move_to(cells.center(4, 2));
     let got = reports(&sat, || click(&x, xtest::LEFT));
@@ -719,9 +736,14 @@ const IBEAM: &str = "text";
 
 /// Waits until the pointer shape over the view of shell 1 is `want`.
 fn expect_shape(sat: &Sat, want: &str) {
+    expect_shape_in(sat, SHELL, want);
+}
+
+/// Waits until the pointer shape over the view of shell `id` is `want`.
+fn expect_shape_in(sat: &Sat, id: u64, want: &str) {
     sat.wait_for(
         "the pointer shape",
-        |sat| sat.pointer_shape(SHELL),
+        |sat| sat.pointer_shape(id),
         |shape| shape == want,
     );
 }
@@ -848,4 +870,204 @@ fn a_program_that_keeps_running_keeps_the_mouse() {
     expect_shape(&sat, IBEAM);
     let after = click_at_prompt(&sat, &x, "back");
     assert!(after.trim_end().ends_with("$ |"), "{after:?}");
+}
+
+#[test]
+fn touchpad_amounts_add_up_to_whole_steps() {
+    // The automation method `Scroll` takes fractions of a step, as a
+    // high-resolution wheel gives them, through the code of the scroll
+    // controller (`ScrollAmount::Steps`).
+    let sat = start("m-fraction", "1000;1006");
+    let x = Xtest::connect(&sat);
+    x.move_to(sat.cells(SHELL).center(4, 2));
+    // Two half steps: exactly one report.
+    let got = reports(&sat, || {
+        sat.scroll(SHELL, 0.5);
+        sat.scroll(SHELL, 0.5);
+    });
+    assert_eq!(got, sgr(65, 5, 3, 'M'));
+    // A half step the other way drops the remainder of the first one: the
+    // second half step up makes a whole one.
+    let got = reports(&sat, || {
+        sat.scroll(SHELL, 0.5);
+        sat.scroll(SHELL, -0.5);
+        sat.scroll(SHELL, -0.5);
+    });
+    assert_eq!(got, sgr(64, 5, 3, 'M'));
+    // Without a reversal the remainder carries over: 1.5 and 0.5 are two
+    // steps.
+    let got = reports(&sat, || {
+        sat.scroll(SHELL, 1.5);
+        sat.scroll(SHELL, 0.5);
+    });
+    assert_eq!(got, sgr(65, 5, 3, 'M').repeat(2));
+    // A reversal by more than the remainder: only the new direction counts.
+    let got = reports(&sat, || {
+        sat.scroll(SHELL, 0.5);
+        sat.scroll(SHELL, -1.0);
+    });
+    assert_eq!(got, sgr(64, 5, 3, 'M'));
+    // Less than a step reports nothing.
+    let got = reports(&sat, || sat.scroll(SHELL, 0.25));
+    assert_eq!(got, "");
+}
+
+#[test]
+fn the_pixel_formats_report_what_the_widget_supplies() {
+    let sat = start("m-pixels", "1000;1016");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    let (cell_w, cell_h, _, _) = sat.view_geometry(SHELL);
+    // Device pixels from the top left of the grid; the pointer lands on a
+    // whole logical pixel, which the scale can turn into up to 2 device
+    // pixels, so allow 3 (much less than a cell).
+    for (col, row) in [(4u32, 2u32), (10, 5)] {
+        x.move_to(cells.center(col, row));
+        let got = reports(&sat, || click(&x, xtest::LEFT));
+        let events = parse_sgr(&got);
+        assert_eq!(events.len(), 2, "{got}");
+        let want_x = (f64::from(col) + 0.5) * f64::from(cell_w);
+        let want_y = (f64::from(row) + 0.5) * f64::from(cell_h);
+        for &(code, px, py, _) in &events {
+            assert_eq!(code, 0, "{got}");
+            assert!((f64::from(px) - want_x).abs() <= 3.0, "{got} {want_x}");
+            assert!((f64::from(py) - want_y).abs() <= 3.0, "{got} {want_y}");
+        }
+        let ends: Vec<char> = events.iter().map(|e| e.3).collect();
+        assert_eq!(ends, ['M', 'm'], "{got}");
+        // Press and release at the same pixel.
+        assert_eq!(events[0].1, events[1].1, "{got}");
+        assert_eq!(events[0].2, events[1].2, "{got}");
+    }
+    // 1015 (urxvt): decimal, cells from 1, button code plus 32.
+    sat.feed_output(SHELL, b"\x1b[?1016l\x1b[?1015h");
+    x.move_to(cells.center(4, 2));
+    let got = reports(&sat, || click(&x, xtest::LEFT));
+    assert_eq!(got, "^[[32;5;3M^[[35;5;3M");
+}
+
+/// Reads the number that the program wrote to the file `name` in the
+/// home directory.
+fn read_pid(sat: &Sat, name: &str) -> String {
+    let pid = std::fs::read_to_string(sat.home().join(name)).expect("the PID file");
+    let pid = pid.trim().to_owned();
+    assert!(pid.parse::<u32>().is_ok(), "{pid:?}");
+    pid
+}
+
+#[test]
+fn the_mouse_goes_off_when_the_program_ends_in_a_hidden_shell() {
+    let sat = Sat::start_with_shells("m-hidden-end", 1, 1);
+    let x = Xtest::connect(&sat);
+    sat.send_text(
+        SHELL,
+        "sh -c \"printf '\\033[?1000h\\033[?1006h'; printf 'started-%s ' 42; read line\"; \
+         printf 'ended-%s ' $((40+2))\n",
+    );
+    sat.expect_text(SHELL, "started-42", WAIT);
+    expect_shape(&sat, ARROW);
+    // The program ends while the shell is hidden. The observation after the
+    // shell's output sees the end there: the mouse is off before the shell
+    // is shown again (showing it observes the program once more).
+    sat.show_shell(2);
+    sat.send_text(SHELL, "\n");
+    sat.expect_text(SHELL, "ended-42", WAIT);
+    expect_shape(&sat, IBEAM);
+    sat.show_shell(SHELL);
+    expect_shape(&sat, IBEAM);
+    let after = click_at_prompt(&sat, &x, "ended");
+    assert!(after.trim_end().ends_with("$ |"), "{after:?}");
+}
+
+#[test]
+fn the_mouse_goes_off_when_the_program_is_killed() {
+    let sat = Sat::start_with_shells("m-hidden-kill", 1, 1);
+    let x = Xtest::connect(&sat);
+    sat.send_text(
+        SHELL,
+        "cd; sh -c \"echo \\$\\$ > victim; printf '\\033[?1000h\\033[?1006h'; \
+         printf 'started-%s ' 42; exec sleep 1000\"; printf 'ended-%s ' $((40+2))\n",
+    );
+    sat.expect_text(SHELL, "started-42", WAIT);
+    expect_shape(&sat, ARROW);
+    let pid = read_pid(&sat, "victim");
+    sat.show_shell(2);
+    let status = std::process::Command::new("kill")
+        .args(["-9", &pid])
+        .status()
+        .expect("run kill");
+    assert!(status.success(), "{status}");
+    sat.expect_text(SHELL, "ended-42", WAIT);
+    // Off while still hidden (see the test above).
+    expect_shape(&sat, IBEAM);
+    sat.show_shell(SHELL);
+    expect_shape(&sat, IBEAM);
+    let after = click_at_prompt(&sat, &x, "ended");
+    assert!(after.trim_end().ends_with("$ |"), "{after:?}");
+}
+
+#[test]
+fn the_mouse_goes_off_when_the_program_is_suspended() {
+    let sat = Sat::start_at_prompt("m-suspend");
+    let x = Xtest::connect(&sat);
+    sat.send_text(
+        SHELL,
+        "sh -c \"printf '\\033[?1000h\\033[?1006h'; printf 'started-%s ' 42; exec sleep 1000\"\n",
+    );
+    sat.expect_text(SHELL, "started-42", WAIT);
+    expect_shape(&sat, ARROW);
+    // Ctrl+Z: the shell gets the terminal back.
+    sat.send_text(SHELL, "\x1a");
+    sat.expect_text(SHELL, "Stopped", WAIT);
+    expect_shape(&sat, IBEAM);
+    run_then_mark(&sat, "", "stopped");
+    let after = click_at_prompt(&sat, &x, "stopped");
+    assert!(after.trim_end().ends_with("$ |"), "{after:?}");
+    // The stopped job is not left behind (Ctrl+U drops the typed `|`).
+    sat.send_text(SHELL, "\x15");
+    run_then_mark(&sat, "kill -9 %1", "cleaned");
+}
+
+#[test]
+fn a_flood_in_one_shell_leaves_the_mouse_of_another_alone() {
+    let sat = Sat::start_with_shells("m-isolated", 1, 2);
+    let x = Xtest::connect(&sat);
+    // Shell 2 has its own program with the mouse.
+    sat.send_text(
+        2,
+        "printf '\\033[?1000;1006h'; exec sh -c 'stty -icanon -echo -icrnl -isig; \
+         printf \"ready-%s\" $((40+2)); exec cat -vT'\n",
+    );
+    sat.expect_text(2, "ready-42", WAIT);
+    expect_shape_in(&sat, 2, ARROW);
+    // Shell 1 prints the hostile mode stream until `stop` exists.
+    let file = fixtures().join("hostile/pty/mouse-modes.bin");
+    let file = file.to_str().expect("a UTF-8 path");
+    sat.send_text(
+        SHELL,
+        &format!(
+            "cd; rm -f stop; stty -icanon -echo -isig; \
+             (while [ ! -e stop ]; do cat '{file}'; done; printf '\\033c'; \
+             printf 'flood-%s' $((40+2))) & exec cat >/dev/null\n"
+        ),
+    );
+    // While the flood runs: shell 2 keeps its arrow and its reports.
+    let cells = sat.cells(2);
+    x.move_to(cells.center(4, 2));
+    for _ in 0..3 {
+        expect_shape_in(&sat, 2, ARROW);
+        let got = reports_in(&sat, 2, || click(&x, xtest::LEFT));
+        assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
+    }
+    std::fs::write(sat.home().join("stop"), b"").expect("write the stop file");
+    sat.expect_text(SHELL, "flood-42", WAIT);
+    // After it: the same.
+    expect_shape_in(&sat, 2, ARROW);
+    x.move_to(cells.center(6, 3));
+    let got = reports_in(&sat, 2, || click(&x, xtest::RIGHT));
+    assert_eq!(got, [sgr(2, 7, 4, 'M'), sgr(2, 7, 4, 'm')].concat());
+    // The flood's own shell is back to sat's mouse (the reset at its end).
+    sat.show_shell(SHELL);
+    expect_shape(&sat, IBEAM);
+    assert!(!sat.log().contains("panicked"), "{}", sat.log());
 }

@@ -633,6 +633,11 @@ Known flaky tests:
   Fix planned in the M4 maintenance pass (move the pointer by a pixel
   while the hover is missing).
 
+Watched (not on the list): one run in ten of `cargo test -p sat --test
+mouse` failed in the M4 exit test, in an implementer's worktree; the
+output was not kept and the test is unknown. Not reproduced in 30 later
+runs. If a mouse test fails, keep the whole output.
+
 Do not run GUI tests as a background job of a non-interactive shell
 (`cargo test ... &` in a script): such a job starts with SIGINT and
 SIGQUIT ignored, the ignored state is inherited down to the test's shell,
