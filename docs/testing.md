@@ -53,20 +53,97 @@ Rules:
 
 ## Fixture recorder
 
-`sat-record` runs a non-interactive command on a PTY with sat's child
-environment and records every output byte:
+`sat-record` runs a command on a PTY with sat's child environment and
+records every output byte:
 
 ```sh
 cargo run -p sat-term --bin sat-record -- --cols 80 --rows 24 \
-    --out fixtures/pty/NAME.bin [--term T] [--cwd DIR] [--timeout S] -- CMD ARGS
+    --out fixtures/pty/NAME.bin [--term T] [--cwd DIR] [--timeout S] \
+    [--script FILE] -- CMD ARGS
 ```
 
 It writes `NAME.bin` (raw bytes) and `NAME.bin.meta` (cols, rows, term,
 command, exit status, date). A failing command still gives both files,
 and `sat-record` then exits with status 1. On timeout it removes
 `NAME.bin`. For deterministic output, unset `LS_COLORS` and similar
-variables, and use files with fixed times. Interactive recording (Claude
-Code) comes in M3.
+variables, and use files with fixed times.
+
+Interactive recording (`--script FILE`, used for Claude Code): the
+session answers the terminal queries as sat does (DA1, XTVERSION, modes,
+kitty keyboard, OSC 7501 support, colours): `Session` writes the replies
+to the PTY after every read. The script has one step per line (`#`
+starts a comment); a step may start with `timeout=SECS` (default 30)
+and `optional`. Both apply only to `expect` and `expect-bytes`: such a step
+that has not matched after the timeout fails the run, or, with `optional`,
+is skipped. `send`, `focus` and `wait` ignore both (`wait` always sleeps
+its full time):
+
+| Step | Meaning |
+|------|---------|
+| `expect TEXT` | the visible screen text contains TEXT |
+| `expect-bytes ESCAPED` | the output so far contains these bytes, for example `\e]7501;state=done` |
+| `send ESCAPED` | input; escapes `\r \n \t \e \\ \xHH` |
+| `wait SECONDS` | sleep (may be fractional) |
+| `focus in` / `focus out` | focus report (`Session::send_focus`; sent only when the program enabled mode 1004, else a warning on stderr) |
+
+On every way out (success, failed step, overall timeout, I/O error)
+`sat-record` stops the program (SIGHUP to its process group, up to 2 s,
+then SIGKILL) and reaps it. A failed step prints the screen, and
+`sat-record` exits with status 1; the files stay for diagnosis. The
+default `--timeout` is 600 s with a script; after the last step the
+program must exit within 15 s. A scripted run also writes
+`NAME.bin.timing` (one line per read: `ms bytes`, ms since the start)
+and `NAME.bin.steps` (one line per step: `start_ms end_ms step`, with
+`(skipped)` for a skipped optional step), so that a test can replay the
+recording with its real timing.
+
+Scrub mode: `sat-record --scrub IN OUT` makes a fixture from a recording
+of a real session (it shows the owner's screen: names, paths,
+organisation). The scrubber is allow-list based (default-deny): what is not
+listed becomes filler, and the output has exactly the input's byte length,
+so that the `.timing` byte counts stay valid. A public recording holds
+control sequences and timing only. What stays:
+
+- C0 controls, ESC sequences, CSI (parameters, intermediates, final byte).
+- DCS: parameter, intermediate and final bytes (data is filler). APC `G`
+  (kitty graphics): the control keys up to the first `;` (payload is
+  filler). Other APC, SOS, PM: all filler.
+- OSC with a number of 1 to 4 digits; otherwise (also without `;`) the
+  whole payload is filler. Colours (4, 5, 6, 10 to 19, 104 to 119): digits,
+  `?`, `rgb:` specs, `#hex`. OSC 133: the mark letter, a numeric exit code
+  after `D`, option keys with `=` (values are filler). OSC 9: only
+  `4;<digits>[;<digits>]` (progress); other text is filler. OSC 8: the
+  parameter keys, `;`, `:` and `/` of the URI. OSC 7: `;`, `:`, `/`. OSC
+  777: `notify;` and the `;`. OSC 99: metadata keys `d e w p a o u` with
+  values (digits or known words), other single-letter keys with filler
+  values; the payload is filler. OSC 7501: `state`, `kind`, `progress`
+  values from the known sets (digits for progress), `app` when it matches
+  `[a-z0-9._-]{1,32}`, `id` with its `/` (segments are filler); `msg` and
+  `title` become the base64 of filler (canonical base64 only, else `x`);
+  other fields are filler; the payload `?` stays. All other OSCs (titles
+  0/1/2, 52, 1337, ...): filler, `;` stays.
+- Printed text, per UTF-8 character: `x`; `é`, `•` for 2 and 3 bytes
+  (width 1); `😀` for 4 bytes (width 2); an invalid byte gives `x`.
+
+`IN.timing` is copied; `IN.steps` and `IN.meta` are copied with absolute
+paths replaced by `<path>`. Never commit the raw recording: after
+scrubbing, search all files for the login name, the full name, the home
+directory, the host name, `@` addresses, `/home/` and organisation names.
+The rules are in `crates/sat-term/src/bin/sat-record/scrub.rs`. The
+scrubber removes text that programs show in normal use; it keeps the
+structure of sequences, so data that a program deliberately encodes in
+kept parameters (for example APC `G` key values or OSC 7501 `app`) gets
+through. That is why the manual search is required.
+
+Replay (`crates/sat-term/tests/replay.rs`): feeds the chunks of a
+scripted fixture to a `Screen` with the recorded timing and a fake clock,
+runs the `Activity` deadlines in between, and compares the state changes
+with the recording. `fixtures/pty/claude-code-trust.bin` (Claude Code
+2.1.340, scrubbed; see `fixtures/pty/README.md`) covers the trust prompt,
+one turn and the idle notification. A second replay without the OSC 7501
+events shows where the reports act (needs you during the trust prompt,
+done after the turn); the idle notification (OSC 777) gives needs you in
+both.
 
 ## Hostile inputs
 

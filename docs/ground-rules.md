@@ -154,3 +154,11 @@ repository. Read them before you start work. The product requirements
 - An agent records the Claude Code fixture: it runs the owner's installed
   Claude Code once with the owner's login, in a scratch directory under
   `tmp/`, with a few short prompts.
+- (2026-12-09) The owner's Claude Code runs in auto mode, so the runs
+  showed no tool permission prompt. The fixture is the run with the
+  folder-trust prompt (blocked, then working, then done, then the idle
+  notification); tool permission prompts are part of the owner check.
+- (2026-12-09) Recordings of other programs go into the public
+  repository as control sequences and timing only: all printed text,
+  titles, notification texts and messages are replaced with filler of the
+  same length.

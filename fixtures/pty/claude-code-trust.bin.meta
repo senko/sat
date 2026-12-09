@@ -1,0 +1,8 @@
+cols = 100
+rows = 30
+term = xterm-ghostty
+command = claude --model haiku
+program = Claude Code 2.1.340
+model = haiku
+date = 2026-12-09
+source = scrubbed with sat-record --scrub (text replaced by filler)

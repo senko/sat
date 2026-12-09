@@ -3,6 +3,45 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 feature 3, Claude Code recording
+
+Three implementer rounds (recorder; scrubber and replay; review fixes),
+two reviews (the second on the fix delta, because the scrubber protects
+personal data).
+
+- `sat-record --script FILE`: interactive recording. The session answers
+  the program's queries as sat does (including the OSC 7501 query); steps
+  `expect`, `expect-bytes`, `send`, `wait`, `focus in|out`, with
+  timeouts; `NAME.bin.timing` and `NAME.bin.steps` give the real timing.
+  On every way out the recorder stops the child (SIGHUP, 2 s, SIGKILL,
+  reap).
+- `sat-record --scrub IN OUT`: an allow-list scrubber. It keeps control
+  sequences and replaces all text (screen text, titles, notifications,
+  OSC 7501 messages, paths, URIs) with filler of the same byte length.
+- Recording: the owner's Claude Code 2.1.340 (haiku) ran twice in
+  `tmp/cc-scratch`. It sends `OSC 7501 ; ?` at start, then `idle`,
+  `working` 44 ms after a request, `done` at the end of the turn,
+  `blocked` (kind permission) for the folder-trust prompt, and OSC 777
+  "waiting for your input" 63 s after done. No OSC 9;4, no bell. A third
+  run for a tool permission prompt was blocked by the agent permission
+  check; the owner chose to use the trust-prompt run and to check tool
+  permission prompts on the desktop, and to commit recordings as control
+  sequences only (ground rules, 2026-12-09).
+- Fixture `fixtures/pty/claude-code-trust.*` (scrubbed; no personal data,
+  checked by the implementer, both reviewers and the orchestrator).
+  Replay test with the recorded timing: needs you 81-2089 ms (trust
+  prompt), working, done at 12651 ms, needs you at 75464 ms (idle
+  notification). A second replay without the OSC 7501 reports shows no
+  needs you at the trust prompt and no done: the reports matter.
+- Review findings fixed: a length bug with non-canonical base64; DCS,
+  APC, SOS, PM, OSC 8, 99, 133, 9;4 and 7501 content that passed
+  unchanged; the child left running on the timeout path; a weak replay
+  test. Backlog: parameters that a program could use on purpose to pass
+  data through the scrubber (the manual check covers it); grandchildren
+  that ignore SIGHUP.
+
+Next: M3 exit test and maintenance pass.
+
 ## 2026-12-09: M3 feature 2, row states
 
 One implementer (Sonnet), one reviewer; the orchestrator made the review

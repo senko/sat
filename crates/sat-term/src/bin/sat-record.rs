@@ -2,31 +2,68 @@
 //!
 //! ```text
 //! sat-record --cols N --rows N --out FILE [--term NAME] [--cwd DIR]
-//!            [--timeout SECS] -- CMD [ARGS...]
+//!            [--timeout SECS] [--script FILE] -- CMD [ARGS...]
 //! ```
 //!
 //! The program runs on a PTY with the child environment of ADR 0007. Every
 //! output byte goes to FILE, unchanged, until the PTY closes. `FILE.meta`
 //! holds `key = value` lines: cols, rows, term, command, exit, date. A
 //! command that fails still gives both files, and sat-record then exits
-//! with an error. On timeout FILE is removed. Only
-//! non-interactive programs are supported (interactive recording is
-//! milestone 3). util-linux `script` does not fit: it writes a header line
-//! into its log.
+//! with an error. On timeout FILE is removed. util-linux `script` does not
+//! fit: it writes a header line into its log.
+//!
+//! Interactive recording: `--script FILE` drives the program. The terminal
+//! answers queries as sat does (`Session` writes the replies to the PTY
+//! after every read). The script has one step per line; empty lines and
+//! lines that start with `#` are skipped; a step may start with
+//! `timeout=SECS` (default 30) and `optional`. Both apply only to the
+//! `expect` and `expect-bytes` steps: such a step that has not matched
+//! after the timeout fails the run, or, with `optional`, is skipped (the
+//! steps file marks it). `send`, `focus` and `wait` run at once or sleep
+//! and ignore both (`wait` always sleeps its full time):
+//!
+//! ```text
+//! expect TEXT           the visible screen text contains TEXT
+//! expect-bytes ESCAPED  the output so far contains these bytes
+//! send ESCAPED          input; escapes \r \n \t \e \\ \xHH
+//! wait SECONDS          sleep (may be fractional)
+//! focus in | focus out  focus report (sent only when the program enabled
+//!                       mode 1004; otherwise sat-record warns on stderr)
+//! ```
+//!
+//! On every way out (success, failed step, overall timeout, I/O error)
+//! sat-record stops the program: SIGHUP to its process group, up to 2 s for
+//! it to exit, then SIGKILL, and reaps it. A failed step gives an error;
+//! the files stay for diagnosis. The default `--timeout` is 600 s with a script.
+//! After the last step the program must exit within 15 s. A scripted run
+//! also writes `FILE.timing` (one line per read: `ms bytes`, ms since the
+//! start) and `FILE.steps` (one line per step: `start_ms end_ms step`).
+//!
+//! Scrubbing: `sat-record --scrub IN OUT` copies a recording of a real
+//! session so that it can become a fixture. It keeps the control
+//! characters and escape sequences and replaces the content text with
+//! filler of the same byte length (the rules are in the `scrub` module).
+//! `IN.timing` is copied; `IN.steps` and `IN.meta` are copied with absolute
+//! paths replaced by `<path>`. The text that a script sent stays.
 
 use std::{
     ffi::OsString,
+    fmt::Write as _,
     fs::File,
     io::{BufWriter, Write as _},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{ExitCode, ExitStatus},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sat_term::{Session, SessionOptions};
 
+#[path = "sat-record/scrub.rs"]
+mod scrub;
+
 const USAGE: &str = "usage: sat-record --cols N --rows N --out FILE [--term NAME] [--cwd DIR] \
-                     [--timeout SECS] -- CMD [ARGS...]";
+                     [--timeout SECS] [--script FILE] -- CMD [ARGS...]\n       \
+                     sat-record --scrub IN OUT";
 
 struct Args {
     cols: u16,
@@ -35,13 +72,15 @@ struct Args {
     term: Option<String>,
     cwd: Option<PathBuf>,
     timeout: Duration,
+    script: Option<PathBuf>,
     command: Vec<OsString>,
 }
 
 fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
     let mut args = args.into_iter();
     let (mut cols, mut rows, mut out, mut term, mut cwd) = (None, None, None, None, None);
-    let mut timeout = Duration::from_secs(60);
+    let mut timeout = None;
+    let mut script = None;
     let mut command = Vec::new();
     while let Some(arg) = args.next() {
         let name = arg.to_string_lossy().into_owned();
@@ -57,8 +96,12 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
             "--term" => term = Some(value(&name)?.to_string_lossy().into_owned()),
             "--cwd" => cwd = Some(PathBuf::from(value(&name)?)),
             "--timeout" => {
-                timeout = Duration::from_secs(parse_num::<u64>(&value(&name)?, &name)?);
+                timeout = Some(Duration::from_secs(parse_num::<u64>(
+                    &value(&name)?,
+                    &name,
+                )?));
             }
+            "--script" => script = Some(PathBuf::from(value(&name)?)),
             _ => return Err(format!("unknown argument {name}")),
         }
     }
@@ -76,7 +119,8 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> 
         out: out.ok_or("--out is required")?,
         term,
         cwd,
-        timeout,
+        timeout: timeout.unwrap_or(Duration::from_secs(if script.is_some() { 600 } else { 60 })),
+        script,
         command,
     })
 }
@@ -122,7 +166,231 @@ fn shell_word(arg: &OsString) -> String {
     }
 }
 
+/// The default time limit of a script step.
+const STEP_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long the program may take to exit after the last step.
+const EXIT_GRACE: Duration = Duration::from_secs(15);
+/// How long `stop_child` waits after SIGHUP, and after SIGKILL.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+/// The longest sleep in the loop while a script runs, so that steps that
+/// wait for the screen are checked often.
+const SCRIPT_TICK: Duration = Duration::from_millis(50);
+
+/// What a script step does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Action {
+    /// Wait until the visible screen text contains the text.
+    Expect(String),
+    /// Wait until the output so far contains the bytes.
+    ExpectBytes(Vec<u8>),
+    /// Send input.
+    Send(Vec<u8>),
+    /// Wait for a time.
+    Wait(Duration),
+    /// Report the focus (`true`: in).
+    Focus(bool),
+}
+
+/// One line of a script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Step {
+    action: Action,
+    /// The time limit of an expect step.
+    timeout: Duration,
+    /// An expect step that times out is skipped instead of failing.
+    optional: bool,
+    /// The line as written, without the `timeout=` prefix.
+    text: String,
+}
+
+/// Decodes `\r`, `\n`, `\t`, `\e`, `\\` and `\xHH`.
+fn unescape(text: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('r') => out.push(b'\r'),
+            Some('n') => out.push(b'\n'),
+            Some('t') => out.push(b'\t'),
+            Some('e') => out.push(0x1b),
+            Some('\\') => out.push(b'\\'),
+            Some('x') => {
+                let hex: String = chars.by_ref().take(2).collect();
+                let byte = u8::from_str_radix(&hex, 16)
+                    .ok()
+                    .filter(|_| hex.len() == 2)
+                    .ok_or_else(|| format!("bad \\x escape in {text:?}"))?;
+                out.push(byte);
+            }
+            _ => return Err(format!("bad escape in {text:?}")),
+        }
+    }
+    Ok(out)
+}
+
+/// Parses a script: one step per line; empty lines and lines that start
+/// with `#` are skipped. A line may start with `timeout=SECS`.
+fn parse_script(text: &str) -> Result<Vec<Step>, String> {
+    let mut steps = Vec::new();
+    for (n, raw) in text.lines().enumerate() {
+        let mut line = raw.trim_start();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = |e: String| format!("script line {}: {e}", n + 1);
+        let mut timeout = STEP_TIMEOUT;
+        let mut optional = false;
+        loop {
+            if let Some(rest) = line.strip_prefix("timeout=") {
+                let (secs, rest) = rest.split_once(' ').ok_or_else(|| at("no step".into()))?;
+                timeout = Duration::from_secs(secs.parse().map_err(|_| at("bad timeout".into()))?);
+                line = rest.trim_start();
+            } else if let Some(rest) = line.strip_prefix("optional ") {
+                optional = true;
+                line = rest.trim_start();
+            } else {
+                break;
+            }
+        }
+        let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
+        let action = match verb {
+            "expect" if !arg.is_empty() => Action::Expect(arg.to_owned()),
+            "expect-bytes" if !arg.is_empty() => Action::ExpectBytes(unescape(arg).map_err(at)?),
+            "send" => Action::Send(unescape(arg).map_err(at)?),
+            "wait" => {
+                let secs: f64 = arg.trim().parse().map_err(|_| at("bad seconds".into()))?;
+                if !(0.0..=3600.0).contains(&secs) {
+                    return Err(at("seconds out of range".into()));
+                }
+                Action::Wait(Duration::from_secs_f64(secs))
+            }
+            "focus" => match arg.trim() {
+                "in" => Action::Focus(true),
+                "out" => Action::Focus(false),
+                _ => return Err(at("focus needs in or out".into())),
+            },
+            _ => return Err(at(format!("unknown step {line:?}"))),
+        };
+        steps.push(Step {
+            action,
+            timeout,
+            optional,
+            text: line.to_owned(),
+        });
+    }
+    Ok(steps)
+}
+
+/// Runs the steps of a script one after the other.
+struct Runner {
+    steps: Vec<Step>,
+    next: usize,
+    started: Instant,
+    /// Per finished step: start and end, in ms since the recording began.
+    log: Vec<(u128, u128, bool)>,
+}
+
+impl Runner {
+    fn new(steps: Vec<Step>, now: Instant) -> Self {
+        Self {
+            steps,
+            next: 0,
+            started: now,
+            log: Vec::new(),
+        }
+    }
+
+    fn done(&self) -> bool {
+        self.next >= self.steps.len()
+    }
+
+    /// Runs steps until one has to wait. `output` is all output so far.
+    fn advance(
+        &mut self,
+        session: &mut Session,
+        output: &[u8],
+        begin: Instant,
+        now: Instant,
+    ) -> Result<(), String> {
+        while let Some(step) = self.steps.get(self.next) {
+            let waited = now.saturating_duration_since(self.started);
+            let ready = match &step.action {
+                Action::Expect(text) => session
+                    .screen()
+                    .plain_text()
+                    .map_err(|e| e.to_string())?
+                    .contains(text.as_str()),
+                Action::ExpectBytes(bytes) => output
+                    .windows(bytes.len().max(1))
+                    .any(|w| w == bytes.as_slice()),
+                Action::Send(bytes) => {
+                    session.write_input(bytes).map_err(|e| e.to_string())?;
+                    true
+                }
+                Action::Focus(gained) => {
+                    if session.screen().encode_focus(*gained).is_none() {
+                        eprintln!(
+                            "sat-record: warning: step {}: the program has not enabled focus \
+                             reporting (mode 1004); nothing is sent: {}",
+                            self.next + 1,
+                            step.text
+                        );
+                    }
+                    session.send_focus(*gained).map_err(|e| e.to_string())?;
+                    true
+                }
+                Action::Wait(d) => waited >= *d,
+            };
+            // The step timeout and `optional` do not apply to `wait`.
+            let expired =
+                !ready && waited >= step.timeout && !matches!(step.action, Action::Wait(_));
+            if !(ready || expired && step.optional) {
+                if expired {
+                    return Err(format!(
+                        "step {} timed out after {} s: {}",
+                        self.next + 1,
+                        step.timeout.as_secs(),
+                        step.text
+                    ));
+                }
+                break;
+            }
+            self.log.push((
+                self.started.saturating_duration_since(begin).as_millis(),
+                now.saturating_duration_since(begin).as_millis(),
+                !ready,
+            ));
+            self.next += 1;
+            self.started = now;
+        }
+        Ok(())
+    }
+
+    /// The `.steps` file: `start_ms end_ms step` per finished step.
+    fn steps_file(&self) -> String {
+        let mut text = String::new();
+        for ((start, end, skipped), step) in self.log.iter().zip(&self.steps) {
+            let note = if *skipped { " (skipped)" } else { "" };
+            let _ = writeln!(text, "{start} {end} {}{note}", step.text);
+        }
+        text
+    }
+}
+
+/// Records the program. On every way out (success, failed step, timeout,
+/// I/O error) the child is stopped and reaped before this returns.
 fn record(args: &Args) -> Result<(), String> {
+    let steps = match &args.script {
+        Some(path) => parse_script(
+            &std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )?,
+        None => Vec::new(),
+    };
     let mut session = Session::spawn(SessionOptions {
         program: args.command.first().cloned(),
         args: args.command.iter().skip(1).cloned().collect(),
@@ -133,13 +401,54 @@ fn record(args: &Args) -> Result<(), String> {
         ..SessionOptions::default()
     })
     .map_err(|e| e.to_string())?;
+    let result = record_session(args, steps, &mut session);
+    stop_child(&mut session);
+    result
+}
+
+/// Stops the child: SIGHUP to its process group, up to `STOP_GRACE` for it
+/// to exit, then SIGKILL; reaps it. Does nothing when it has exited.
+fn stop_child(session: &mut Session) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    let exited = |session: &mut Session| !matches!(session.try_wait(), Ok(None));
+    if exited(session) {
+        return;
+    }
+    // The child is a session leader, so its process group has its pid.
+    let Some(pid) = Pid::from_raw(i32::try_from(session.pid()).unwrap_or(0)) else {
+        return;
+    };
+    for (signal, wait) in [(Signal::HUP, STOP_GRACE), (Signal::KILL, STOP_GRACE)] {
+        let _ = kill_process_group(pid, signal);
+        let until = Instant::now() + wait;
+        while Instant::now() < until {
+            if exited(session) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    eprintln!(
+        "sat-record: the program (pid {}) did not exit after SIGKILL",
+        session.pid()
+    );
+}
+
+fn record_session(args: &Args, steps: Vec<Step>, session: &mut Session) -> Result<(), String> {
     let file = File::create(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
     let mut out = BufWriter::new(file);
-    let deadline = Instant::now() + args.timeout;
+    let begin = Instant::now();
+    let deadline = begin + args.timeout;
+    let scripted = args.script.is_some();
+    let mut runner = Runner::new(steps, begin);
+    let mut output = Vec::new();
+    let mut timing = String::new();
     let mut write_error = None;
-    let mut term_used = args.term.clone().unwrap_or_default();
+    let mut failure = None;
+    let mut exit_by = None;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let now = Instant::now();
+        let left = deadline.saturating_duration_since(now);
         if left.is_zero() {
             drop(out);
             let _ = std::fs::remove_file(&args.out);
@@ -149,26 +458,79 @@ fn record(args: &Args) -> Result<(), String> {
                 args.out.display()
             ));
         }
-        session.poll(Some(left)).map_err(|e| e.to_string())?;
+        if let Err(e) = runner.advance(session, &output, begin, now) {
+            failure = Some(e);
+            break;
+        }
+        if runner.done() && scripted {
+            let by = *exit_by.get_or_insert(now + EXIT_GRACE);
+            if now >= by {
+                failure = Some("the program did not exit after the last step".into());
+                break;
+            }
+        }
+        let wait = if scripted {
+            left.min(SCRIPT_TICK)
+        } else {
+            left
+        };
+        session.poll(Some(wait)).map_err(|e| e.to_string())?;
         let outcome = session
             .read_available_with(1 << 20, |chunk| {
                 if let Err(e) = out.write_all(chunk) {
                     write_error = Some(e);
                 }
+                output.extend_from_slice(chunk);
+                let ms = begin.elapsed().as_millis();
+                let _ = writeln!(timing, "{ms} {}", chunk.len());
             })
             .map_err(|e| e.to_string())?;
         if let Some(e) = write_error {
             return Err(format!("{}: {e}", args.out.display()));
         }
         if outcome.eof {
+            if let Err(e) = runner.advance(session, &output, begin, Instant::now()) {
+                failure = Some(e);
+            } else if !runner.done() {
+                failure = Some(format!(
+                    "the program exited before step {}",
+                    runner.next + 1
+                ));
+            }
             break;
         }
     }
     out.flush().map_err(|e| e.to_string())?;
-    let status = wait_for_exit(&mut session, deadline)?;
-    if term_used.is_empty() {
-        term_used = sat_term::env::choose_term(&std::env::vars_os().collect::<Vec<_>>()).into();
+    if let Some(message) = failure {
+        // The caller stops the program; the files stay for diagnosis.
+        write_side_files(args, &timing, &runner);
+        let screen = session.screen().plain_text().unwrap_or_default();
+        eprintln!("sat-record: the screen at the failure:\n{screen}");
+        return Err(format!("{message} (the program was stopped)"));
     }
+    let status = wait_for_exit(session, deadline)?;
+    write_side_files(args, &timing, &runner);
+    write_meta(args, status)
+}
+
+/// Writes `FILE.timing` and `FILE.steps` when the recording was scripted.
+fn write_side_files(args: &Args, timing: &str, runner: &Runner) {
+    if args.script.is_none() {
+        return;
+    }
+    for (suffix, text) in [(".timing", timing), (".steps", &runner.steps_file())] {
+        let mut path = args.out.clone().into_os_string();
+        path.push(suffix);
+        if let Err(e) = std::fs::write(&path, text) {
+            eprintln!("sat-record: {}: {e}", path.to_string_lossy());
+        }
+    }
+}
+
+fn write_meta(args: &Args, status: ExitStatus) -> Result<(), String> {
+    let term_used = args.term.clone().unwrap_or_else(|| {
+        sat_term::env::choose_term(&std::env::vars_os().collect::<Vec<_>>()).into()
+    });
     let date = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
@@ -211,8 +573,47 @@ fn wait_for_exit(session: &mut Session, deadline: Instant) -> Result<ExitStatus,
     }
 }
 
+/// `--scrub IN OUT`: copies the recording and its side files, scrubbed.
+fn scrub_files(input: &Path, output: &Path) -> Result<(), String> {
+    let with = |base: &Path, suffix: &str| {
+        let mut name = base.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    let err = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let bytes = std::fs::read(input).map_err(|e| err(input, e))?;
+    std::fs::write(output, scrub::scrub(&bytes)).map_err(|e| err(output, e))?;
+    for suffix in [".timing", ".steps", ".meta"] {
+        let (from, to) = (with(input, suffix), with(output, suffix));
+        let Ok(text) = std::fs::read_to_string(&from) else {
+            continue;
+        };
+        let text = if suffix == ".timing" {
+            text
+        } else {
+            scrub::scrub_paths(&text)
+        };
+        std::fs::write(&to, text).map_err(|e| err(&to, e))?;
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
-    let args = match parse_args(std::env::args_os().skip(1)) {
+    let argv: Vec<OsString> = std::env::args_os().skip(1).collect();
+    if argv.first().is_some_and(|a| a == "--scrub") {
+        let result = match argv.as_slice() {
+            [_, input, output] => scrub_files(Path::new(input), Path::new(output)),
+            _ => Err("--scrub needs IN and OUT".into()),
+        };
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("sat-record: {message}\n{USAGE}");
+                ExitCode::from(2)
+            }
+        };
+    }
+    let args = match parse_args(argv) {
         Ok(args) => args,
         Err(message) => {
             eprintln!("sat-record: {message}\n{USAGE}");
@@ -261,6 +662,44 @@ mod tests {
         assert_eq!(format_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_utc(1_796_688_000 + 3661), "2026-12-08T01:01:01Z");
         assert_eq!(format_utc(951_782_400), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn parses_scripts() {
+        let steps = parse_script(
+            "# comment\n\nexpect Do you trust\ntimeout=5 expect-bytes \\e]7501;state=done\n\
+             send \\r\\x03a\\\\\ntimeout=2 optional expect maybe\nwait 0.5\nfocus out\nfocus in\n",
+        )
+        .unwrap();
+        assert_eq!(steps.len(), 7);
+        assert_eq!(steps[0].action, Action::Expect("Do you trust".into()));
+        assert_eq!(steps[1].timeout, Duration::from_secs(5));
+        assert_eq!(
+            steps[1].action,
+            Action::ExpectBytes(b"\x1b]7501;state=done".to_vec())
+        );
+        assert_eq!(steps[2].action, Action::Send(b"\r\x03a\\".to_vec()));
+        assert!(steps[3].optional && steps[3].timeout == Duration::from_secs(2));
+        assert_eq!(steps[4].action, Action::Wait(Duration::from_millis(500)));
+        assert_eq!(steps[5].action, Action::Focus(false));
+        assert_eq!(steps[6].action, Action::Focus(true));
+    }
+
+    #[test]
+    fn rejects_bad_scripts() {
+        for bad in [
+            "bogus",
+            "expect",
+            "send \\q",
+            "send \\x4",
+            "wait x",
+            "wait -1",
+            "focus up",
+            "timeout=x expect a",
+            "timeout=5",
+        ] {
+            assert!(parse_script(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

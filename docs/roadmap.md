@@ -307,7 +307,7 @@ ground rules ("Decisions for M3").
    marks that stay until the shell is shown, timers for the live states,
    focus-out for hidden shells, an automation method that returns the
    state of a shell; GUI tests for each works item.
-3. A recording of a real Claude Code session (interactive: a prompt that
+3. (done) A recording of a real Claude Code session (interactive: a prompt that
    needs a permission, the answer, the end of the turn) with a recorder
    that answers the terminal queries as sat does; a fixture test that
    replays it in a hidden shell and checks the states.
@@ -344,7 +344,9 @@ ground rules ("Decisions for M3").
 4. Claude Code in a hidden shell, with no settings: working while it
    works, needs you while it waits for a permission or an answer, done
    when the turn ends. A recording of a real session is a fixture and a
-   test checks this sequence. Claude Code on the desktop: **owner
+   test checks this sequence. (The fixture waits at the folder-trust
+   prompt; a tool permission prompt is part of the owner check, ground
+   rules 2026-12-09.) Claude Code on the desktop: **owner
    check**. Note: Claude Code sends its own notification 60 s after a
    turn ends, so a done row turns to needs you then (Claude Code's
    setting `preferredNotifChannel = notifications_disabled` stops that).
@@ -435,6 +437,17 @@ ground rules ("Decisions for M3").
 - Reverse screen (DECSCNM, `CSI ? 5 h`) is ignored: libghostty-vt reports
   no change of the background for it.
 - Automation: a signal when a shell exits.
+- Fixture scrubber (`sat-record --scrub`): tighten the kept parameters
+  to known tokens (APC `G` key values, OSC 99 option values, OSC 8 and
+  OSC 133 key names, ESC finals, CSI parameter length, digit runs, colour
+  specs); today a program that deliberately encodes data there gets it
+  through (the manual check covers this). The recorder does not signal
+  the process group again after the leader exits, so a grandchild that
+  ignores SIGHUP can survive; a panic in the recording loop skips the
+  cleanup.
+- Claude Code fixtures: a tool permission prompt and the reaction to a
+  focus-out report are not recorded (the owner's Claude Code runs in auto
+  mode); both are owner checks in M3.
 - Events: `Screen` keeps at most 1,024 events between two
   `take_events` calls and drops later ones. A program that sends more
   than 1,024 OSC 7501 or OSC 133 sequences in one read can make the

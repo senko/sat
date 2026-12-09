@@ -1,0 +1,9 @@
+0 79 expect Yes, I trust this folder
+79 1084 wait 1
+1084 1084 send \e[B
+1084 2087 wait 1
+2087 2087 send \r
+2087 10100 wait 8
+10100 10100 send Use the Bash tool to run: ls -1 | wc -l. Then reply with only the number.
+10100 11105 wait 1
+11105 11105 send \r

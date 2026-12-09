@@ -116,6 +116,48 @@ not a general signal.
   Claude Code writes it. Allowed: BEL, OSC 0/1/2, OSC 9 (with 9;4), OSC 99,
   OSC 777. Not allowed: OSC 7501, OSC 133.
 
+## Recording (Claude Code 2.1.340, `sat-record`, TERM=xterm-ghostty, TERM_PROGRAM=sat)
+
+Two scripted runs so far (model haiku, 100x30). Times are ms since start.
+The permission prompt is not recorded yet: the owner's Claude Code ran
+`ls -1 | wc -l` without asking, in auto mode and also in default mode
+(read-only commands need no permission). Owner check: a tool permission
+prompt (a command that is not read-only, in default mode) is still
+unrecorded; whether Claude Code reports `blocked` for it is not known.
+
+The fixture `fixtures/pty/claude-code-trust.bin` is run 1: it is the only
+run that has the trust prompt (`blocked`, `kind=permission`, `clear`),
+and it also holds a full turn and the idle notification (75.4 s). Run 2
+(turn and idle only) adds nothing. The raw recording showed the owner's
+screen, so `sat-record --scrub` replaced the text with filler (docs/testing.md); the replay test is
+`crates/sat-term/tests/replay.rs`. Replay result (hidden shell, Claude Code
+running): working from the first output (75), needs you from the blocked
+report (81) to the answer (2089), working while output lasts (to 8438),
+none, working at the request (10100), done at the done report (12651), needs
+you at the 777 notification (75464).
+
+- Claude Code sends `ESC ] 7501 ; ? BEL` at startup (about 250 ms) and
+  enables mode 1004 (focus reports) and the kitty keyboard protocol. It
+  ends every OSC with BEL.
+- OSC 7501 order, run 2: `state=idle:app=claude-code` at 300 (input prompt);
+  `state=working:app=claude-code` at 24067 (the request was sent at
+  24023); a second `working` with `msg` (base64 "Counting entries in
+  current directory") at 24867; `state=done:app=claude-code` at 25574
+  (the turn lasted 1.5 s). There is no `id` and no `kind` in these.
+- A folder-trust prompt (run 1) gave
+  `state=blocked:app=claude-code:kind=permission:msg=<"trust this folder">`
+  at 81, then `state=clear` when it was answered (2089) and `state=idle`.
+  So the blocked state is sent for the trust prompt; whether the tool
+  permission prompt does the same is open.
+- The title (OSC 0) changes: `Claude Code`, a spinner glyph form
+  (`✳ Claude Code`), and a topic from the request ("Counting files in
+  directory") during the turn. No OSC 9, no OSC 9;4. No separate BEL.
+- OSC 777 `notify;Claude Code;Claude is waiting for your input` arrives
+  62.8 s after `done` (both runs), as the only output in the idle time.
+  So a hidden shell shows needs you after about 60 s although the state
+  is done (the notification wins).
+- Whether output follows a focus-out report: not recorded yet.
+
 ## Other agent CLIs
 
 | Program | Signals | Default in sat |
