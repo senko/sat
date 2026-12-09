@@ -3,6 +3,16 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: Exit code test without a fixed sleep
+
+`activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` failed in
+a full `just check` under load: its command (`sleep 3; false`) ended
+before the test had switched away, so the exit code arrived while the
+shell was visible and left no mark (correct behaviour). The command now
+waits for a line that the test sends after the switch (`head -n1`); the
+test no longer depends on timing. docs/testing.md records the pattern and
+a second timeout of the watched `dnd.rs` test.
+
 ## 2026-12-09: M4 survey, plan and works list
 
 - The owner redefined T4: vim, less and htop already work; T4 is now

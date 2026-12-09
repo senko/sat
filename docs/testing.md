@@ -562,8 +562,16 @@ Watched (not on the list): `dnd.rs`
 `a_shell_moves_within_its_project_with_a_real_drag` timed out once in a
 `wait_for` (1 of 14 runs in the review of M2 feature 4, the first run
 after a build); the message was not kept. Not reproduced in 15 more runs,
-5 of them next to a second test process. If it fails again, keep the
-whole output.
+5 of them next to a second test process. It timed out a second time on
+2026-12-09, in an implementer's full `just check` (M4 feature 1, no GTK
+change), and passed alone; the output was not kept either. If it fails
+again, keep the whole output.
+
+Tests that wait for a command to end while its shell is hidden must not
+rely on a fixed `sleep` outlasting the switch: opening a second shell
+took more than 3 s under load (M4). Let the command wait for a line that
+the test sends after the switch (`head -n1 >/dev/null`), as
+`activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` does.
 
 ## Review worktree
 

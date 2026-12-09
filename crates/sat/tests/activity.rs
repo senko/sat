@@ -160,12 +160,15 @@ fn a_failed_command_in_a_hidden_shell_is_an_error() {
     sat.send_text(SHELL, "PROMPT_COMMAND=('echo status-$?')\n");
     sat.send_text(SHELL, &format!("{EXIT_CODE_HOOK}; echo hook-$((40+2))\n"));
     sat.expect_text(SHELL, "hook-42", WAIT);
-    // As a user does: start the command, then switch away. The sleep
-    // outlasts the switch (opening a shell takes a moment).
-    sat.send_text(SHELL, "echo fail-$((40+2)); sleep 3; false\n");
+    // As a user does: start the command, then switch away. `head` waits
+    // for a line that the test sends after the switch, so the command
+    // ends while the shell is hidden however long the switch takes (a
+    // fixed sleep was too short under load).
+    sat.send_text(SHELL, "echo fail-$((40+2)); head -n1 >/dev/null; false\n");
     sat.expect_text(SHELL, "fail-42", WAIT);
     let second = hide_first(&sat);
     assert_eq!(sat.shell_activity(SHELL), "");
+    sat.send_text(SHELL, "go\n");
     sat.wait_activity(SHELL, "error");
     sat.expect_text(SHELL, "status-1", WAIT);
     // Seen once, the error is gone.
@@ -173,9 +176,10 @@ fn a_failed_command_in_a_hidden_shell_is_an_error() {
     assert_eq!(sat.shell_activity(SHELL), "");
     // A command that succeeds is done, not an error (an error would rank
     // above done and stay).
-    sat.send_text(SHELL, "echo pass-$((40+2)); sleep 2; true\n");
+    sat.send_text(SHELL, "echo pass-$((40+2)); head -n1 >/dev/null; true\n");
     sat.expect_text(SHELL, "pass-42", WAIT);
     sat.show_shell(second);
+    sat.send_text(SHELL, "go\n");
     sat.wait_activity(SHELL, "done");
 }
 
