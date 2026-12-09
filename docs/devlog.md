@@ -3,6 +3,18 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 accepted
+
+- The owner did the owner checks on the desktop after the fixes below:
+  the dot in the indent looks right, Claude Code works. T3 is done; M3 is
+  closed.
+- T4 (full-screen programs): the owner uses vim, less and htop in sat
+  and they work. Most of T4 came with M1: the alternate screen, cursor
+  shapes (DECSCUSR), the wheel as arrow keys in the alternate screen
+  (mode 1007) and the keyboard. Missing: mouse reporting to programs
+  (clicks, drags and the wheel as mouse events, modes 1000-1006). The
+  owner decides whether T4 stays as a target.
+
 ## 2026-12-09: M3 owner check fixes
 
 The owner tried M3 on the desktop. Claude Code worked as planned. Three

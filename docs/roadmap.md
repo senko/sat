@@ -264,7 +264,7 @@ Record: [m2-survey.md](m2-survey.md); spike code on the branch
 16. The M1 works list still holds, except M1 item 11 ("the window closes
     when the shell exits"), which items 7 and 13 replace.
 
-## M3: T3, activity states (next)
+## M3: T3, activity states (done, accepted by the owner 2026-12-09)
 
 The owner's direction (2026-12-08): the row colours come from general
 terminal signals (bell, output, progress reports, notifications and

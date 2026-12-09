@@ -172,3 +172,4 @@ repository. Read them before you start work. The product requirements
   reports its exit code. sat still does not change the shell's setup: the
   owner adds one line to `~/.bashrc` (docs/config.md). Without the line, a
   failed command shows done.
+- M3 is accepted (T3 done, 2026-12-09).
