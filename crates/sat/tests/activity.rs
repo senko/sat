@@ -115,19 +115,22 @@ fn output_in_a_hidden_shell_is_working_for_five_seconds() {
 #[test]
 fn a_command_that_ends_while_hidden_is_done_after_the_debounce() {
     let sat = Sat::start_at_prompt("act-done");
-    sat.send_text(SHELL, "echo go-$((40+2)); sleep 3\n");
+    // The marker has no line break: the terminal driver can hand over the
+    // text and the "\r\n" of `echo` separately, and a line break read
+    // after the switch would count as output of the hidden shell. `head`
+    // waits for a line that the test sends, so the command ends while the
+    // shell is hidden however long the switch takes.
+    sat.send_text(SHELL, "printf 'go-%s ' 42; head -n1 >/dev/null\n");
     sat.expect_text(SHELL, "go-42", WAIT);
     let second = hide_first(&sat);
-    let since = Instant::now();
     // The command runs and prints nothing: no state. Its output and the
     // echo of the command came before the switch and do not count.
     assert_eq!(sat.shell_activity(SHELL), "");
+    // Not done while it runs, also after the debounce has passed.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(sat.shell_activity(SHELL), "");
+    sat.send_text(SHELL, "go\n");
     sat.wait_activity(SHELL, "done");
-    assert!(
-        since.elapsed() > Duration::from_millis(2000),
-        "done came {:?} after the switch, before the sleep ended",
-        since.elapsed()
-    );
     sat.show_shell(SHELL);
     assert_eq!(sat.shell_activity(SHELL), "");
     sat.show_shell(second);
@@ -163,8 +166,9 @@ fn a_failed_command_in_a_hidden_shell_is_an_error() {
     // As a user does: start the command, then switch away. `head` waits
     // for a line that the test sends after the switch, so the command
     // ends while the shell is hidden however long the switch takes (a
-    // fixed sleep was too short under load).
-    sat.send_text(SHELL, "echo fail-$((40+2)); head -n1 >/dev/null; false\n");
+    // fixed sleep was too short under load). The marker has no line
+    // break (see a_command_that_ends_while_hidden_is_done_after_the_debounce).
+    sat.send_text(SHELL, "printf 'fail-%s ' 42; head -n1 >/dev/null; false\n");
     sat.expect_text(SHELL, "fail-42", WAIT);
     let second = hide_first(&sat);
     assert_eq!(sat.shell_activity(SHELL), "");
@@ -176,7 +180,7 @@ fn a_failed_command_in_a_hidden_shell_is_an_error() {
     assert_eq!(sat.shell_activity(SHELL), "");
     // A command that succeeds is done, not an error (an error would rank
     // above done and stay).
-    sat.send_text(SHELL, "echo pass-$((40+2)); head -n1 >/dev/null; true\n");
+    sat.send_text(SHELL, "printf 'pass-%s ' 42; head -n1 >/dev/null; true\n");
     sat.expect_text(SHELL, "pass-42", WAIT);
     sat.show_shell(second);
     sat.send_text(SHELL, "go\n");

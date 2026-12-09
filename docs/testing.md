@@ -576,6 +576,10 @@ rely on a fixed `sleep` outlasting the switch: opening a second shell
 took more than 3 s under load (M4). Let the command wait for a line that
 the test sends after the switch (`head -n1 >/dev/null`), as
 `activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` does.
+A marker that the test waits for before a switch must not end with a
+line break (`printf 'go-%s ' 42`, not `echo`): the terminal driver can
+hand over the text and its `\r\n` separately, and a line break that sat
+reads after the switch is output of the hidden shell (working).
 
 ## Review worktree
 

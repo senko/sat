@@ -3,6 +3,19 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: Activity tests: markers without a line break
+
+`activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` failed
+again in a full `just check` under load (with M4 feature 2a applied; it
+passed alone 3 times): right after the switch the hidden shell showed
+working. Likely cause: the test waited for `fail-42` from `echo`, but the
+terminal driver can pass the text and its `\r\n` to sat in two pieces;
+the line break arrived after the switch and counted as output of the
+hidden shell. The markers are now printed without a line break. The M3
+test `a_command_that_ends_while_hidden_is_done_after_the_debounce` had
+the same race and a `sleep 3` that had to outlast the switch; it now uses
+the same marker and `head -n1`. docs/testing.md records the rule.
+
 ## 2026-12-09: M4 feature 1, mouse encoding in sat-term
 
 ADR 0018. One implementer, a review, one fix round, a review of the fix.
