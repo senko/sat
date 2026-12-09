@@ -3,6 +3,39 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 exit test
+
+Measured on f0f5fb3 plus the gap tests (test-only), release, Xvfb, cairo;
+the owner's light work ran on the machine (load 3.0-3.4 on 20 cores, no
+build):
+
+- M1 throughput, 3 runs: `cat` of the 100 MB corpus 1.11-1.15 s (limit
+  3.0 s), longest gap 22-34 ms (limit 150 ms), Ctrl+C to the next output
+  0.5 ms.
+- M2 hidden flood, 3 runs: visible view longest gap 17.6-18.8 ms (limit
+  150 ms), 34-36 frames; hidden view 0 frames.
+- 1,000 random 1 MiB streams without a panic (46.9 s).
+- Activity GUI tests (17) and replay tests (3), 3 runs each: all pass.
+- Coverage map of the M3 works list (read-only review): items 1, 3 and 5
+  covered. Gaps at the GUI level, now tested in
+  `crates/sat/tests/activity.rs`: the 15 s progress timeout, a removed
+  progress report, a working record that ends with its program, the
+  Claude Code fixture replayed through the real PTY in a hidden shell
+  (needs you, then done while the program runs), a hidden shell that
+  exits with a timer pending, hostile OSC 7501 and OSC 9;4 streams in a
+  hidden shell, and window focus changes that send nothing to hidden
+  shells. No product bug found.
+- Review of the gap tests: five tests made stricter (a working record
+  shown only after the output window; done seen before checking that
+  the record is gone; a stale focus report cleared; 3 s parts in the
+  Claude Code replay; a done check that is armed for certain before the
+  shell exits).
+- Not tested (by design): "no desktop notifications" is the absence of
+  code; the look of the colours, Claude Code on the desktop and tool
+  permission prompts are owner checks.
+
+Next: the M3 maintenance pass.
+
 ## 2026-12-09: M3 feature 3, Claude Code recording
 
 Three implementer rounds (recorder; scrubber and replay; review fixes),

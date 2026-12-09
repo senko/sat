@@ -482,8 +482,22 @@ nothing and a switch from a working program shows working at once; focus
 reports (`CSI O` / `CSI I`) to a hidden shell that is switched away and
 back, and to the visible shell when the window loses the X focus
 (`Xtest::focus_other_window`, `Xtest::focus_window`: without a window
-manager the test sets the X input focus). Real time passes in four places:
-the 5 s output window, the 1 s debounce, and two 6 s waits that show that a
+manager the test sets the X input focus). More cases (M3 exit test): an OSC
+9;4;3 report without updates shows working at 6 s and ends by about 15 s
+with no new input (the timer is armed for the progress deadline); a
+removed report (9;4;0) ends with the output window, not after 15 s; a
+working record ends with its program (done, working does not return); the
+Claude Code fixture (`fixtures/pty/claude-code-trust.bin`, split at its OSC
+7501 reports into three parts that one `sh -c` job prints with 1 s pauses)
+shows needs-you, then not needs-you, then done while the program runs; a
+hidden shell that exits with an output window or a done check pending
+leaves no log warning and does not change another hidden shell; hostile
+streams (`osc7501-garbage`, `osc7501-ids`, `osc9-4-garbage`, `bell-flood`)
+`cat` in a hidden shell give a valid state and leave the others alone (the
+command ends with ESC `\` so that a stream that ends inside a string does
+not swallow the marker); window focus changes send no reports to hidden
+shells. Real time passes where a timeout must pass: the 5 s output window,
+the 1 s debounce, the 15 s progress timeout, and 6 s waits that show that a
 record or a progress report outlives the output window. A freshly started
 hidden shell shows working for 5 s (its prompt output): tests that need
 "no state" wait for it with `Sat::wait_activity(id, "")`.

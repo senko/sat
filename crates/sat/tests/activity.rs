@@ -4,8 +4,8 @@
 //! tested in `crates/sat-term`; these tests check the wiring with real
 //! shells: signals from programs, visibility, the focus reports and the
 //! timers. Real time passes only where a rule needs it (the 5 s output
-//! window, the 1 s debounce, a 6 s wait that shows that a record or a
-//! progress report outlives the output window).
+//! window, the 1 s debounce, the 15 s progress timeout, a 6 s wait that
+//! shows that a record or a progress report outlives the output window).
 
 mod support;
 
@@ -208,5 +208,230 @@ fn the_visible_shell_gets_reports_when_the_window_loses_the_focus() {
     sat.expect_text(SHELL, "^[[O", WAIT);
     sat.feed_output(SHELL, CLEAR.as_bytes());
     x.focus_window();
+    sat.expect_text(SHELL, "^[[I", WAIT);
+}
+
+/// The directory of the hostile PTY streams.
+fn hostile_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/pty")
+}
+
+/// Sleeps until `at` has passed since `since`.
+fn sleep_until(since: Instant, at: Duration) {
+    if let Some(rest) = at.checked_sub(since.elapsed()) {
+        std::thread::sleep(rest);
+    }
+}
+
+#[test]
+fn a_progress_report_without_updates_expires_after_fifteen_seconds() {
+    let sat = Sat::start_at_prompt("act-progress-expiry");
+    let _second = hide_first(&sat);
+    let since = Instant::now();
+    // One report, then silence; the program keeps running.
+    sat.send_text(SHELL, "printf '\\033]9;4;3\\007'; sleep 60\n");
+    sat.wait_activity(SHELL, "working");
+    sleep_until(since, Duration::from_secs(6));
+    assert_eq!(
+        sat.shell_activity(SHELL),
+        "working",
+        "after the output window"
+    );
+    sleep_until(since, Duration::from_secs(12));
+    assert_eq!(sat.shell_activity(SHELL), "working", "before the timeout");
+    // No new input: only the timer for the progress deadline can end it.
+    sat.wait_activity(SHELL, "");
+    let took = since.elapsed();
+    assert!(
+        took > Duration::from_secs(14) && took < Duration::from_secs(19),
+        "the report expired after {took:?}"
+    );
+}
+
+#[test]
+fn a_removed_progress_report_ends_with_the_output_window() {
+    let sat = Sat::start_at_prompt("act-progress-removed");
+    let _second = hide_first(&sat);
+    let since = Instant::now();
+    sat.send_text(
+        SHELL,
+        "printf '\\033]9;4;3\\007'; sleep 2; printf '\\033]9;4;0\\007'; sleep 60\n",
+    );
+    sat.wait_activity(SHELL, "working");
+    sat.wait_activity(SHELL, "");
+    let took = since.elapsed();
+    assert!(
+        took > Duration::from_secs(5) && took < Duration::from_secs(11),
+        "working ended after {took:?}, not with the output window or the removal"
+    );
+}
+
+#[test]
+fn a_working_record_ends_with_its_program() {
+    let sat = Sat::start_at_prompt("act-record-exit");
+    sat.start_emitter(SHELL);
+    sat.emit(SHELL, "\\e]7501;state=working\\a");
+    // Let the output window pass: only the record can show working now.
+    std::thread::sleep(Duration::from_secs(6));
+    let second = hide_first(&sat);
+    assert_eq!(sat.shell_activity(SHELL), "working");
+    sat.send_text(SHELL, "\x04");
+    sat.wait_activity(SHELL, "done");
+    // Done ranks above working and could hide a record that stayed. Seen
+    // once, done is gone; a stale working record would show again.
+    sat.show_shell(SHELL);
+    sat.show_shell(second);
+    sat.wait_activity(SHELL, "");
+}
+
+/// The offset of the first `needle` in `data` at or after `from`.
+fn find_from(data: &[u8], from: usize, needle: &[u8]) -> usize {
+    let rest = data.get(from..).unwrap_or_default();
+    match rest.windows(needle.len()).position(|w| w == needle) {
+        Some(p) => p + from,
+        None => panic!("{} not in the fixture", String::from_utf8_lossy(needle)),
+    }
+}
+
+#[test]
+fn a_claude_code_session_shows_needs_you_then_done() {
+    let sat = Sat::start_at_prompt("act-claude");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/pty/claude-code-trust.bin");
+    let data = std::fs::read(&fixture).expect("the Claude Code fixture");
+    let blocked = find_from(&data, 0, b"\x1b]7501;state=blocked");
+    let blocked_end = find_from(&data, blocked, b"\x07") + 1;
+    let done = find_from(&data, blocked_end, b"\x1b]7501;state=done");
+    let notify = find_from(&data, done, b"\x1b]777;");
+    let dir = sat.dir().to_path_buf();
+    for (name, range) in [
+        ("p1", 0..blocked_end),
+        ("p2", blocked_end..done),
+        ("p3", done..notify),
+    ] {
+        std::fs::write(dir.join(name), data.get(range).expect("a valid range"))
+            .expect("write a part");
+    }
+    let _second = hide_first(&sat);
+    // One foreground job (no job control in `sh -c`): the program runs
+    // throughout. Sat answers the fixture's queries into the PTY; the job
+    // never reads them. Working is not asserted: output alone gives it.
+    let d = dir.display();
+    sat.send_text(
+        SHELL,
+        &format!(
+            "sh -c 'cat \"{d}/p1\"; sleep 3; cat \"{d}/p2\"; sleep 3; cat \"{d}/p3\"; sleep 60'\n"
+        ),
+    );
+    sat.wait_activity(SHELL, "needs-you");
+    // Part 2 clears the record: no needs-you any more.
+    sat.wait_for(
+        "the activity after part 2",
+        |sat| sat.shell_activity(SHELL),
+        |now| now != "needs-you",
+    );
+    // Part 3 reports done while the program still runs.
+    sat.wait_activity(SHELL, "done");
+}
+
+#[test]
+fn a_hidden_shell_that_exits_with_a_timer_pending_leaves_the_others_alone() {
+    let sat = Sat::start_at_prompt("act-exit-timer");
+    let second = hide_first(&sat);
+    sat.start_emitter(second);
+    sat.emit(second, "\\e]7501;state=working\\a");
+    let third = sat.new_shell(1);
+    sat.expect_text(third, "$", WAIT);
+    let fourth = sat.new_shell(1);
+    sat.expect_text(fourth, "$", WAIT);
+    // Shells 1, 2 and 3 are hidden, shell 4 is shown. Shell 1 exits with
+    // its output window pending. Shell 3 runs a program that prints (seen
+    // running), then prints at its prompt (seen ended: the done check is
+    // armed) and exits 0.5 s later, before the 1 s debounce.
+    sat.send_text(SHELL, "echo bye-$((40+2)); exit\n");
+    sat.send_text(
+        third,
+        "sh -c 'echo started; sleep 1'; echo ended; read -t 0.5; exit\n",
+    );
+    support::wait_gone(&sat, SHELL);
+    support::wait_gone(&sat, third);
+    // Let the timers that were pending fire.
+    std::thread::sleep(Duration::from_secs(7));
+    assert_eq!(sat.shell_activity(second), "working");
+    sat.run_marked(fourth, "", "alive");
+    let log = sat.log();
+    for bad in ["panic", "CRITICAL"] {
+        assert!(!log.contains(bad), "the log has {bad:?}:\n{log}");
+    }
+}
+
+#[test]
+fn hostile_streams_in_a_hidden_shell_do_not_disturb_the_others() {
+    let sat = Sat::start_at_prompt("act-hostile");
+    let second = hide_first(&sat);
+    sat.start_emitter(second);
+    sat.emit(second, "\\e]7501;state=blocked\\a");
+    let third = sat.new_shell(1);
+    sat.expect_text(third, "$", WAIT);
+    sat.wait_activity(second, "needs-you");
+    // Shells 1 and 2 are hidden; shell 3 is shown. Per-shell state is
+    // separate, so this proves no panic, a valid state for the hostile
+    // shell, and that sat and the other shells keep working.
+    let valid = ["needs-you", "error", "done", "working", ""];
+    let files = [
+        "osc7501-garbage.bin",
+        "osc7501-ids.bin",
+        "osc9-4-garbage.bin",
+        "bell-flood.bin",
+    ];
+    for (n, file) in files.into_iter().enumerate() {
+        let path = hostile_dir().join(file);
+        sat.run_marked(
+            SHELL,
+            // A stream can end inside a string; ESC \ ends it, so that it
+            // does not swallow the marker.
+            &format!("cat {}; printf '\\033\\\\'", path.display()),
+            &format!("hostile{n}"),
+        );
+        let state = sat.shell_activity(SHELL);
+        assert!(valid.contains(&state.as_str()), "{file}: state {state:?}");
+        assert_eq!(sat.shell_activity(second), "needs-you", "{file}");
+        sat.run_marked(third, "", &format!("shown{n}"));
+    }
+    sat.show_shell(SHELL);
+    sat.run_marked(SHELL, "", "after");
+}
+
+#[test]
+fn window_focus_changes_send_no_reports_to_hidden_shells() {
+    let sat = Sat::start_cat("act-window-focus-hidden");
+    sat.feed_output(SHELL, b"\x1b[?1004h");
+    let second = sat.new_shell(1);
+    sat.send_text(
+        second,
+        "stty -icanon -echo -icrnl -isig; printf 'ready-%s' $((40+2)); exec cat -vT\n",
+    );
+    sat.expect_text(second, "ready-42", WAIT);
+    sat.feed_output(second, b"\x1b[?1004h");
+    assert_eq!(sat.visible_shell().0, second);
+    // Shell 1 got its focus-out report when it was hidden.
+    sat.expect_text(SHELL, "^[[O", WAIT);
+    let x = Xtest::connect(&sat);
+    x.focus_window();
+    sat.feed_output(SHELL, CLEAR.as_bytes());
+    sat.feed_output(second, CLEAR.as_bytes());
+    x.focus_other_window();
+    sat.expect_text(second, "^[[O", WAIT);
+    sat.feed_output(second, CLEAR.as_bytes());
+    x.focus_window();
+    sat.expect_text(second, "^[[I", WAIT);
+    std::thread::sleep(Duration::from_secs(1));
+    let hidden = sat.screen_text(SHELL);
+    assert!(
+        !hidden.contains("^[["),
+        "the hidden shell got a report:\n{hidden}"
+    );
+    // Control: shown, the shell gets its focus-in report.
+    sat.show_shell(SHELL);
     sat.expect_text(SHELL, "^[[I", WAIT);
 }
