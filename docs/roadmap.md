@@ -370,7 +370,7 @@ ground rules ("Decisions for M3").
 8. The M1 and M2 works lists still hold, including the throughput and
    hidden-flood limits.
 
-## M4: T4, mouse in full-screen programs (next)
+## M4: T4, mouse in full-screen programs (done, accepted by the owner 2026-12-09)
 
 The owner uses vim, less and htop in sat, and they work (2026-12-09): the
 alternate screen, cursor shapes, the keyboard and the wheel came with M1.

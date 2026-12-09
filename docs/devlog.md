@@ -3,6 +3,15 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 accepted
+
+- The owner did the M4 owner checks on the desktop in a second, separate
+  sat instance (the release build started with `--automation`, which
+  makes it `NON_UNIQUE`, and its own `XDG_STATE_HOME`, so that the
+  running sat and its saved state were not touched), and accepted M4.
+  T4 is done; M4 is closed.
+- Next: the owner chooses the next target.
+
 ## 2026-12-09: M4 maintenance pass
 
 Two read-only reviewers (sat-term and sat-core; sat), one implementer, a

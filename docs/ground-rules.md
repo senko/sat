@@ -187,3 +187,4 @@ repository. Read them before you start work. The product requirements
   - When the program in the foreground ends and the shell is back at its
     prompt, sat switches mouse reporting off.
 - The M4 works list is confirmed (docs/roadmap.md).
+- M4 is accepted (T4 done, 2026-12-09).
