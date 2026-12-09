@@ -173,3 +173,17 @@ repository. Read them before you start work. The product requirements
   owner adds one line to `~/.bashrc` (docs/config.md). Without the line, a
   failed command shows done.
 - M3 is accepted (T3 done, 2026-12-09).
+
+## Decisions for M4 (2026-12-09)
+
+- vim, less and htop already work in sat. T4 now covers only the part
+  that is missing: programs that ask for the mouse get it (targets.md).
+- After the survey ([m4-survey.md](m4-survey.md)), the owner chose:
+  - Claude Code gets the mouse like any other program. Shift gives sat's
+    own selection; Claude Code's `CLAUDE_CODE_DISABLE_MOUSE=1` gives the
+    old behaviour. No sat setting to ignore mouse requests.
+  - The click that brings the focus to the terminal only focuses; the
+    program does not get it.
+  - When the program in the foreground ends and the shell is back at its
+    prompt, sat switches mouse reporting off.
+- The M4 works list is confirmed (docs/roadmap.md).

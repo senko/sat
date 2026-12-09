@@ -370,6 +370,102 @@ ground rules ("Decisions for M3").
 8. The M1 and M2 works lists still hold, including the throughput and
    hidden-flood limits.
 
+## M4: T4, mouse in full-screen programs (next)
+
+The owner uses vim, less and htop in sat, and they work (2026-12-09): the
+alternate screen, cursor shapes, the keyboard and the wheel came with M1.
+The owner redefined T4 to the part that is missing: programs that ask for
+the mouse get it.
+
+### Survey (done, 2026-12-09)
+
+Record: [m4-survey.md](m4-survey.md); the owner's choices are in the
+ground rules ("Decisions for M4").
+
+- libghostty-vt has a mouse encoder with a safe Rust API: all tracking
+  modes and formats, motion deduplicated per cell, coordinates clamped.
+  sat supplies the position, the sizes, the modifiers and the button
+  state, and maps GDK's button numbers.
+- All seven terminals surveyed use Shift for their own selection while a
+  program has the mouse, report the wheel as press-only buttons 64-67,
+  and send motion only when the cell changes.
+- The owner's programs ask for modes 1000, 1002 or 1003 with SGR (1006).
+  Vim 9.1 picks SGR from the terminfo entry. The owner's Claude Code runs
+  in full-screen mode and asks for the mouse (1000, 1002, 1003, 1006).
+
+### Plan (ordered)
+
+1. Mouse encoding in `sat-term` (no GTK): one encoder per screen that
+   takes the modes from the terminal before each event, the grid size and
+   the cell size; a query whether a program has the mouse; a function
+   that switches mouse reporting off; `Session::send_mouse` writes each
+   report as one write, in order with other input, without scrolling to
+   the bottom. Tests with real bytes (a child that prints what it gets)
+   for each mode and format; hostile cases (mode floods, contradictory
+   modes) in the hostile-input set.
+2. Mouse routing in `sat` (hard): at each press, decide whether the
+   program or sat gets the button, and send the release and drags the
+   same way; motion for modes 1002 and 1003; the wheel and the touchpad;
+   Shift for sat's selection; the focus click; the middle click; the
+   pointer shape; mouse off when the shell is back at its prompt (the M3
+   foreground observation). Test harness: pointer events with modifiers
+   held, more buttons, cell coordinates. GUI tests for each works item;
+   one with vim (`-u NONE`, `mouse=a`).
+3. Exit test, maintenance pass.
+
+### Works list (confirmed by the owner, 2026-12-09)
+
+1. A program that asks for the mouse (modes 9, 1000, 1002, 1003; formats
+   X10, 1005, 1006, 1015, 1016) gets:
+   - press and release of the left, middle and right buttons;
+   - motion with a button held (1002, 1003) and without (1003), only
+     when the pointer enters another cell;
+   - the wheel and the touchpad as up, down, left and right steps,
+     press only: one step per wheel notch; for the touchpad, one step
+     per cell height of movement, the remainder kept for the next one;
+   - Shift, Alt and Ctrl as modifier bits.
+   Positions are clamped to the grid. A release is always reported, also
+   when the pointer is outside the terminal. A position beyond column
+   223 in the X10 format gives no report. The back and forward buttons
+   (8 to 11) are not reported. Each report is one write, in order with
+   the other input.
+2. Shift keeps sat's own mouse: Shift+drag selects text (double and
+   triple click: word and line), Shift+middle click pastes the primary
+   selection. sat decides at the press, and the drag and the release go
+   to the same side. Shift+wheel goes to the program, with the Shift bit.
+3. While a program has the mouse: a plain middle click goes to the
+   program and does not paste; the wheel does not scroll sat's scrollback
+   and sends no arrow keys; a press or wheel step that goes to the
+   program clears sat's selection. While the view is scrolled back, the
+   mouse is sat's (no reports for rows of the scrollback). When no
+   program asks for the mouse, everything works as before (selection,
+   middle-click paste, wheel scrollback, arrow keys in the alternate
+   screen).
+4. The click that gives the terminal the keyboard focus (from another
+   window or from the sidebar) only focuses; the program does not get it
+   (owner decision).
+5. The pointer is an arrow while a program has the mouse, and an I-beam
+   otherwise and while Shift is held.
+6. When the program in the foreground ends and the shell is back at its
+   prompt, sat switches mouse reporting off (owner decision). A crashed
+   program or a dropped SSH connection leaves no mouse codes at the
+   prompt.
+7. Claude Code in full-screen mode gets the mouse like any program (owner
+   decision): clicks, its own drag selection, the wheel scrolls its
+   transcript; Shift gives sat's selection. Claude Code's setting
+   `CLAUDE_CODE_DISABLE_MOUSE=1` gives today's behaviour. **Owner
+   check**.
+8. With the mouse: htop (click a column header to sort, click a
+   process), vim and neovim with the mouse on (click moves the cursor,
+   drag makes a visual selection, the wheel scrolls), less `--mouse`,
+   Midnight Commander and tmux with `mouse on`. Automated: a GUI test
+   with vim; the others are an **owner check**.
+9. Hostile input: a program that floods mode changes or sets
+   contradictory modes causes no panic and no stuck pointer, and does not
+   affect other shells; the hostile-input set passes.
+10. The M1 to M3 works lists still hold, including the throughput and
+    hidden-flood limits.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others
@@ -390,7 +486,12 @@ ground rules ("Decisions for M3").
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys
   with Num lock off (KP_Insert and similar).
-- T4 (full-screen programs): mouse reporting, cursor shapes.
+- Mouse (after M4): pointer shapes that programs ask for (OSC 22,
+  libghostty-vt has a getter); the number of wheel steps per notch as a
+  config key; Ctrl+wheel when a program has the mouse (it goes to the
+  program; decide before a Ctrl+scroll zoom); switching off other modes
+  that a crashed program leaves on (kitty keyboard, bracketed paste,
+  alternate screen) when the shell is back at its prompt.
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
 - State file: two sat instances write the same `state.json.tmp` (fixed

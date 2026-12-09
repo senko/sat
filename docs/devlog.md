@@ -3,6 +3,23 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 survey, plan and works list
+
+- The owner redefined T4: vim, less and htop already work; T4 is now
+  "mouse in full-screen programs" (targets.md).
+- Two read-only research agents (libghostty-vt and sat's code; other
+  terminals and the programs). Record: [m4-survey.md](m4-survey.md).
+  libghostty-vt's mouse encoder covers all modes and formats; the seven
+  terminals agree on Shift for their own selection and on press-only
+  wheel steps; the owner's programs use SGR with modes 1000-1003.
+- The M3 recording shows that the owner's Claude Code runs in full-screen
+  mode and asks for the mouse, so M4 changes how the mouse works in
+  Claude Code. The owner chose: Claude Code like any program; the
+  focusing click only focuses; mouse off when the shell is back at its
+  prompt (ground rules, "Decisions for M4").
+- Plan and works list in the roadmap; the owner confirmed the works list.
+- Next: feature 1, mouse encoding in `sat-term`.
+
 ## 2026-12-09: M3 accepted
 
 - The owner did the owner checks on the desktop after the fixes below:
