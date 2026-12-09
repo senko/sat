@@ -117,6 +117,15 @@ without a display (ground rules, requirement 14).
   ([ADR 0010](adr/0010-keyboard-input.md)). In the legacy encoding,
   Ctrl+[, Ctrl+i and Ctrl+m send C0 bytes, not the encoder's CSI u
   (ADR 0010 addendum).
+- `mouse`: `MouseEvent`, `MouseButton`, `MouseAction`. One libghostty-vt
+  mouse encoder per `Screen` (motion deduplicated per cell, size = the
+  grid). `Screen::encode_mouse` encodes an event with the terminal's
+  current tracking mode and format; `Screen::mouse_tracking` tells whether
+  a program has the mouse; `Screen::disable_mouse_reporting` switches
+  modes 9, 1000, 1002, 1003 and the formats off; `Session::send_mouse`
+  writes a report as one write, without scrolling and without clearing the
+  selection ([ADR 0018](adr/0018-mouse-reporting.md)). The GUI routing
+  (which side gets a button) is a separate feature.
 - I/O and threads ([ADR 0007](adr/0007-pty-sessions.md)): libghostty-vt
   handles are not `Send`, so each terminal lives on the GTK main thread.
   `sat-term` exposes the PTY descriptor and a bounded read; the `sat`

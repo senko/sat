@@ -462,6 +462,20 @@ impl Session {
         }
     }
 
+    /// Encodes a mouse event with the terminal's current modes
+    /// ([`Screen::encode_mouse`]) and queues the report for the child as one
+    /// write, in order with the other input. Unlike
+    /// [`Session::write_input`] it neither scrolls the viewport to the
+    /// bottom nor clears the selection (the caller decides that). Writes
+    /// nothing when the encoding is empty.
+    pub fn send_mouse(&mut self, event: &crate::MouseEvent) -> Result<(), Error> {
+        let bytes = self.screen.encode_mouse(event)?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        self.queue_and_flush(&bytes)
+    }
+
     /// Pastes `text`: encodes it for the program's modes
     /// ([`Screen::encode_paste`]: bracketed paste when the program asked,
     /// unsafe bytes replaced) and queues it behind earlier input. The

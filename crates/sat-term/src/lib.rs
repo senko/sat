@@ -14,6 +14,7 @@ pub mod activity;
 pub mod env;
 pub mod frame;
 pub mod input;
+pub mod mouse;
 pub mod screen;
 pub mod selection;
 pub mod session;
@@ -24,6 +25,7 @@ mod testutil;
 
 pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
+pub use mouse::{MouseAction, MouseButton, MouseEvent};
 pub use screen::{
     ClipboardTarget, DEFAULT_SCROLLBACK_LINES, Event, MAX_CLIPBOARD_BYTES, MAX_PASTE_BYTES,
     Progress, PromptMark, Screen, ScreenOptions, ScrollPosition, StatusKind, StatusState,

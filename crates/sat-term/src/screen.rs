@@ -45,7 +45,7 @@ use libghostty_vt::{
     point::{Coordinate, Point},
     report::SizeReportSize,
     selection::{Selection, gesture::Gesture},
-    terminal::ScrollViewport,
+    terminal::{Boundary, ScrollViewport},
 };
 
 use crate::{
@@ -518,6 +518,11 @@ pub struct Screen {
     pub(crate) terminal: Terminal<'static>,
     /// The key encoder; its options follow the terminal's modes.
     encoder: libghostty_vt::key::Encoder<'static>,
+    /// The mouse encoder (ADR 0018); it keeps the cell of the last event.
+    mouse: crate::mouse::MouseEncoder,
+    /// A mouse reset waits for the parser to reach the ground state
+    /// ([`Screen::disable_mouse_reporting`]).
+    mouse_reset_pending: bool,
     /// The render state that [`Screen::read_frame`] reads.
     reader: Reader,
     /// The state of the selection gesture (clicks, drags).
@@ -587,6 +592,8 @@ impl Screen {
         Ok(Self {
             terminal,
             encoder: libghostty_vt::key::Encoder::new()?,
+            mouse: crate::mouse::MouseEncoder::new()?,
+            mouse_reset_pending: false,
             reader: Reader::new()?,
             gesture: Gesture::new()?,
             selection_digest: None,
@@ -597,11 +604,56 @@ impl Screen {
     ///
     /// A selection whose cells the output wrote to is cleared
     /// ([`Screen::selection_touched_by_output`]).
+    ///
+    /// The engine forgets the remembered mouse cell when the mode, the
+    /// format or the size changes. When the output turns mouse reporting on
+    /// or off, this also forgets it, which covers a switch off and on with
+    /// no mouse event in between.
+    ///
+    /// A pending mouse reset ([`Screen::disable_mouse_reporting`]) is
+    /// applied at the first ground point of `bytes`, before the rest.
     pub fn feed(&mut self, bytes: &[u8]) {
-        self.terminal.vt_write(bytes);
+        let had_mouse = self.mouse_tracking();
+        if self.mouse_reset_pending {
+            self.feed_with_pending_reset(bytes);
+        } else {
+            self.terminal.vt_write(bytes);
+        }
+        if had_mouse != self.mouse_tracking() {
+            // Reporting went on or off (or a reset): the first motion
+            // after a change is reported, also in the remembered cell.
+            self.mouse.forget_cell();
+        }
         if self.selection_touched_by_output() {
             self.clear_selection();
         }
+    }
+
+    /// Feeds `bytes` up to the first point where the parser is in the ground
+    /// state, applies the pending mouse reset there, and feeds the rest.
+    fn feed_with_pending_reset(&mut self, bytes: &[u8]) {
+        let consumed = match self.terminal.vt_write_until(bytes, Boundary::GROUND) {
+            Ok(Some(stop)) => stop.consumed.min(bytes.len()),
+            // The whole chunk ended inside a sequence: still pending.
+            Ok(None) => return,
+            Err(e) => {
+                // Cannot happen with a valid boundary; do not lose output.
+                log::warn!("vt_write_until failed: {e}");
+                self.terminal.vt_write(bytes);
+                self.mouse_reset_pending = false;
+                return;
+            }
+        };
+        self.write_mouse_reset();
+        self.terminal.vt_write(bytes.get(consumed..).unwrap_or(&[]));
+    }
+
+    /// Writes the mouse reset sequence. The parser must be at ground.
+    fn write_mouse_reset(&mut self) {
+        self.mouse_reset_pending = false;
+        self.terminal
+            .vt_write(b"\x1b[?9;1000;1002;1003;1005;1006;1015;1016l");
+        self.mouse.forget_cell();
     }
 
     /// Moves the engine's dirty flags to the render state (which keeps them
@@ -762,6 +814,67 @@ impl Screen {
             .kitty_keyboard_flags()
             .unwrap_or(libghostty_vt::key::KittyKeyFlags::ALL);
         crate::input::encode(&mut self.encoder, kitty_flags, event)
+    }
+
+    /// Tells whether a program has the mouse: one of the tracking modes 9,
+    /// 1000, 1002 or 1003 is on. The GUI sends the mouse to the program only
+    /// then (ADR 0018).
+    ///
+    /// The answer is the OR of the four mode bits. The encoder uses the
+    /// mode that the program set last, and a reset of any of the four
+    /// switches it off. They differ only when a program sets one mode, sets
+    /// a second, and resets the second while it wants the first (for
+    /// example 1000, 1003, then `?1003l`): this returns true and
+    /// [`Screen::encode_mouse`] returns nothing. Programs reset what they
+    /// set, and xterm and Ghostty behave the same.
+    pub fn mouse_tracking(&self) -> bool {
+        !self.mouse_reset_pending && self.terminal.is_mouse_tracking().unwrap_or(false)
+    }
+
+    /// Encodes a mouse event for the program, with the tracking mode and
+    /// the format taken from the terminal's current modes. `event`'s
+    /// position is in device pixels from the top-left corner of the grid.
+    /// The result is empty when the program gets nothing (see
+    /// [`MouseEvent`](crate::MouseEvent), and: no mode is on, the cell size
+    /// is unknown, motion stays in the same cell, the X10 format cannot
+    /// say a column or row beyond 223, a press outside the grid in mode
+    /// 1000).
+    pub fn encode_mouse(&mut self, event: &crate::MouseEvent) -> Result<Vec<u8>, Error> {
+        if self.mouse_reset_pending {
+            return Ok(Vec::new());
+        }
+        let cell_px = self.cell_px();
+        let (cols, rows) = (self.cols(), self.rows());
+        self.mouse
+            .encode(&self.terminal, cell_px, cols, rows, event)
+    }
+
+    /// Switches mouse reporting off: the tracking modes 9, 1000, 1002 and
+    /// 1003 and the formats 1005, 1006, 1015 and 1016. The GUI calls it
+    /// when the foreground program has ended and the shell is back at its
+    /// prompt, because a program that crashed leaves the modes on.
+    ///
+    /// The engine's setter for a mode changes only the mode bit, not the
+    /// tracking mode and the format that the encoder reads, so this feeds
+    /// the sequence `CSI ? 9;1000;1002;1003;1005;1006;1015;1016 l` to the
+    /// parser. It writes the sequence only when the parser is in the ground
+    /// state (`Terminal::is_vt_ground`): the last read can end inside a
+    /// sequence or a UTF-8 character, and an out-of-band sequence there
+    /// would corrupt the output. Otherwise the reset is pending: the next
+    /// [`Screen::feed`] applies it at its first ground point, before any
+    /// later enable sequence. While it is pending, `mouse_tracking()` is
+    /// false and `encode_mouse` returns nothing. The remembered cell is
+    /// forgotten.
+    pub fn disable_mouse_reporting(&mut self) {
+        self.mouse.forget_cell();
+        if self.mouse_reset_pending {
+            return;
+        }
+        if self.terminal.is_vt_ground().unwrap_or(false) {
+            self.write_mouse_reset();
+        } else {
+            self.mouse_reset_pending = true;
+        }
     }
 
     /// The focus report for gained or lost focus (`CSI I`, `CSI O`), or

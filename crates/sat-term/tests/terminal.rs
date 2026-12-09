@@ -15,7 +15,7 @@ mod common;
 use std::time::Duration;
 
 use common::fixtures;
-use sat_term::{Frame, Pointer, Screen};
+use sat_term::{Frame, Mods, MouseAction, MouseButton, MouseEvent, Pointer, Screen};
 
 fn replay(name: &str, cols: u16, rows: u16) -> Screen {
     let bytes = std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture");
@@ -50,6 +50,60 @@ fn replay_ls_color_keeps_the_text_at_another_size() {
     assert!(text.contains("/nonexistent"));
 }
 
+/// Encodes mouse events of every kind at positions inside, outside,
+/// negative and not finite. Nothing may panic, and a report is short.
+fn encode_mouse_everywhere(screen: &mut Screen, what: &str) {
+    let coords = [
+        -1.0e9,
+        -50.0,
+        -0.5,
+        0.0,
+        5.0,
+        79.9,
+        80.0,
+        799.0,
+        800.0,
+        801.0,
+        1.0e9,
+        f32::NAN,
+        f32::INFINITY,
+    ];
+    let buttons = [
+        None,
+        Some(MouseButton::Left),
+        Some(MouseButton::Middle),
+        Some(MouseButton::Right),
+        Some(MouseButton::WheelUp),
+        Some(MouseButton::WheelRight),
+    ];
+    for action in [
+        MouseAction::Press,
+        MouseAction::Release,
+        MouseAction::Motion,
+    ] {
+        for button in buttons {
+            for &x in &coords {
+                for &y in &coords {
+                    for any_button_pressed in [false, true] {
+                        let event = MouseEvent {
+                            action,
+                            button,
+                            mods: Mods::all(),
+                            x,
+                            y,
+                            any_button_pressed,
+                        };
+                        let bytes = screen
+                            .encode_mouse(&event)
+                            .unwrap_or_else(|e| panic!("{what}: encode_mouse: {e}"));
+                        assert!(bytes.len() < 64, "{what}: {} bytes", bytes.len());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Feeds `bytes` in one piece and in small chunks, then exercises the
 /// screen: nothing panics, text and events can be read.
 fn feed_and_check(bytes: &[u8], what: &str) {
@@ -71,6 +125,10 @@ fn feed_and_check(bytes: &[u8], what: &str) {
         screen
             .plain_text()
             .unwrap_or_else(|e| panic!("{what}: plain_text: {e}"));
+        screen.resize(80, 24, 10, 20).expect("resize");
+        encode_mouse_everywhere(&mut screen, what);
+        screen.disable_mouse_reporting();
+        assert!(!screen.mouse_tracking(), "{what}");
         screen.resize(13, 5, 9, 18).expect("resize");
         screen.feed(bytes.get(..bytes.len().min(4096)).unwrap_or(&[]));
         screen.resize(120, 40, 0, 0).expect("resize");
@@ -106,6 +164,63 @@ fn feed_and_check(bytes: &[u8], what: &str) {
             .expect(what);
         let _ = screen.take_events();
         let _ = screen.take_replies();
+    }
+}
+
+#[test]
+fn mouse_mode_streams_leave_a_working_encoder() {
+    let bytes = std::fs::read(fixtures().join("hostile/pty/mouse-modes.bin")).expect("read");
+    for chunk in [bytes.len(), 4093, 7, 1] {
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        for (i, piece) in bytes.chunks(chunk).enumerate() {
+            screen.feed(piece);
+            // Encode in the middle of the stream, at a few places.
+            if i % 997 == 0 {
+                encode_mouse_everywhere(&mut screen, "mouse-modes (chunk)");
+            }
+        }
+        encode_mouse_everywhere(&mut screen, "mouse-modes");
+        // The stream ends with modes on; the switch off clears them all.
+        assert!(screen.mouse_tracking());
+        screen.disable_mouse_reporting();
+        assert!(!screen.mouse_tracking());
+        let press = MouseEvent {
+            action: MouseAction::Press,
+            button: Some(MouseButton::Left),
+            mods: Mods::empty(),
+            x: 5.0,
+            y: 5.0,
+            any_button_pressed: true,
+        };
+        let report = screen.encode_mouse(&press).expect("encode");
+        assert!(report.is_empty(), "{report:?}");
+        // A full reset clears them too.
+        screen.feed(b"\x1b[?1003h\x1b[?1006h");
+        assert!(screen.mouse_tracking());
+        screen.feed(b"\x1bc");
+        assert!(!screen.mouse_tracking());
+    }
+}
+
+/// The mouse reset at every split point of a stream: it never panics and
+/// is applied before the next enable sequence.
+#[test]
+fn mouse_reset_at_every_split_point() {
+    let bytes = std::fs::read(fixtures().join("hostile/pty/mouse-modes.bin")).expect("read");
+    let head = bytes.get(..bytes.len().min(600)).unwrap_or(&[]);
+    for split in 0..=head.len() {
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        screen.feed(head.get(..split).unwrap_or(&[]));
+        screen.disable_mouse_reporting();
+        assert!(!screen.mouse_tracking(), "split {split}");
+        screen.feed(head.get(split..).unwrap_or(&[]));
+        encode_mouse_everywhere(&mut screen, "mouse reset split");
+        // Whatever state the stream left, a new enable after a finished
+        // sequence is honoured.
+        screen.feed(b"\x1b\\\x18\x1b[?1000h");
+        assert!(screen.mouse_tracking(), "split {split}");
     }
 }
 

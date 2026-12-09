@@ -3,6 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 feature 1, mouse encoding in sat-term
+
+ADR 0018. One implementer, a review, one fix round, a review of the fix.
+
+- `sat_term::mouse`: `MouseAction`, `MouseButton` (left, middle, right,
+  four wheel directions; no buttons 8 to 11, works item 1) and
+  `MouseEvent` (pixel position relative to the grid, modifiers, whether a
+  button is held).
+- `Screen` has one libghostty-vt mouse encoder. `encode_mouse` takes the
+  mode and the format from the terminal before each event; the encoder
+  drops motion within a cell, clamps positions and always reports a
+  release. `mouse_tracking()` says whether a program has the mouse.
+  `Session::send_mouse` writes each report as one write, in order with
+  other input, without scrolling the view or clearing the selection.
+- `disable_mouse_reporting` (for works item 6) resets the mouse modes and
+  formats. The engine's mode setter does not update the encoder's
+  tracking state, so the function feeds a reset sequence to the parser.
+  The first version wrote a CAN byte first; the review measured that this
+  turned a sequence or UTF-8 character split across two reads into
+  visible text. Now the reset goes in only when the parser is between
+  sequences (`is_vt_ground`); otherwise it waits for the first such point
+  in the next output, before any later bytes. While it waits, no program
+  has the mouse.
+- Tests: exact bytes for modes 9, 1000, 1002, 1003 in every format; the
+  deferred reset at split UTF-8, split escape sequences and strings; a
+  session test with a real child (key, report, key arrive in order); the
+  hostile set has `mouse-modes.bin`, an encode pass over every hostile
+  file and a reset at every split point.
+
 ## 2026-12-09: Exit code test without a fixed sleep
 
 `activity.rs` `a_failed_command_in_a_hidden_shell_is_an_error` failed in

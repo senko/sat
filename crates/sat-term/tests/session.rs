@@ -602,3 +602,68 @@ fn program_status_support_query_is_answered_through_the_pty() {
     assert!(second.starts_with("SECOND<ESC[?"), "{second}");
     shell.finish();
 }
+
+fn left_press(x: f32, y: f32) -> sat_term::MouseEvent {
+    sat_term::MouseEvent {
+        action: sat_term::MouseAction::Press,
+        button: Some(sat_term::MouseButton::Left),
+        mods: sat_term::Mods::empty(),
+        x,
+        y,
+        any_button_pressed: true,
+    }
+}
+
+#[test]
+fn a_mouse_report_arrives_whole_and_in_order_with_keys() {
+    let mut shell = Shell::start_with("mouse-order", |o| o.cell_px = (10, 20));
+    shell.send(
+        "stty -icanon -echo -icrnl; printf '\\033[?1000h\\033[?1006h'; echo ready-$((40+2)); cat -vT\n",
+    );
+    shell.wait_until("cat", |s| s.has_line("ready-42"));
+    shell.session.write_input(b"a").expect("key");
+    // Cell column 6, row 4 (1-based).
+    shell
+        .session
+        .send_mouse(&left_press(55.0, 70.0))
+        .expect("mouse");
+    shell.session.write_input(b"b").expect("key");
+    shell.wait_until("the three inputs", |s| s.text().contains("a^[[<0;6;4Mb"));
+    shell.send("\x03");
+    shell.wait_until("the prompt", |s| s.text().trim_end().ends_with('$'));
+    shell.send("true\n");
+    shell.finish();
+}
+
+#[test]
+fn a_mouse_report_does_not_scroll_or_clear_the_selection() {
+    let mut session = session_with_selection();
+    for n in 1..=50 {
+        session.feed(format!("line {n}\r\n").as_bytes());
+    }
+    session.feed(b"\x1b[?1000h\x1b[?1006h");
+    let at = |x: f64| sat_term::Pointer { x, y: 10.0 };
+    let screen = session.screen_mut();
+    screen.scroll_rows(-10);
+    screen
+        .selection_press(at(5.0), Duration::from_secs(5))
+        .expect("press");
+    screen.selection_drag(at(78.0)).expect("drag");
+    screen.selection_release(at(78.0)).expect("release");
+    assert!(screen.has_selection());
+    session.send_mouse(&left_press(55.0, 70.0)).expect("mouse");
+    let screen = session.screen();
+    assert!(screen.has_selection());
+    assert!(!screen.scroll_position().expect("position").at_bottom());
+}
+
+#[test]
+fn an_empty_mouse_report_writes_nothing() {
+    // No mode on: nothing is queued, so nothing waits for the PTY.
+    let mut session = session_with_selection();
+    session
+        .send_mouse(&left_press(5.0, 5.0))
+        .expect("mouse report");
+    assert!(!session.wants_write());
+    assert!(selected(&session));
+}

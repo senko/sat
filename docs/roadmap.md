@@ -395,7 +395,7 @@ ground rules ("Decisions for M4").
 
 ### Plan (ordered)
 
-1. Mouse encoding in `sat-term` (no GTK): one encoder per screen that
+1. (done) Mouse encoding in `sat-term` (no GTK): one encoder per screen that
    takes the modes from the terminal before each event, the grid size and
    the cell size; a query whether a program has the mouse; a function
    that switches mouse reporting off; `Session::send_mouse` writes each
@@ -492,6 +492,10 @@ ground rules ("Decisions for M4").
   program; decide before a Ctrl+scroll zoom); switching off other modes
   that a crashed program leaves on (kitty keyboard, bracketed paste,
   alternate screen) when the shell is back at its prompt.
+- Mouse: libghostty-vt 1.0.2 has no getter for the effective tracking
+  mode. `Screen::mouse_tracking()` ORs the mode bits, so after 1000,
+  1003, `?1003l` it says yes while the encoder sends nothing (a click is
+  lost; ADR 0018). Real programs do not do this.
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
 - State file: two sat instances write the same `state.json.tmp` (fixed

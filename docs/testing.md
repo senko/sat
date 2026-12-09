@@ -138,7 +138,11 @@ holds malformed inputs; each feature that reads such input adds cases.
 - `fixtures/hostile/pty/*.bin` (see its README):
   `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
   whole and in small chunks, then checks frames, text, events, a resize,
-  clicks and a drag with `selected_text`, and paste encoding.
+  clicks and a drag with `selected_text`, and paste encoding; mouse events
+  of every kind at positions inside, outside, negative and not finite
+  (`encode_mouse`), and the switch off of mouse reporting
+  (`mouse-modes.bin` also has its own test with encodes in the middle of
+  the stream).
   `crates/sat-term/tests/activity.rs` feeds each file through a `Screen`
   into an `Activity` (fake clock) and checks that the record count stays
   at or under 256.
