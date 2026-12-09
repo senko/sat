@@ -1,6 +1,7 @@
-//! Mouse reports to programs that ask for the mouse (M4 works items 1, 2,
-//! 3 and 9; ADR 0018, addendum "GUI"), with real pointer and key events
-//! (`support::xtest`), so that GTK's own event handling runs.
+//! Mouse reports to programs that ask for the mouse (M4 works items 1 to 6
+//! and 9; ADR 0018, addenda "GUI" and "GUI (M4 feature 2b)"), with real
+//! pointer and key events (`support::xtest`), so that GTK's own event
+//! handling runs.
 //!
 //! The program is `cat -vT` (`Sat::exec_cat`) after a `printf` that turns
 //! on the mouse modes; it prints each byte that it gets in a readable form
@@ -13,8 +14,9 @@ mod support;
 
 use std::fmt::Write as _;
 
+use gtk::glib::prelude::*;
 use support::{
-    CLEAR, Cells, SHELL, Sat, WAIT, fixtures,
+    CLEAR, Cells, SHELL, Sat, WAIT, fixtures, remote,
     xtest::{self, Xtest, keysym},
 };
 
@@ -618,4 +620,232 @@ fn a_reported_press_after_a_shift_selection_clears_it() {
     let got = reports(&sat, || click(&x, xtest::LEFT));
     assert_eq!(got, [sgr(0, 9, 3, 'M'), sgr(0, 9, 3, 'm')].concat());
     assert_eq!(sat.selection_text(SHELL), "");
+}
+
+/// Clicks a project row of the sidebar, which takes the keyboard focus
+/// from the terminal view.
+fn focus_sidebar(sat: &Sat, x: &Xtest<'_>) {
+    x.click(sat.widget_bounds("project-1").at(0.33, 0.5));
+    sat.wait_for("the focus on project 1", Sat::focused_widget, |f| {
+        f == "project-1"
+    });
+}
+
+#[test]
+fn a_focus_click_from_the_sidebar_only_focuses() {
+    let sat = start("m-focus-sidebar", "1002;1006");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    sat.set_clipboard_text("primary", "pasted");
+    show_text(&sat);
+    // A drag: not reported, and no selection.
+    focus_sidebar(&sat, &x);
+    drag_over_hello(&x, &cells, &[]);
+    assert_eq!(sat.visible_shell(), (SHELL, true));
+    assert_eq!(sat.selection_text(SHELL), "");
+    // The middle and the right button: not reported, no paste.
+    for button in [xtest::MIDDLE, xtest::RIGHT] {
+        focus_sidebar(&sat, &x);
+        x.move_to(cells.center(8, 2));
+        click(&x, button);
+        assert_eq!(sat.visible_shell(), (SHELL, true));
+    }
+    // The next click is reported, and nothing came before it.
+    x.move_to(cells.center(4, 2));
+    click(&x, xtest::LEFT);
+    assert_eq!(
+        printed(&sat),
+        [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat()
+    );
+}
+
+#[test]
+fn a_focus_click_from_another_window_only_focuses() {
+    let sat = start("m-focus-window", "1002;1006");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    sat.set_clipboard_text("primary", "pasted");
+    show_text(&sat);
+    // The window manager activates the window, then passes the press on
+    // (mutter on X11): the view has the focus at the press.
+    x.focus_other_window();
+    x.move_to(cells.point(3.0, 5.0, 0.25, 0.5));
+    x.activate_with_press(xtest::LEFT);
+    x.move_to(cells.point(7.0, 5.0, 0.75, 0.5));
+    x.release(xtest::LEFT);
+    assert_eq!(sat.visible_shell(), (SHELL, true));
+    assert_eq!(sat.selection_text(SHELL), "");
+    // The next click, without a motion before it, is reported.
+    let got = reports(&sat, || click(&x, xtest::LEFT));
+    assert_eq!(got, [sgr(0, 8, 6, 'M'), sgr(0, 8, 6, 'm')].concat());
+
+    // The press reaches the inactive window, and the window manager
+    // activates the window after it.
+    x.focus_other_window();
+    x.move_to(cells.center(8, 2));
+    clear(&sat);
+    for button in [xtest::MIDDLE, xtest::RIGHT] {
+        x.press(button);
+        x.focus_window();
+        x.release(button);
+        x.focus_other_window();
+    }
+    x.focus_window();
+    // The user moves on and clicks: reported, and nothing came before.
+    x.move_to(cells.center(4, 2));
+    click(&x, xtest::LEFT);
+    assert_eq!(
+        printed(&sat),
+        [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat()
+    );
+}
+
+#[test]
+fn a_focus_click_without_a_program_that_has_the_mouse_selects() {
+    let sat = start("m-focus-select", "1002;1006");
+    sat.feed_output(SHELL, b"\x1b[?1002l");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    show_text(&sat);
+    focus_sidebar(&sat, &x);
+    drag_over_hello(&x, &cells, &[]);
+    assert_eq!(sat.visible_shell(), (SHELL, true));
+    assert_eq!(sat.selection_text(SHELL), "hello");
+}
+
+/// The pointer shapes (CSS cursor names): the arrow and the I-beam.
+const ARROW: &str = "default";
+const IBEAM: &str = "text";
+
+/// Waits until the pointer shape over the view of shell 1 is `want`.
+fn expect_shape(sat: &Sat, want: &str) {
+    sat.wait_for(
+        "the pointer shape",
+        |sat| sat.pointer_shape(SHELL),
+        |shape| shape == want,
+    );
+}
+
+#[test]
+fn the_pointer_is_an_arrow_while_the_program_has_the_mouse() {
+    let sat = Sat::start_cat("m-shape");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    assert_eq!(sat.pointer_shape(SHELL), IBEAM);
+    // The program switches tracking on and off.
+    sat.feed_output(SHELL, b"\x1b[?1000h");
+    expect_shape(&sat, ARROW);
+    sat.feed_output(SHELL, b"\x1b[?1000l");
+    expect_shape(&sat, IBEAM);
+    sat.feed_output(SHELL, b"\x1b[?1003h\x1b[?1006h");
+    expect_shape(&sat, ARROW);
+    // Shift down and up, from the key controller.
+    x.move_to(cells.center(4, 2));
+    x.key_down(keysym::SHIFT_L);
+    expect_shape(&sat, IBEAM);
+    x.key_up(keysym::SHIFT_L);
+    expect_shape(&sat, ARROW);
+    // A motion with Shift held.
+    x.with_keys(&[keysym::SHIFT_L], || {
+        x.move_to(cells.center(6, 2));
+        assert_eq!(sat.pointer_shape(SHELL), IBEAM);
+    });
+    expect_shape(&sat, ARROW);
+    // Scrolled back, the mouse is sat's; at the bottom, the program's.
+    fill_scrollback(&sat);
+    sat.send_keys(SHELL, &["<Shift>Page_Up"]);
+    expect_shape(&sat, IBEAM);
+    sat.send_keys(SHELL, &["<Shift>Page_Down"]);
+    expect_shape(&sat, ARROW);
+    // A full reset switches tracking off.
+    sat.feed_output(SHELL, b"\x1bc");
+    expect_shape(&sat, IBEAM);
+    // Bad arguments are an error.
+    for (params, want) in [
+        ((99u64,).to_variant(), "net.senko.Sat.Error.UnknownShell"),
+        ((u64::MAX,).to_variant(), "net.senko.Sat.Error.UnknownShell"),
+        (
+            ("one",).to_variant(),
+            "org.freedesktop.DBus.Error.InvalidArgs",
+        ),
+    ] {
+        let err = sat
+            .call("PointerShape", Some(&params), WAIT)
+            .expect_err("bad arguments");
+        assert_eq!(remote(&err), want, "{err}");
+    }
+}
+
+/// Runs `command` in shell 1 (an empty one runs nothing) and waits for
+/// the marker that `printf 'TAG-%s ' 42` prints after it (no line break
+/// after the marker).
+fn run_then_mark(sat: &Sat, command: &str, tag: &str) {
+    let mark = format!("printf '{tag}-%s ' $((40+2))");
+    let line = if command.is_empty() {
+        format!("{mark}\n")
+    } else {
+        format!("{command}; {mark}\n")
+    };
+    sat.send_text(SHELL, &line);
+    sat.expect_text(SHELL, &format!("{tag}-42"), WAIT);
+}
+
+/// Clicks at the prompt after the marker `TAG-42` and types `|`. Returns
+/// the text after the marker: the prompt and `|`, with nothing between
+/// them when the click was not reported.
+fn click_at_prompt(sat: &Sat, x: &Xtest<'_>, tag: &str) -> String {
+    x.move_to(sat.cells(SHELL).center(10, 1));
+    click(x, xtest::LEFT);
+    sat.send_text(SHELL, "|");
+    sat.expect_text(SHELL, "|", WAIT);
+    let text = sat.screen_text(SHELL);
+    let marker = format!("{tag}-42 ");
+    text.rsplit(&marker).next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_mouse_goes_off_when_the_program_ends() {
+    let sat = Sat::start_at_prompt("m-switch-off");
+    let x = Xtest::connect(&sat);
+    // A program turns tracking on and ends without turning it off. It
+    // waits for a line, so that sat sees it run.
+    sat.send_text(
+        SHELL,
+        "sh -c \"printf '\\033[?1000h\\033[?1006h'; printf 'started-%s ' 42; read line\"; \
+         printf 'ended-%s ' $((40+2))\n",
+    );
+    sat.expect_text(SHELL, "started-42", WAIT);
+    expect_shape(&sat, ARROW);
+    sat.send_text(SHELL, "\n");
+    sat.expect_text(SHELL, "ended-42", WAIT);
+    expect_shape(&sat, IBEAM);
+    let after = click_at_prompt(&sat, &x, "ended");
+    assert!(after.trim_end().ends_with("$ |"), "{after:?}");
+}
+
+#[test]
+fn a_program_that_keeps_running_keeps_the_mouse() {
+    let sat = Sat::start_at_prompt("m-keeps");
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    // A foreground program: `sh` in its own process group, then `cat`.
+    sat.send_text(
+        SHELL,
+        "sh -c \"stty -icanon -echo -icrnl; printf '\\033[?1000;1006h'; \
+         printf 'cat-%s' 42; exec cat -vT\"\n",
+    );
+    sat.expect_text(SHELL, "cat-42", WAIT);
+    // Observations while it runs (output, a visibility change) change
+    // nothing.
+    sat.show_shell(SHELL);
+    x.move_to(cells.center(4, 2));
+    let got = reports(&sat, || click(&x, xtest::LEFT));
+    assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
+    expect_shape(&sat, ARROW);
+    // Ctrl+C ends it: back at the prompt, the mouse is off.
+    sat.send_text(SHELL, "\x03");
+    run_then_mark(&sat, "", "back");
+    expect_shape(&sat, IBEAM);
+    let after = click_at_prompt(&sat, &x, "back");
+    assert!(after.trim_end().ends_with("$ |"), "{after:?}");
 }

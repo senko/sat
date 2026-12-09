@@ -341,7 +341,11 @@ The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
   because the X focus follows it), `key_down` and `key_up` (a modifier
   held during pointer events; the X server puts it into their state),
   `with_keys(modifiers, f)`, `drag(from, to)` (left button) and
-  `drag_with(button, from, to)`, which leave the button down. Button
+  `drag_with(button, from, to)`, which leave the button down.
+  `focus_window` and `focus_other_window` set the X input focus (the test
+  display has no window manager); `activate_with_press(button)` sets it
+  to sat's window and sends the press with no wait in between, as mutter
+  does for a click on an inactive window. Button
   constants: `LEFT`, `MIDDLE`, `RIGHT`, `WHEEL_UP`, `WHEEL_DOWN`,
   `WHEEL_LEFT`, `WHEEL_RIGHT`, `BACK` (8), `FORWARD` (9); keysyms include
   `SHIFT_L`, `CONTROL_L` and `ALT_L`.
@@ -381,10 +385,13 @@ known). These are owner checks.
 
 ## Mouse tests
 
-`crates/sat/tests/mouse.rs` (M4 works items 1, 2, 3 and 9; ADR 0018,
-addendum "GUI") uses real pointer and key events (XTest). The program is
-`cat -vT` (`Sat::exec_cat`) after a `printf` that turns on the mouse
-modes; each check clears the screen with `FeedOutput`, acts, types a
+`crates/sat/tests/mouse.rs` (M4 works items 1 to 6 and 9; ADR 0018,
+addenda "GUI" and "GUI (M4 feature 2b)") uses real pointer and key events
+(XTest). The program is `cat -vT` (`Sat::exec_cat`) after a `printf` that
+turns on the mouse modes. `exec_cat` runs `stty` under `exec sh -c`, in
+the shell's process group: sat never sees a foreground program end there,
+which would switch the modes off. Each check clears the screen with
+`FeedOutput`, acts, types a
 marker with `SendText` and compares what `cat -v` printed before the
 marker (input and reports go through one queue in order, so no wait is
 needed for "nothing was reported"). Cases: press and release of each
@@ -402,6 +409,28 @@ tracking switched off again gives sat's mouse; the automation methods
 follow the same routing; a shell switch with a button down releases it;
 and a hostile flood (`mouse-modes.bin` in a loop while the test clicks,
 drags and scrolls) leaves sat, the shell and a second shell working.
+
+Feature 2b cases: the focus click from the sidebar (a drag, a middle and
+a right click) and from another X window, in both orders of activation
+and press (`activate_with_press`; a press on the inactive window, then
+`focus_window`), is not reported, does not select and does not paste, and
+the next click is reported; without tracking the focus click selects as
+before. The pointer shape (`Sat::pointer_shape`, automation method
+`PointerShape`) is an arrow with tracking on, an I-beam with it off,
+while Shift is down (key and motion), while scrolled back, and after a
+reset; bad arguments of `PointerShape`. The switch-off: a foreground
+program (`sh -c "printf ...; read line"`: it waits, so that sat sees it
+run) turns tracking on and ends; at the prompt the pointer is an I-beam
+and a click types nothing. A program that keeps running keeps the mouse
+across output and a visibility change; Ctrl+C ends it and the mouse goes
+off.
+
+`crates/sat/tests/mouse_vim.rs` (works item 8) runs `vim -u NONE -N` with
+`mouse=a` on 200 numbered lines: `ttymouse=sgr`, a click moves the cursor
+(`iX` inserts at the clicked cell), a drag starts Visual mode and yanks the
+dragged cells, the wheel scrolls three lines per notch both ways, and
+after `:q!` the pointer is an I-beam. It prints a message and passes when
+`/usr/bin/vim` is missing.
 
 ## Scroll tests
 
@@ -590,22 +619,25 @@ A test that fails: run it alone up to 3 times. If it passes and it is in
 the list below, the run counts as green. Any other failure is a real
 failure until shown otherwise.
 
-Known flaky tests: none yet.
+Known flaky tests:
+
+- `dnd.rs` `a_shell_moves_within_its_project_with_a_real_drag` (added
+  2026-12-09, M4 feature 2b). Timed out three times in full runs and never
+  alone: in the review of M2 feature 4, in an implementer's full run of
+  M4 feature 1 (no GTK change) and in the full run of M4 feature 2b
+  (passed alone 3 times after it). The third output was kept:
+  `the drag state: still DragState { dragged: "shell-4", hover: "", ... }
+  after 30s`. The drag had started, but the drop target never saw a
+  motion. Likely cause: under load the test's last XTEST motions arrive
+  while GTK is still setting up the drag on X11, and no motion follows.
+  Fix planned in the M4 maintenance pass (move the pointer by a pixel
+  while the hover is missing).
 
 Do not run GUI tests as a background job of a non-interactive shell
 (`cargo test ... &` in a script): such a job starts with SIGINT and
 SIGQUIT ignored, the ignored state is inherited down to the test's shell,
 and `keys.rs` `ctrl_c_interrupts_a_running_command` then fails (Ctrl+C
 does not stop `sleep`). Found in the M2 exit test.
-
-Watched (not on the list): `dnd.rs`
-`a_shell_moves_within_its_project_with_a_real_drag` timed out once in a
-`wait_for` (1 of 14 runs in the review of M2 feature 4, the first run
-after a build); the message was not kept. Not reproduced in 15 more runs,
-5 of them next to a second test process. It timed out a second time on
-2026-12-09, in an implementer's full `just check` (M4 feature 1, no GTK
-change), and passed alone; the output was not kept either. If it fails
-again, keep the whole output.
 
 Tests that wait for a command to end while its shell is hidden must not
 rely on a fixed `sleep` outlasting the switch: opening a second shell

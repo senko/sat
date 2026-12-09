@@ -3,6 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 feature 2b, focus click, pointer, switch-off, vim
+
+ADR 0018, addendum "GUI (M4 feature 2b)". One implementer (hard), a
+review (no bug; three small points fixed by the orchestrator). Works items
+4, 5, 6 and 8; with 2a, plan item 2 is done.
+
+- Focus click (owner decision): while a program has the mouse, the click
+  that brings the focus to the terminal (from the sidebar or from another
+  window) only focuses: no report, no selection, no paste. A test showed
+  that GTK 4 on X11 handles the window manager's focus change before the
+  click that caused it, so at the press the view already has the focus.
+  sat therefore also treats the first press right after a window
+  activation as the focus click (cleared by pointer motion to a new
+  position, a key, a scroll, or 500 ms), and pairs a press on the
+  inactive window with an activation that follows it (the other order).
+  Wayland is an owner check.
+- Pointer: an arrow while a program has the mouse, an I-beam otherwise
+  and while Shift is held; updated on motion, buttons, Shift and when a
+  program switches tracking. Automation method `PointerShape` (ADR 0009).
+- Switch-off (owner decision): when the observation of the foreground
+  program goes from running to not running, sat switches mouse reporting
+  off (the deferred reset of feature 1). Limits (builtins, `exec`, very
+  short programs, background jobs) in ADR 0018 and the backlog.
+- Tests: 6 more GUI tests in `mouse.rs`; `mouse_vim.rs` runs vim 9.1 with
+  `mouse=a` (a click moves the cursor, a drag makes a Visual selection,
+  the wheel scrolls, `ttymouse=sgr`), skipped without vim or without
+  `+mouse_sgr`. The harness's `exec_cat` now runs `exec sh -c`, so its
+  `stty` is never a foreground program whose end switches the mouse off.
+- The full run on the final code had one failure: the watched M2 test
+  `dnd.rs` `a_shell_moves_within_its_project_with_a_real_drag` (a
+  sidebar drag; no M4 change there) timed out for the third time and
+  passed alone 3 times. It is now on the known-flaky list with the kept
+  output (docs/testing.md); the fix is planned for the M4 maintenance
+  pass.
+
 ## 2026-12-09: M4 feature 2a, mouse routing in the GUI
 
 ADR 0018, addendum "GUI". One implementer (hard), a review (no bug), one

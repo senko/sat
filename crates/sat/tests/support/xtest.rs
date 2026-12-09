@@ -180,6 +180,17 @@ impl<'a> Xtest<'a> {
         self.sat.wait_frames(1);
     }
 
+    /// Activates sat's window with a press of `button`, as a window
+    /// manager with click to focus does (mutter on X11): it sets the X
+    /// input focus to the window and passes the press on right after it,
+    /// with no wait in between. Waits until sat handled both.
+    pub(crate) fn activate_with_press(&self, button: u8) {
+        self.conn
+            .set_input_focus(xproto::InputFocus::NONE, self.window, x11rb::CURRENT_TIME)
+            .expect("set focus request");
+        self.fake(xproto::BUTTON_PRESS_EVENT, button, 0, 0);
+    }
+
     /// Moves the pointer to `(x, y)` in window surface coordinates.
     pub(crate) fn move_to(&self, (x, y): (f64, f64)) {
         let screen = |origin: i32, v: f64| {

@@ -5,7 +5,11 @@
 //! [`pointer_target`] is the one place that decides, at each press. The
 //! decision holds until the release of the button ([`Held`]), so that the
 //! drag and the release go to the same side even when Shift or the
-//! program's modes change in between.
+//! program's modes change in between. [`FocusClick`] tells whether a press
+//! is the click that brought the keyboard focus to the view (ADR 0018,
+//! addendum "GUI (M4 feature 2b)").
+
+use std::time::{Duration, Instant};
 
 use gtk::gdk;
 use sat_term::MouseButton;
@@ -18,6 +22,10 @@ pub(super) enum PointerTarget {
     Selection,
     /// The program: press, motion and release are reported to it.
     Report,
+    /// Nobody: the click that brought the keyboard focus to the view while
+    /// the program has the mouse. The press only focuses the view; its
+    /// motion and its release go nowhere (works item 4).
+    Focus,
 }
 
 /// What the decision at a press depends on.
@@ -29,15 +37,99 @@ pub(super) struct PressContext {
     pub(super) program_has_mouse: bool,
     /// Shift is held: sat keeps its own mouse.
     pub(super) shift: bool,
+    /// The press is the click that brings the keyboard focus to the view
+    /// ([`FocusClick::press`]).
+    pub(super) focus_click: bool,
 }
 
 /// Chooses who gets a button that went down.
 pub(super) fn pointer_target(context: PressContext) -> PointerTarget {
-    if context.program_has_mouse && !context.shift {
-        PointerTarget::Report
-    } else {
-        PointerTarget::Selection
+    match (
+        context.program_has_mouse && !context.shift,
+        context.focus_click,
+    ) {
+        (true, false) => PointerTarget::Report,
+        (true, true) => PointerTarget::Focus,
+        (false, _) => PointerTarget::Selection,
     }
+}
+
+/// The pointer shape over the view (CSS cursor names, works item 5): an
+/// arrow while a press would go to the program, an I-beam while it would
+/// select.
+pub(super) fn pointer_shape(program_has_mouse: bool, shift: bool) -> &'static str {
+    if program_has_mouse && !shift {
+        "default"
+    } else {
+        "text"
+    }
+}
+
+/// How long a window activation and the press that caused it may be apart
+/// to count as one focus click. A window manager sends both at once (a few
+/// milliseconds apart); after an activation with the keyboard, a click
+/// this soon without a pointer motion is rare.
+pub(super) const FOCUS_CLICK_WINDOW: Duration = Duration::from_millis(500);
+
+/// Tells whether a press is the focus click: the click that brings the
+/// keyboard focus to the view, from another window or from another widget
+/// of sat's window.
+///
+/// A press finds the view without the focus when the focus is elsewhere in
+/// the window (the sidebar), or when the window is not active and the
+/// window manager activates it after the press. A window manager can also
+/// activate the window before it passes the press on (mutter on X11 sets
+/// the input focus, then replays the press): then the view has the focus
+/// at the press. So an activation of the window arms a focus click, and
+/// the next press consumes it, unless other input came first (a pointer
+/// motion or a key: the user went on after a keyboard activation) or
+/// [`FOCUS_CLICK_WINDOW`] has passed. An activation that follows a press
+/// on the inactive window within that time does not arm: that press was
+/// its focus click.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct FocusClick {
+    /// The time of the activation that the next press may consume.
+    armed: Option<Instant>,
+    /// The time of the last press while the window was not active.
+    inactive_press: Option<Instant>,
+}
+
+impl FocusClick {
+    /// The window became active at `now`.
+    pub(super) fn activated(&mut self, now: Instant) {
+        let paired = self
+            .inactive_press
+            .take()
+            .is_some_and(|at| within_window(at, now));
+        self.armed = (!paired).then_some(now);
+    }
+
+    /// The window became inactive.
+    pub(super) fn deactivated(&mut self) {
+        self.armed = None;
+    }
+
+    /// Other input reached the view (a pointer motion to a new position,
+    /// a key, a wheel step): a press after it is not the focus click.
+    pub(super) fn other_input(&mut self) {
+        self.armed = None;
+    }
+
+    /// A button went down at `now`. `view_focused`: the view has the
+    /// keyboard focus; `window_active`: sat's window is the active one.
+    /// Returns true for the focus click.
+    pub(super) fn press(&mut self, view_focused: bool, window_active: bool, now: Instant) -> bool {
+        let armed = self.armed.take().is_some_and(|at| within_window(at, now));
+        if !window_active {
+            self.inactive_press = Some(now);
+        }
+        !view_focused || !window_active || armed
+    }
+}
+
+/// True when `later` is at most [`FOCUS_CLICK_WINDOW`] after `earlier`.
+fn within_window(earlier: Instant, later: Instant) -> bool {
+    later.saturating_duration_since(earlier) <= FOCUS_CLICK_WINDOW
 }
 
 /// The reported button of a GDK button number (1 left, 2 middle, 3
@@ -192,7 +284,83 @@ mod tests {
         PressContext {
             program_has_mouse,
             shift,
+            focus_click: false,
         }
+    }
+
+    #[test]
+    fn a_focus_click_goes_nowhere_while_the_program_has_the_mouse() {
+        let focus = |program_has_mouse, shift| {
+            pointer_target(PressContext {
+                focus_click: true,
+                ..context(program_has_mouse, shift)
+            })
+        };
+        assert_eq!(focus(true, false), PointerTarget::Focus);
+        // Shift, or no program with the mouse: sat's mouse, as before.
+        assert_eq!(focus(true, true), PointerTarget::Selection);
+        assert_eq!(focus(false, false), PointerTarget::Selection);
+        assert_eq!(focus(false, true), PointerTarget::Selection);
+    }
+
+    #[test]
+    fn the_pointer_is_an_arrow_only_while_a_press_would_be_reported() {
+        assert_eq!(pointer_shape(true, false), "default");
+        assert_eq!(pointer_shape(true, true), "text");
+        assert_eq!(pointer_shape(false, false), "text");
+        assert_eq!(pointer_shape(false, true), "text");
+    }
+
+    #[test]
+    fn a_press_without_the_focus_is_a_focus_click() {
+        let now = Instant::now();
+        let mut focus = FocusClick::default();
+        // The focus is elsewhere in the active window (the sidebar).
+        assert!(focus.press(false, true, now));
+        // The window is not active.
+        assert!(focus.press(true, false, now));
+        // The view has the focus in the active window.
+        assert!(!focus.press(true, true, now));
+    }
+
+    #[test]
+    fn an_activation_arms_the_next_press_only() {
+        let now = Instant::now();
+        let mut focus = FocusClick::default();
+        focus.activated(now);
+        assert!(focus.press(true, true, now + Duration::from_millis(5)));
+        assert!(!focus.press(true, true, now + Duration::from_millis(10)));
+        // Too late: the user activated the window with the keyboard.
+        focus.activated(now);
+        assert!(!focus.press(true, true, now + FOCUS_CLICK_WINDOW * 2));
+    }
+
+    #[test]
+    fn other_input_or_a_deactivation_disarms() {
+        let now = Instant::now();
+        let mut focus = FocusClick::default();
+        focus.activated(now);
+        focus.other_input();
+        assert!(!focus.press(true, true, now));
+        focus.activated(now);
+        focus.deactivated();
+        assert!(!focus.press(true, true, now));
+    }
+
+    #[test]
+    fn an_activation_after_an_inactive_press_does_not_arm() {
+        let now = Instant::now();
+        let mut focus = FocusClick::default();
+        // The press reaches the inactive window; the window manager
+        // activates the window after it.
+        assert!(focus.press(false, false, now));
+        focus.activated(now + Duration::from_millis(20));
+        assert!(!focus.press(true, true, now + Duration::from_millis(40)));
+        // A press long before the activation does not count.
+        assert!(focus.press(false, false, now));
+        let later = now + FOCUS_CLICK_WINDOW * 2;
+        focus.activated(later);
+        assert!(focus.press(true, true, later));
     }
 
     #[test]

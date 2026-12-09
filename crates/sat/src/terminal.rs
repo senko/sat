@@ -22,6 +22,14 @@
 //! state (none while the shell is visible) through
 //! [`Callbacks::activity_changed`].
 //!
+//! Mouse (ADR 0018, addendum "GUI (M4 feature 2b)"): when the observation
+//! of the foreground program goes from running to not running (the shell
+//! is back at its prompt), the terminal switches mouse reporting off
+//! (`Screen::disable_mouse_reporting`), so that a program that crashed
+//! leaves no mouse codes at the prompt. The widget hears about each change
+//! of [`Terminal::program_has_mouse`] through the callback of
+//! [`Terminal::set_mouse_changed`] (it updates the pointer shape).
+//!
 //! The closures of the GLib sources hold a weak reference to the terminal,
 //! so the sources never keep it alive. When the last clone of a `Terminal`
 //! is dropped, the read and write watches and the timeouts are removed and
@@ -31,7 +39,7 @@
 //! "Lifetimes").
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     os::fd::AsRawFd,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
@@ -142,6 +150,21 @@ struct State {
     activity_timer: Option<(SourceId, Instant)>,
     /// The state that the owner was last told.
     shown: Option<ActivityState>,
+    /// The last observation of the foreground program: a program other
+    /// than the shell runs.
+    program_running: bool,
+}
+
+impl State {
+    /// [`Terminal::program_has_mouse`] for this state.
+    fn program_has_mouse(&self) -> bool {
+        let screen = self.session.screen();
+        screen.mouse_tracking()
+            && screen
+                .scroll_position()
+                .is_none_or(|position| position.at_bottom())
+            && self.session.cell_px() != (0, 0)
+    }
 }
 
 struct Shared {
@@ -150,6 +173,10 @@ struct Shared {
     callbacks: Callbacks,
     /// Runs after output that changed the screen.
     redraw: RefCell<Option<Box<dyn Fn()>>>,
+    /// Runs when [`Terminal::program_has_mouse`] changed.
+    mouse_changed: RefCell<Option<Box<dyn Fn()>>>,
+    /// [`Terminal::program_has_mouse`] when it was last checked.
+    has_mouse: Cell<bool>,
     /// Counts this terminal in `live::TERMINALS`.
     _live: crate::live::Token,
 }
@@ -223,9 +250,12 @@ impl Terminal {
                 activity: Activity::new(false),
                 activity_timer: None,
                 shown: None,
+                program_running: false,
             }),
             callbacks,
             redraw: RefCell::new(None),
+            mouse_changed: RefCell::new(None),
+            has_mouse: Cell::new(false),
             _live: crate::live::Token::new(&crate::live::TERMINALS),
         });
 
@@ -277,6 +307,7 @@ impl Terminal {
             state.activity.set_visible(visible);
         }
         refresh_activity(&self.shared);
+        check_mouse(&self.shared);
     }
 
     /// The file name of the program that runs (for example "bash"); the
@@ -316,6 +347,13 @@ impl Terminal {
     /// (the widget queues a redraw). Replaces an earlier one.
     pub(crate) fn set_redraw(&self, redraw: impl Fn() + 'static) {
         *self.shared.redraw.borrow_mut() = Some(Box::new(redraw));
+    }
+
+    /// Sets the function that runs when [`Terminal::program_has_mouse`]
+    /// changed: after output (a mode change, a reset), a scroll, a resize,
+    /// and the switch-off at the prompt. Replaces an earlier one.
+    pub(crate) fn set_mouse_changed(&self, changed: impl Fn() + 'static) {
+        *self.shared.mouse_changed.borrow_mut() = Some(Box::new(changed));
     }
 
     /// The size of the terminal in columns and rows.
@@ -394,13 +432,7 @@ impl Terminal {
     /// the bottom (no reports for rows of the scrollback), and the cell size
     /// is known.
     pub(crate) fn program_has_mouse(&self) -> bool {
-        let state = self.shared.state.borrow();
-        let screen = state.session.screen();
-        screen.mouse_tracking()
-            && screen
-                .scroll_position()
-                .is_none_or(|position| position.at_bottom())
-            && state.session.cell_px() != (0, 0)
+        self.shared.state.borrow().program_has_mouse()
     }
 
     /// Encodes a mouse event with the terminal's current modes and sends
@@ -669,11 +701,41 @@ fn note_output(shared: &Rc<Shared>, bytes: usize) {
 }
 
 /// Feeds the tracker with the foreground state (one `tcgetpgrp` call);
-/// nothing after the end of the shell.
+/// nothing after the end of the shell. When the program has ended (the
+/// shell is back at its prompt), switches mouse reporting off (works item
+/// 6); the caller then runs [`check_mouse`].
 fn observe_program(state: &mut State, now: Instant) {
-    if !state.exited {
-        let running = state.session.program_running();
-        state.activity.observe_program(running, now);
+    if state.exited {
+        return;
+    }
+    let running = state.session.program_running();
+    state.activity.observe_program(running, now);
+    let ended = state.program_running && !running;
+    state.program_running = running;
+    if ended {
+        let screen = state.session.screen_mut();
+        if screen.mouse_tracking() {
+            log::debug!("the foreground program ended; mouse reporting off");
+        }
+        screen.disable_mouse_reporting();
+    }
+}
+
+/// Runs the callback of [`Terminal::set_mouse_changed`] when
+/// [`Terminal::program_has_mouse`] changed since the last check.
+fn check_mouse(shared: &Rc<Shared>) {
+    // A held borrow (a re-entrant call) skips this check; the next output,
+    // resize or timer checks again, so the pointer shape can lag briefly.
+    let Ok(state) = shared.state.try_borrow() else {
+        return;
+    };
+    let has_mouse = state.program_has_mouse();
+    drop(state);
+    if shared.has_mouse.replace(has_mouse) == has_mouse {
+        return;
+    }
+    if let Some(changed) = shared.mouse_changed.borrow().as_ref() {
+        changed();
     }
 }
 
@@ -745,6 +807,7 @@ fn arm_activity_timer(
             observe_program(&mut state, Instant::now());
         }
         refresh_activity(&shared);
+        check_mouse(&shared);
     });
     state.activity_timer = Some((timer, deadline));
 }
@@ -779,6 +842,7 @@ fn after_output(shared: &Rc<Shared>) {
     }
     refresh_activity(shared);
     check_waiters(shared);
+    check_mouse(shared);
     if changed && let Some(redraw) = shared.redraw.borrow().as_ref() {
         redraw();
     }

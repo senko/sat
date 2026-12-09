@@ -253,20 +253,26 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
   the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
-- Mouse ([ADR 0018](adr/0018-mouse-reporting.md), addendum "GUI"):
-  `view/route.rs` (no GTK calls) has `pointer_target`, the one place that
-  decides at each press whether the program (mouse reports) or sat
-  (selection, paste) gets a button, and `Held`, which keeps that decision
-  per button until the release. `view/pointer.rs`: an
-  `EventControllerLegacy` in the capture phase sees the raw button and
-  motion events first; it sends reports with `Terminal::send_mouse` and
-  stops the press and release of a reported button, so that sat's
-  gestures (left-button selection with `GestureDrag`, middle-button paste
-  of PRIMARY with `GestureClick`) only see sat's buttons.
+- Mouse ([ADR 0018](adr/0018-mouse-reporting.md), addenda "GUI" and
+  "GUI (M4 feature 2b)"): `view/route.rs` (no GTK calls) has
+  `pointer_target`, the one place that decides at each press whether the
+  program (mouse reports), sat (selection, paste) or nobody (the focus
+  click) gets a button; `Held`, which keeps that decision per button until
+  the release; `FocusClick`, which tells the focus click (the view has no
+  keyboard focus, the window is not active, or a window activation came
+  just before the press); and `pointer_shape` (arrow or I-beam).
+  `view/pointer.rs`: an `EventControllerLegacy` in the capture phase sees
+  the raw button, motion and key events first; it sends reports with
+  `Terminal::send_mouse`, stops the press and release of a reported button
+  and of the focus click, so that sat's gestures (left-button selection
+  with `GestureDrag`, middle-button paste of PRIMARY with `GestureClick`)
+  only see sat's buttons, and updates the pointer shape with Shift.
   `Terminal::program_has_mouse` (tracking on, view at the bottom, cell size
-  known) is the input of both decisions. `clipboard.rs`: the GDK
-  clipboards (CLIPBOARD, PRIMARY). The renderer draws selected cells
-  inverted.
+  known) is the input of these decisions; the terminal calls the view's
+  `set_mouse_changed` callback when it changes, and switches mouse
+  reporting off when its foreground observation sees the program end.
+  `clipboard.rs`: the GDK clipboards (CLIPBOARD, PRIMARY). The renderer
+  draws selected cells inverted.
 - Scrolling: an `EventControllerScroll` on the view, both axes.
   `scroll_target` is the one place that decides where a scroll goes: wheel
   reports when the program has the mouse (one per notch, one per cell

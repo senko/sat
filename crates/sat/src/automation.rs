@@ -134,6 +134,10 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="id" type="t"/>
       <arg direction="out" name="points" type="d"/>
     </method>
+    <method name="PointerShape">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="name" type="s"/>
+    </method>
     <method name="WindowSize">
       <arg direction="out" name="width" type="i"/>
       <arg direction="out" name="height" type="i"/>
@@ -364,7 +368,9 @@ fn handle_call(
             clipboard_call(target, method, params, invocation);
         }
         "FrameStats" => frame_stats(target, params, invocation),
-        "GridSize" | "ViewGeometry" | "FontSize" => view_info(target, method, params, invocation),
+        "GridSize" | "ViewGeometry" | "FontSize" | "PointerShape" => {
+            view_info(target, method, params, invocation);
+        }
         "SetSidebarWidth" => set_sidebar_width(target, params, invocation),
         "SetWindowSize" => set_window_size(target, params, invocation),
         "LiveObjects" => live_objects(invocation),
@@ -685,7 +691,8 @@ fn clipboard_call(
     }
 }
 
-/// `GridSize(id)`, `ViewGeometry(id)` and `FontSize(id)`.
+/// `GridSize(id)`, `ViewGeometry(id)`, `FontSize(id)` and
+/// `PointerShape(id)`.
 fn view_info(
     target: &Target,
     method: &str,
@@ -697,6 +704,7 @@ fn view_info(
             let reply = match method {
                 "GridSize" => view.grid_size().map(|g| g.to_variant()),
                 "FontSize" => Some((view.font_size(),).to_variant()),
+                "PointerShape" => Some((view.pointer_shape(),).to_variant()),
                 "ViewGeometry" => view.geometry().map(|g| g.to_variant()),
                 _ => return unknown_method(invocation),
             };

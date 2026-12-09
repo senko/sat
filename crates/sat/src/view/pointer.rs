@@ -1,14 +1,15 @@
 //! Pointer input of the terminal view: mouse reports to programs that ask
-//! for the mouse (ADR 0018, addendum "GUI"), selecting text with the left
-//! button, pasting with the middle button, and the clipboard commands
-//! (ADR 0011).
+//! for the mouse (ADR 0018, addenda "GUI" and "GUI (M4 feature 2b)"), the
+//! focus click, the pointer shape, selecting text with the left button,
+//! pasting with the middle button, and the clipboard commands (ADR 0011).
 //!
 //! Routing: at each press of the left, middle or right button,
 //! [`route::pointer_target`] decides who gets the button, and the view
 //! keeps the decision until the release ([`route::Held`]):
 //!
 //! - The program, when it turned a tracking mode on, Shift is not held, the
-//!   view shows the bottom and the cell size is known. The press, the
+//!   view shows the bottom, the cell size is known, and the press is not
+//!   the focus click. The press, the
 //!   motion while the button is down, and the release become reports
 //!   (`Terminal::send_mouse`); the press clears sat's selection. A legacy
 //!   event controller in the capture phase sees the raw button and motion
@@ -16,6 +17,11 @@
 //!   of a reported button, so that the gestures never see them (no
 //!   selection, no paste). GTK's implicit grab sends the motion and the
 //!   release to the view also when the pointer is outside it.
+//! - Nobody, for the focus click ([`route::FocusClick`]) while the program
+//!   has the mouse and Shift is not held: a press on the view while it does
+//!   not have the keyboard focus, or the press that activated the window.
+//!   The press only focuses the view; the controller stops it and its
+//!   release, and its motion is not reported.
 //! - sat, otherwise. The gestures handle the button as before mouse
 //!   reporting: left press, drag and release go to the selection gesture of
 //!   libghostty-vt (`sat_term::Screen::selection_press` and friends): a
@@ -28,6 +34,13 @@
 //! encoder sends it only in mode 1003). The back and forward buttons are
 //! not reported. The wheel is in [`TerminalView::on_scroll`].
 //!
+//! Pointer shape (works item 5): an arrow while the program has the mouse
+//! and Shift is not held, else an I-beam ([`route::pointer_shape`]). The
+//! view updates it at each pointer motion and each key event (with the
+//! modifiers of the event), and when the terminal reports a change of
+//! `Terminal::program_has_mouse` (output, scrolling, the switch-off at the
+//! prompt).
+//!
 //! Ctrl+Shift+C copies the selection to the CLIPBOARD, Ctrl+Shift+V pastes
 //! the CLIPBOARD ([`crate::input::intercept`]).
 //!
@@ -35,6 +48,8 @@
 //! methods `MouseClick` and `MouseDrag` ([`TerminalView::click_cell`],
 //! [`TerminalView::drag_cells`]), which convert cells to view coordinates.
 //! Gesture times come from a monotonic clock, not from GDK events.
+
+use std::time::Instant;
 
 use anyhow::{anyhow, bail};
 use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::ObjectSubclassIsExt as _};
@@ -108,10 +123,15 @@ impl TerminalView {
     }
 
     /// Handles a raw event of the legacy controller. Stops the press and
-    /// the release of a button that goes to the program; everything else
-    /// goes on to the gestures.
+    /// the release of a button that goes to the program or is the focus
+    /// click; everything else goes on to the gestures and the key
+    /// controller.
     fn on_pointer_event(&self, event: &gdk::Event) -> glib::Propagation {
         let kind = event.event_type();
+        if matches!(kind, gdk::EventType::KeyPress | gdk::EventType::KeyRelease) {
+            self.key_seen(event);
+            return glib::Propagation::Proceed;
+        }
         if !matches!(
             kind,
             gdk::EventType::ButtonPress
@@ -125,7 +145,11 @@ impl TerminalView {
         };
         let state = event.modifier_state();
         let mods = input::mods_from_gdk(state);
+        self.set_shift(mods.contains(Mods::SHIFT));
         if kind == gdk::EventType::MotionNotify {
+            if self.imp().pointer.get() != Some(point) {
+                self.other_input();
+            }
             self.release_lost(state, point);
             self.pointer_moved(point, mods);
             return glib::Propagation::Proceed;
@@ -139,15 +163,107 @@ impl TerminalView {
         let target = if kind == gdk::EventType::ButtonPress {
             // The state of a press does not have the pressed button yet.
             self.release_lost(state, point);
-            Some(self.button_pressed(button, point, mods))
+            let focus_click = self.is_focus_click();
+            Some(self.button_pressed(button, point, mods, focus_click))
         } else {
             self.button_released(button, point, mods)
         };
-        if target == Some(PointerTarget::Report) {
-            glib::Propagation::Stop
-        } else {
-            glib::Propagation::Proceed
+        match target {
+            Some(PointerTarget::Report | PointerTarget::Focus) => glib::Propagation::Stop,
+            Some(PointerTarget::Selection) | None => glib::Propagation::Proceed,
         }
+    }
+
+    /// A key event reached the view (capture phase, before the input
+    /// method): updates Shift for the pointer shape. A key after a window
+    /// activation means the activation was not a click.
+    fn key_seen(&self, event: &gdk::Event) {
+        self.other_input();
+        let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
+            return;
+        };
+        // The state of a key event is the state before the key.
+        let shift = if matches!(key.keyval(), gdk::Key::Shift_L | gdk::Key::Shift_R) {
+            event.event_type() == gdk::EventType::KeyPress
+        } else {
+            event
+                .modifier_state()
+                .contains(gdk::ModifierType::SHIFT_MASK)
+        };
+        self.set_shift(shift);
+    }
+
+    /// Records whether Shift is held, and updates the pointer shape.
+    fn set_shift(&self, shift: bool) {
+        self.imp().shift.set(shift);
+        self.update_pointer_shape();
+    }
+
+    /// Sets the pointer shape for the current state: an arrow while the
+    /// program has the mouse and Shift is not held, else an I-beam.
+    pub(super) fn update_pointer_shape(&self) {
+        let imp = self.imp();
+        let has_mouse = self.terminal().is_some_and(Terminal::program_has_mouse);
+        let shape = route::pointer_shape(has_mouse, imp.shift.get());
+        if imp.shape.replace(shape) != shape {
+            self.set_cursor_from_name(Some(shape));
+        }
+    }
+
+    /// The name of the pointer shape over the view (empty when it has
+    /// none). For the automation interface.
+    pub(crate) fn pointer_shape(&self) -> String {
+        self.cursor()
+            .and_then(|cursor| cursor.name())
+            .map(|name| name.to_string())
+            .unwrap_or_default()
+    }
+
+    /// Follows the activations of the window (for the focus click). Runs
+    /// when the view is realized; `unrealize` disconnects.
+    pub(super) fn watch_window_active(&self) {
+        let Some(window) = self.root().and_downcast::<gtk::Window>() else {
+            return;
+        };
+        let weak = self.downgrade();
+        let id = window.connect_is_active_notify(move |window| {
+            let Some(view) = weak.upgrade() else { return };
+            let imp = view.imp();
+            let mut focus = imp.focus_click.get();
+            if window.is_active() {
+                focus.activated(Instant::now());
+            } else {
+                focus.deactivated();
+            }
+            imp.focus_click.set(focus);
+        });
+        if let Some(old) = self.imp().window_active.replace(Some(id)) {
+            window.disconnect(old);
+        }
+    }
+
+    /// Input other than a press reached the view: an activation of the
+    /// window before it was not a click.
+    pub(super) fn other_input(&self) {
+        let imp = self.imp();
+        let mut focus = imp.focus_click.get();
+        focus.other_input();
+        imp.focus_click.set(focus);
+    }
+
+    /// Tells whether a press now is the focus click: the view does not have
+    /// the keyboard focus, the window is not active, or the window became
+    /// active just before (see [`route::FocusClick`]).
+    fn is_focus_click(&self) -> bool {
+        let imp = self.imp();
+        let window_active = self
+            .root()
+            .and_downcast::<gtk::Window>()
+            .is_some_and(|w| w.is_active());
+        let mut focus = imp.focus_click.get();
+        let focus_click = focus.press(self.has_focus(), window_active, Instant::now());
+        imp.focus_click.set(focus);
+        focus_click
     }
 
     /// The position of a pointer event in view coordinates (logical
@@ -169,9 +285,16 @@ impl TerminalView {
 
     /// A button went down at `point` (view coordinates). Decides who gets
     /// it, keeps the decision until the release, and reports the press when
-    /// it goes to the program. For [`PointerTarget::Selection`], the
-    /// caller runs sat's action (the gestures do it for real events).
-    fn button_pressed(&self, button: MouseButton, point: (f64, f64), mods: Mods) -> PointerTarget {
+    /// it goes to the program; the focus click only focuses the view. For
+    /// [`PointerTarget::Selection`], the caller runs sat's action (the
+    /// gestures do it for real events).
+    fn button_pressed(
+        &self,
+        button: MouseButton,
+        point: (f64, f64),
+        mods: Mods,
+        focus_click: bool,
+    ) -> PointerTarget {
         let imp = self.imp();
         imp.pointer.set(Some(point));
         let Some(terminal) = self.terminal() else {
@@ -180,6 +303,7 @@ impl TerminalView {
         let target = route::pointer_target(PressContext {
             program_has_mouse: terminal.program_has_mouse(),
             shift: mods.contains(Mods::SHIFT),
+            focus_click,
         });
         let mut held = imp.held.get();
         // A press over a held button means its release was lost. The
@@ -189,10 +313,17 @@ impl TerminalView {
             log::debug!("press of {button:?} replaces a held press ({old:?}) without a release");
         }
         imp.held.set(held);
-        if target == PointerTarget::Report {
-            self.grab_focus();
-            terminal.clear_selection();
-            self.report(MouseAction::Press, Some(button), point, mods, true);
+        match target {
+            PointerTarget::Report => {
+                self.grab_focus();
+                terminal.clear_selection();
+                self.report(MouseAction::Press, Some(button), point, mods, true);
+            }
+            PointerTarget::Focus => {
+                log::debug!("focus click with {button:?}: not reported");
+                self.grab_focus();
+            }
+            PointerTarget::Selection => {}
         }
         target
     }
@@ -330,11 +461,7 @@ impl TerminalView {
     /// selection gets it.
     fn pointer_press(&self, x: f64, y: f64) {
         self.grab_focus();
-        let time = self
-            .imp()
-            .epoch
-            .get_or_init(std::time::Instant::now)
-            .elapsed();
+        let time = self.imp().epoch.get_or_init(Instant::now).elapsed();
         if let Some(terminal) = self.terminal() {
             terminal.selection_press(self.device_point(x, y), time);
         }
@@ -434,9 +561,11 @@ impl TerminalView {
     }
 
     /// A press without modifiers as the controllers handle it: reported
-    /// to the program, or sat's action (selection, paste, focus).
+    /// to the program, or sat's action (selection, paste, focus). It is
+    /// never the focus click: the automation methods click into a focused
+    /// view (the focus click needs real events).
     fn automation_press(&self, button: MouseButton, (x, y): (f64, f64)) {
-        if self.button_pressed(button, (x, y), Mods::empty()) == PointerTarget::Report {
+        if self.button_pressed(button, (x, y), Mods::empty(), false) == PointerTarget::Report {
             return;
         }
         match button {

@@ -1017,6 +1017,18 @@ impl Sat {
             .0
     }
 
+    /// `PointerShape(id)`: the name of the pointer shape over the view of
+    /// shell `id` (`default` for the arrow, `text` for the I-beam).
+    pub(crate) fn pointer_shape(&self, id: u64) -> String {
+        let reply = self
+            .call("PointerShape", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("PointerShape({id}): {e}\nlog:\n{}", self.log()));
+        reply
+            .get::<(String,)>()
+            .expect("PointerShape replies (s)")
+            .0
+    }
+
     /// `WaitFrames(count)`: returns after `count` frames of the window.
     pub(crate) fn wait_frames(&self, count: u32) {
         self.call("WaitFrames", Some(&(count,).to_variant()), CALL_TIMEOUT)
@@ -1681,12 +1693,18 @@ impl Sat {
     /// Replaces the shell with `cat -vT` in non-canonical mode, without
     /// echo, CR to NL translation and signals; `cat -v` prints each byte
     /// that it gets in a readable form. `prefix` is a command line before
-    /// that. Waits until `cat` runs.
+    /// that (shell builtins only, such as `printf`). Waits until `cat`
+    /// runs.
+    ///
+    /// `exec sh -c` runs `stty` in the shell's own process group, so that
+    /// sat never sees a foreground program end: that would switch off the
+    /// mouse modes of `prefix` (ADR 0018, addendum "GUI (M4 feature 2b)").
     pub(crate) fn exec_cat(&self, prefix: &str) {
         self.send_text(
             SHELL,
             &format!(
-                "{prefix}stty -icanon -echo -icrnl -isig; printf 'ready-%s' $((40+2)); exec cat -vT\n"
+                "{prefix}exec sh -c 'stty -icanon -echo -icrnl -isig; \
+                 printf \"ready-%s\" $((40+2)); exec cat -vT'\n"
             ),
         );
         // The marker is the last output of the shell, with no newline after

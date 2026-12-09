@@ -293,3 +293,12 @@ No new methods. Changes (ADR 0018, addendum "GUI"):
   `WidgetBounds("view-ID")` gives its bounds and `FocusedWidget` returns
   `view-ID` when a terminal has the focus. Tests with real pointer events
   aim at cells with `Sat::cells`.
+
+## Addendum (2026-12-09): pointer shape and focus click (M4 feature 2b)
+
+- `PointerShape(t id) -> s`: the name of the cursor that the terminal
+  view has set (`default` for the arrow while the program has the mouse,
+  `text` for the I-beam; ADR 0018, addendum "GUI (M4 feature 2b)"). An
+  unknown shell: the usual error of the view methods.
+- `MouseClick` and `MouseDrag` are never the focus click: they act as
+  clicks into a focused view. The focus click needs real events (XTEST).

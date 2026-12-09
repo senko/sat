@@ -219,3 +219,116 @@ the widget name `view-ID`.
 handle of the sidebar's `GtkPaned` (its input area reaches into the view),
 not to the terminal; the tests press elsewhere. Touchpad scrolling cannot
 be tested with XTEST (owner check).
+
+## Addendum: GUI (M4 feature 2b, 2026-12-09)
+
+Works items 4, 5, 6 and 8.
+
+**Focus click (works item 4).** `PointerTarget::Focus`: while the program
+has the mouse and Shift is not held, the press that brings the keyboard
+focus to the view only focuses it. The legacy controller stops the press
+and the release (no selection, no paste), the press is not reported, and
+its motion and release are not reported either (`Held` keeps `Focus`;
+only `Report` buttons give motion reports). Without a program that has
+the mouse, or with Shift, the press goes to sat's gestures as before
+(focus and selection, or paste).
+
+What the view knows at the press, measured with XTEST on Xvfb (GTK 4,
+X11; a debug log line at each press during the development of this
+feature, in the focus click tests of `mouse.rs`):
+
+| Case | `has_focus()` | window `is_active()` |
+|------|---------------|----------------------|
+| Focus in the sidebar | false | true |
+| Press on the inactive window; the window manager activates it after the press | false | false |
+| The window manager activates the window, then passes the press on (mutter on X11 sets the input focus, then replays the grabbed press) | true | true |
+
+GTK 4 drops the widget focus when the window becomes inactive, and it
+handles the X `FocusIn` before a press that comes after it. So neither
+state tells the third case from a normal click. `route::FocusClick` adds
+the order of events: an activation of the window (`notify::is-active`,
+connected while the view is realized) arms a focus click; the next press
+consumes it. Other input disarms it: a pointer motion to a new position
+over the view, a key event, a scroll; also a deactivation, and
+`FOCUS_CLICK_WINDOW` (500 ms). An activation less than 500 ms after a
+press on the inactive window does not arm: that press was its focus
+click. A press is the focus click when the view does not have the focus,
+the window is not active, or the press consumed an armed activation.
+
+The automation methods `MouseClick` and `MouseDrag` are never focus
+clicks (they model clicks into a focused view). The test harness has
+`Xtest::activate_with_press` for the third case: it sets the X input
+focus and sends the press with no wait in between.
+
+Limits: after an activation with the keyboard (Alt+Tab), a click within
+500 ms without a pointer motion before it counts as the focus click.
+Wayland (the order of `wl_keyboard.enter` and the button, and when
+`is-active` changes) is not tested: owner check.
+
+**Pointer shape (works item 5).** `route::pointer_shape`: the CSS cursor
+name `default` (arrow) while `program_has_mouse()` and Shift is not
+held, else `text` (I-beam). The view starts with `text` (before this
+feature it set no cursor, which showed an arrow) and sets the cursor only
+when the name changes. Updates:
+
+- each button and motion event of the legacy controller, with Shift from
+  the event's state;
+- each key event, in the capture phase before the key controller and its
+  input method: a press of `Shift_L` or `Shift_R` sets Shift, their
+  release clears it; other keys take Shift from the event's state;
+- the terminal's `set_mouse_changed` callback, which runs when
+  `program_has_mouse()` changed: checked at the end of `after_output`
+  (output with a mode change or a reset, scrolling back and to the bottom,
+  a resize, input that scrolls to the bottom), after `set_visible` and at
+  the activity timer (the switch-off below).
+
+Limit: while the view does not have the keyboard focus, Shift does not
+reach it; the shape follows at the next pointer motion. Shapes that
+programs ask for (OSC 22) remain in the backlog.
+
+**Switch-off at the prompt (works item 6).** `terminal.rs` keeps the last
+observation of the foreground program (`State::program_running`). When
+`observe_program` sees it go from running to not running, it calls
+`Screen::disable_mouse_reporting()` (applied at once, or pending until the
+parser is at the ground state). The observations are the ones of ADR 0017:
+after each PTY read, before each visibility change, and at the activity
+timer (which runs only while the shell is hidden). The shell prints its
+prompt after a program ends, so the read of the prompt finds the program
+gone; the observation runs before `after_output`, which then reports the
+change to the view (pointer shape). A `Held` button of the program gets
+its release report, which the encoder drops (no mode).
+
+Limits:
+
+- A shell builtin that sets the modes (`printf` typed at the prompt)
+  starts no program: nothing is switched off.
+- `exec` of a program: it runs in the shell's process and process group,
+  so it never counts as running. Its modes stay; the shell ends with it.
+  The same holds for programs that a non-interactive shell starts without
+  job control (`exec sh -c '...; cat'` in the test harness).
+- A program that ends before sat reads its output (a few milliseconds:
+  `sh -c "printf ..."` with nothing after the `printf`) is not seen
+  running; its modes stay, as for a builtin. A program that runs for a
+  while and crashes, or an SSH connection that drops, is seen.
+- A background job (`prog &`) never counts as the foreground program.
+- Job control: Ctrl+Z gives the foreground back to the shell, so the mouse
+  goes off; vim turns it on again when `fg` resumes it.
+- Only the mouse modes are reset; other modes that a crashed program
+  leaves on are in the backlog.
+- Any observed change from running to not running counts, also a
+  transient one. In `vim a; vim b`, the shell has the terminal for a
+  moment between the two programs. If `b` enabled the mouse and sat read
+  those bytes while the shell still had the terminal, the switch-off
+  would remove `b`'s modes. bash sets the terminal's foreground group in
+  the child before `exec`, so the window is microseconds; not seen in
+  tests.
+
+**vim (works item 8).** `crates/sat/tests/mouse_vim.rs` runs vim 9.1 with
+`-u NONE -N` and `mouse=a` on a file of numbered lines: `ttymouse` is
+`sgr` (from the `XM` entry of xterm-ghostty, ADR 0007); a click moves the
+cursor; a drag starts Visual mode (so vim asked for drag reports); the
+wheel scrolls three lines per notch; after `:q!` the pointer is an I-beam
+again. The test is skipped with a message when `/usr/bin/vim` is
+missing. htop is not automated (owner check).
+
+**Automation.** `PointerShape(t id) -> s` (ADR 0009).

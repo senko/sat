@@ -42,8 +42,9 @@
 //! theirs. The change queues a resize, which measures the new cells and
 //! fits the grid.
 //!
-//! Pointer input (mouse reports, selection, copy and paste, middle-click
-//! paste): see [`pointer`] and [`route`].
+//! Pointer input (mouse reports, the focus click, the pointer shape,
+//! selection, copy and paste, middle-click paste): see [`pointer`] and
+//! [`route`].
 //!
 //! Lifetime: the view owns its [`Terminal`] (the only strong reference),
 //! so the terminal and its PTY go when the view goes. Nothing that the
@@ -174,6 +175,17 @@ mod imp {
         /// The mouse buttons that are down, with the side that got each
         /// at its press (ADR 0018, addendum "GUI").
         pub(super) held: Cell<super::route::Held>,
+        /// Pairs the activations of the window with the presses that
+        /// caused them (the focus click).
+        pub(super) focus_click: Cell<super::route::FocusClick>,
+        /// The handler of the window's `is-active` changes, while realized.
+        pub(super) window_active: RefCell<Option<glib::SignalHandlerId>>,
+        /// Shift is held, as the last pointer or key event of the view
+        /// said (for the pointer shape).
+        pub(super) shift: Cell<bool>,
+        /// The pointer shape that the view has set (a CSS cursor name;
+        /// empty before the first update).
+        pub(super) shape: Cell<&'static str>,
         /// The last pointer position in view coordinates (for the wheel
         /// reports of the automation interface, and the release of
         /// [`super::TerminalView::cancel_buttons`]).
@@ -255,6 +267,7 @@ mod imp {
                 });
                 self.surface_scale.replace(Some(id));
             }
+            obj.watch_window_active();
         }
 
         fn unmap(&self) {
@@ -265,6 +278,11 @@ mod imp {
 
         fn unrealize(&self) {
             self.im.set_client_widget(gtk::Widget::NONE);
+            if let Some(id) = self.window_active.take()
+                && let Some(window) = self.obj().root().and_downcast::<gtk::Window>()
+            {
+                window.disconnect(id);
+            }
             if let Some(id) = self.surface_scale.take()
                 && let Some(surface) = self.obj().native().and_then(|n| n.surface())
             {
@@ -442,6 +460,13 @@ impl TerminalView {
                 view.queue_draw();
             }
         });
+        let weak = view.downgrade();
+        terminal.set_mouse_changed(move || {
+            if let Some(view) = weak.upgrade() {
+                view.update_pointer_shape();
+            }
+        });
+        view.update_pointer_shape();
         view
     }
 
@@ -771,6 +796,7 @@ impl TerminalView {
         let Some(terminal) = self.terminal() else {
             return;
         };
+        self.other_input();
         if point.is_some() {
             self.imp().pointer.set(point);
         }

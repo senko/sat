@@ -403,7 +403,7 @@ ground rules ("Decisions for M4").
    the bottom. Tests with real bytes (a child that prints what it gets)
    for each mode and format; hostile cases (mode floods, contradictory
    modes) in the hostile-input set.
-2. (2a done: works items 1, 2, 3 and 9; 2b next: items 4, 5, 6 and 8)
+2. (done: 2a works items 1, 2, 3 and 9; 2b works items 4, 5, 6 and 8)
    Mouse routing in `sat` (hard): at each press, decide whether the
    program or sat gets the button, and send the release and drags the
    same way; motion for modes 1002 and 1003; the wheel and the touchpad;
@@ -499,6 +499,17 @@ ground rules ("Decisions for M4").
 - Mouse: Shift+wheel and touchpad units on Wayland are not checked (the
   tests run on X11); the guard for a lost button release has unit tests
   only (Xvfb cannot produce a lost release).
+- Mouse: the focus click on Wayland (order of keyboard focus and button,
+  timing of `is-active`) is not tested (owner check). A click within
+  500 ms after a keyboard activation (Alt+Tab), without a pointer motion
+  before it, counts as the focus click.
+- Mouse: the switch-off at the prompt misses a program that ends before
+  sat reads its output (a few ms), a background job, `exec` of a program,
+  and a builtin `printf` at the prompt (ADR 0018). A shell prompt mark
+  (OSC 133 A, with the `~/.bashrc` line of M3 or shell integration) could
+  be a second trigger.
+- Mouse: Shift pressed while the view does not have the keyboard focus
+  changes the pointer shape only at the next pointer motion.
 - Mouse: libghostty-vt 1.0.2 has no getter for the effective tracking
   mode. `Screen::mouse_tracking()` ORs the mode bits, so after 1000,
   1003, `?1003l` it says yes while the encoder sends nothing (a click is
