@@ -162,3 +162,13 @@ repository. Read them before you start work. The product requirements
   repository as control sequences and timing only: all printed text,
   titles, notification texts and messages are replaced with filler of the
   same length.
+- (2026-12-09, owner check) The activity dot is in the indent of the shell
+  rows: the title does not move when the dot appears, and a row with a
+  dot looks like a bulleted list item under its project.
+- (2026-12-09, owner check) Only output that arrives while the shell is
+  hidden means working. Before, the echo of a command typed just before
+  switching away showed working for a few seconds.
+- (2026-12-09, owner check) A failed command shows error (red) when bash
+  reports its exit code. sat still does not change the shell's setup: the
+  owner adds one line to `~/.bashrc` (docs/config.md). Without the line, a
+  failed command shows done.

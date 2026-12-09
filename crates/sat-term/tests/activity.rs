@@ -195,6 +195,30 @@ fn prompt_start_ends_live_records() {
 }
 
 #[test]
+fn a_non_zero_exit_code_is_an_error() {
+    for (bytes, expected) in [
+        (&b"\x1b]133;D;1\x07"[..], Some(State::Error)),
+        (b"\x1b]133;D;130\x1b\\", Some(State::Error)),
+        (b"\x1b]133;D;2;aid=7\x07", Some(State::Error)),
+        (b"\x1b]133;D;0\x07", None),
+        (b"\x1b]133;D\x07", None),
+        (b"\x1b]133;D;x\x07", None),
+    ] {
+        let mut rig = Rig::new(false);
+        rig.feed(bytes);
+        rig.settle();
+        assert_eq!(
+            rig.state(),
+            expected,
+            "{:?}",
+            String::from_utf8_lossy(bytes)
+        );
+        rig.activity.set_visible(true);
+        assert_eq!(rig.state(), None);
+    }
+}
+
+#[test]
 fn full_reset_clears_records_and_progress() {
     let mut rig = Rig::new(false);
     rig.feed(&report("state=error"));

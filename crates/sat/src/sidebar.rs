@@ -9,11 +9,12 @@
 //!   in [`Model::rows`]. A change of order is `invalidate_sort()`: the row
 //!   widgets, the focus and the selection stay.
 //! - Activity (ADR 0017): a shell row shows the state of a hidden shell as
-//!   a small dot before the title, a CSS class on the row
+//!   a small dot in the indent before the title, a CSS class on the row
 //!   (`activity-needs-you`, `activity-error`, `activity-done`,
 //!   `activity-working`) and a tooltip and accessible description with the
-//!   state's name. Without a state the dot is hidden. [`Sidebar::set_activity`]
-//!   sets it, [`Sidebar::activity`] reads what the row shows.
+//!   state's name. Without a state the dot is transparent.
+//!   [`Sidebar::set_activity`] sets it, [`Sidebar::activity`] reads what the
+//!   row shows.
 //! - Widget names: `project-ID`, `shell-ID`, `new-shell-ID` (the "+"
 //!   button), `edit-project-ID` (the edit button), `close-shell-ID` (the
 //!   close button of a shell row) and `new-project`. The sort function
@@ -51,8 +52,15 @@ pub(crate) const MIN_WIDTH: i32 = 150;
 /// The widest sidebar, in logical pixels.
 pub(crate) const MAX_WIDTH: i32 = 600;
 
-/// Indent of the shell rows under their project, in logical pixels.
-const SHELL_INDENT: i32 = 12;
+/// Space between the widgets of a row, in logical pixels.
+const ROW_SPACING: i32 = 4;
+
+/// Size of the activity dot, in logical pixels ([`CSS`] rounds it with half
+/// of it). A shell row has no other indent: the dot and the space after it
+/// indent the title under its project. The dot is always in the layout
+/// (transparent without a state), so the title does not move when the dot
+/// appears.
+const DOT_SIZE: i32 = 8;
 
 /// The widget name of the "New Project" button.
 pub(crate) const NEW_PROJECT_BUTTON: &str = "new-project";
@@ -120,7 +128,7 @@ fn activity_class(state: Activity) -> String {
 /// hovered and the selected row) and of the drop line (a line in the
 /// accent color at the upper or lower edge of a row, [`dnd`]).
 const CSS: &str = "
-.activity-dot { min-width: 8px; min-height: 8px; border-radius: 4px; }
+.activity-dot { border-radius: 4px; }
 row.activity-needs-you .activity-dot { background-color: var(--orange-3); }
 row.activity-error .activity-dot { background-color: var(--error-color); }
 row.activity-done .activity-dot { background-color: var(--success-color); }
@@ -198,8 +206,6 @@ pub(crate) struct RowInfo {
 struct RowWidgets {
     row: gtk::ListBoxRow,
     label: gtk::Label,
-    /// The activity dot of a shell row.
-    dot: Option<gtk::Box>,
     /// The state that a shell row shows.
     activity: Cell<Option<Activity>>,
 }
@@ -383,7 +389,7 @@ impl Sidebar {
     }
 
     /// Sets the activity state that the row of `shell` shows (`None`: no
-    /// dot). Does nothing for an unknown shell.
+    /// state, a transparent dot). Does nothing for an unknown shell.
     pub(crate) fn set_activity(&self, shell: ShellId, state: Option<Activity>) {
         let rows = self.0.rows.borrow();
         let Some(widgets) = rows.get(&Row::Shell(shell)) else {
@@ -397,9 +403,6 @@ impl Sidebar {
         }
         if let Some(state) = state {
             widgets.row.add_css_class(&activity_class(state));
-        }
-        if let Some(dot) = &widgets.dot {
-            dot.set_visible(state.is_some());
         }
         let text = state.map(|state| activity_info(state).1);
         widgets.row.set_tooltip_text(text);
@@ -483,16 +486,16 @@ impl Sidebar {
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        let mut dot = None;
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, ROW_SPACING);
         if matches!(row, Row::Shell(_)) {
-            let d = gtk::Box::builder()
+            // The dot is the indent (see DOT_SIZE).
+            let dot = gtk::Box::builder()
                 .css_classes(["activity-dot"])
+                .width_request(DOT_SIZE)
+                .height_request(DOT_SIZE)
                 .valign(gtk::Align::Center)
-                .visible(false)
                 .build();
-            content.append(&d);
-            dot = Some(d);
+            content.append(&dot);
         }
         content.append(&label);
         let widget = gtk::ListBoxRow::builder()
@@ -508,15 +511,11 @@ impl Sidebar {
                 content.append(&self.edit_button(id));
                 content.append(&self.new_shell_button(id));
             }
-            Row::Shell(id) => {
-                content.set_margin_start(SHELL_INDENT);
-                content.append(&self.close_button(id));
-            }
+            Row::Shell(id) => content.append(&self.close_button(id)),
         }
         RowWidgets {
             row: widget,
             label,
-            dot,
             activity: Cell::new(None),
         }
     }

@@ -20,7 +20,7 @@ use std::{
 
 use crate::screen::{Event, Progress, PromptMark, StatusState};
 
-/// Output within this time before `now` means working.
+/// Output of a hidden shell within this time before `now` means working.
 pub const OUTPUT_WINDOW: Duration = Duration::from_secs(5);
 
 /// A progress report (OSC 9;4) that no update refreshed for this long ends
@@ -42,11 +42,13 @@ pub enum State {
     /// A bell or notification arrived while hidden, or a program reports
     /// that it is blocked.
     NeedsYou,
-    /// A program reports an error, or progress failed (OSC 9;4 state 2).
+    /// A program reports an error, progress failed (OSC 9;4 state 2), or
+    /// the shell reported a non-zero exit code (OSC 133;D) while hidden.
     Error,
     /// A program reports done, or a foreground program ended while hidden.
     Done,
-    /// A program reports working or progress, or there was recent output.
+    /// A program reports working or progress, or the hidden shell had
+    /// recent output.
     Working,
 }
 
@@ -63,11 +65,19 @@ struct Record {
 /// The marks that events of a hidden shell set. Showing the shell clears
 /// them.
 #[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent marks that are set separately and cleared together"
+)]
 struct Marks {
     /// A bell or notification arrived.
     needs: bool,
     /// OSC 9;4 state 2 arrived.
     progress_error: bool,
+    /// The shell reported a command end with a non-zero exit code
+    /// (OSC 133;D). A program that starts later does not clear it: prompt
+    /// hooks can start programs after the report.
+    command_failed: bool,
     /// A foreground program ended and stayed away for [`DONE_DEBOUNCE`].
     command_done: bool,
 }
@@ -83,6 +93,9 @@ pub struct Activity {
     clock: u64,
     /// Time of the last active progress report (OSC 9;4 states 1, 3, 4).
     progress_at: Option<Instant>,
+    /// Time of the last output while hidden. Output while visible does
+    /// not count: the echo of the command that the user typed comes just
+    /// before the switch.
     last_output: Option<Instant>,
     /// The last foreground observation.
     program_running: bool,
@@ -127,8 +140,9 @@ impl Activity {
     }
 
     /// Tells the tracker that the shell is shown or hidden. Showing it
-    /// clears the bell, notification, progress error and command done
-    /// marks and marks done and error records as seen. Live states stay.
+    /// clears the marks (bell, notification, progress error, failed and
+    /// done command) and the output time, and marks done and error records
+    /// as seen. Live states stay.
     ///
     /// Before hiding a shell, call [`Activity::observe_program`] with the
     /// current foreground state: a program that ended while the shell was
@@ -137,6 +151,7 @@ impl Activity {
         if visible && !self.visible {
             self.marks = Marks::default();
             self.ended_at = None;
+            self.last_output = None;
             for record in self.records.values_mut() {
                 record.seen = true;
             }
@@ -155,6 +170,13 @@ impl Activity {
             Event::ProgressReport { state, .. } => self.on_progress(*state, now),
             Event::ProgramStatus { state, id, .. } => self.on_status(*state, id),
             Event::Prompt(PromptMark::PromptStart) => self.remove_live_records(),
+            Event::Prompt(PromptMark::CommandEnd {
+                exit_code: Some(code),
+            }) => {
+                if *code != 0 && !self.visible {
+                    self.marks.command_failed = true;
+                }
+            }
             Event::Reset => {
                 self.records.clear();
                 self.progress_at = None;
@@ -166,9 +188,10 @@ impl Activity {
         }
     }
 
-    /// Output arrived: `bytes` read from the PTY. O(1), no allocation.
+    /// Output arrived: `bytes` read from the PTY. Counts only while the
+    /// shell is hidden. O(1), no allocation.
     pub fn on_output(&mut self, bytes: usize, now: Instant) {
-        if bytes > 0 {
+        if bytes > 0 && !self.visible {
             self.last_output = Some(now);
         }
     }
@@ -208,7 +231,10 @@ impl Activity {
         };
         if self.marks.needs || any(StatusState::Blocked, false) {
             Some(State::NeedsYou)
-        } else if self.marks.progress_error || any(StatusState::Error, true) {
+        } else if self.marks.progress_error
+            || self.marks.command_failed
+            || any(StatusState::Error, true)
+        {
             Some(State::Error)
         } else if self.marks.command_done || any(StatusState::Done, true) {
             Some(State::Done)
@@ -722,12 +748,61 @@ mod tests {
     }
 
     #[test]
+    fn output_counts_only_while_hidden() {
+        let mut c = Clock::new();
+        let mut a = Activity::new(true);
+        // The echo of a command that the user typed just before the switch.
+        a.on_output(10, c.now());
+        a.set_visible(false);
+        assert_eq!(a.state(c.now()), None);
+        assert_eq!(a.next_deadline(c.now()), None);
+        a.on_output(10, c.advance(S));
+        assert_eq!(a.state(c.now()), Some(State::Working));
+        // Shown and hidden again within the window: the old output is gone.
+        a.set_visible(true);
+        a.set_visible(false);
+        assert_eq!(a.state(c.now()), None);
+        assert_eq!(a.next_deadline(c.now()), None);
+    }
+
+    #[test]
+    fn a_failed_command_while_hidden_is_an_error_until_seen() {
+        let fail = Event::Prompt(PromptMark::CommandEnd { exit_code: Some(1) });
+        let (mut a, mut c) = hidden();
+        a.observe_program(true, c.now());
+        a.observe_program(false, c.advance(S));
+        a.on_event(&fail, c.now());
+        assert_eq!(a.state(c.now()), Some(State::Error));
+        // Error ranks above the command done mark that follows.
+        a.observe_program(false, c.advance(S));
+        assert!(a.marks.command_done);
+        assert_eq!(a.state(c.now()), Some(State::Error));
+        // A program that a prompt hook starts does not clear it.
+        a.observe_program(true, c.now());
+        assert_eq!(a.state(c.advance(100 * S)), Some(State::Error));
+        a.set_visible(true);
+        assert_eq!(a.state(c.now()), None);
+        // While visible: no mark.
+        a.on_event(&fail, c.now());
+        a.set_visible(false);
+        assert_eq!(a.state(c.now()), None);
+        // Exit code 0, and an end without a code: no mark.
+        for exit_code in [Some(0), None] {
+            a.on_event(
+                &Event::Prompt(PromptMark::CommandEnd { exit_code }),
+                c.now(),
+            );
+            assert_eq!(a.state(c.now()), None);
+        }
+    }
+
+    #[test]
     fn every_event_kind_is_accepted() {
         let (mut a, c) = hidden();
         for event in [
             Event::TitleChanged("t".into()),
             Event::WorkingDirectory("file:///".into()),
-            Event::Prompt(PromptMark::CommandEnd { exit_code: Some(1) }),
+            Event::Prompt(PromptMark::CommandEnd { exit_code: Some(0) }),
             Event::Prompt(PromptMark::OutputStart),
         ] {
             a.on_event(&event, c.now());

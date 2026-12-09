@@ -3,6 +3,37 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 owner check fixes
+
+The owner tried M3 on the desktop. Claude Code worked as planned. Three
+changes (ground rules, 2026-12-09; ADR 0017):
+
+- The activity dot is in the indent of the shell rows. The dot (8 px) and
+  the space after it (4 px) replace the 12 px margin; without a state the
+  dot is transparent, so the title no longer moves 12 px to the right when
+  the dot appears.
+- `sleep 10`, then a switch, showed working for a few seconds, then
+  nothing, then done. The cause: the tracker counted output while the
+  shell was visible, so the echo of the typed command kept the shell
+  working for 5 s after the switch. Now only output while hidden counts,
+  and showing a shell clears the output time.
+- `sleep 5; false` showed done. Only bash knows the exit code. The owner
+  chose an optional line in `~/.bashrc` (docs/config.md) that reports it
+  at each prompt (OSC 133;D). A non-zero code that arrives while hidden
+  is a mark: error, until the shell is shown. sat does not change the
+  shell's setup.
+
+Tests: unit tests for both tracker rules; real bytes for `133;D` with
+codes, options, no code and a bad code; a GUI test that types the
+documented `~/.bashrc` line into a real bash, starts a failing and a
+passing command and switches away (error, then done); the GUI done test
+now checks that the row shows nothing right after the switch.
+
+Found while testing: a silent command that starts while the shell is
+already hidden gives no done, because sat looks at the foreground program
+only after output and before a switch. A user cannot type into a hidden
+shell, so this needs a script that starts commands later; not changed.
+
 ## 2026-12-09: M3 maintenance pass
 
 Two read-only reviewers (sat-term and sat-core; sat), one implementer, a

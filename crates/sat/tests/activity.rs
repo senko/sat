@@ -119,9 +119,9 @@ fn a_command_that_ends_while_hidden_is_done_after_the_debounce() {
     sat.expect_text(SHELL, "go-42", WAIT);
     let second = hide_first(&sat);
     let since = Instant::now();
-    // With the command running, the shell shows working (recent output),
-    // not done.
-    assert_ne!(sat.shell_activity(SHELL), "done");
+    // The command runs and prints nothing: no state. Its output and the
+    // echo of the command came before the switch and do not count.
+    assert_eq!(sat.shell_activity(SHELL), "");
     sat.wait_activity(SHELL, "done");
     assert!(
         since.elapsed() > Duration::from_millis(2000),
@@ -147,6 +147,36 @@ fn a_command_that_ended_while_visible_is_not_done() {
     std::thread::sleep(Duration::from_millis(1500));
     assert_ne!(sat.shell_activity(SHELL), "done");
     sat.wait_activity(SHELL, "");
+}
+
+/// The `~/.bashrc` line that docs/config.md gives for exit codes.
+const EXIT_CODE_HOOK: &str =
+    r#"PROMPT_COMMAND=('printf "\e]133;D;%s\a" "$?"' "${PROMPT_COMMAND[@]}")"#;
+
+#[test]
+fn a_failed_command_in_a_hidden_shell_is_an_error() {
+    let sat = Sat::start_at_prompt("act-exit-code");
+    // A hook that another tool added before: it must still see `$?`.
+    sat.send_text(SHELL, "PROMPT_COMMAND=('echo status-$?')\n");
+    sat.send_text(SHELL, &format!("{EXIT_CODE_HOOK}; echo hook-$((40+2))\n"));
+    sat.expect_text(SHELL, "hook-42", WAIT);
+    // As a user does: start the command, then switch away. The sleep
+    // outlasts the switch (opening a shell takes a moment).
+    sat.send_text(SHELL, "echo fail-$((40+2)); sleep 3; false\n");
+    sat.expect_text(SHELL, "fail-42", WAIT);
+    let second = hide_first(&sat);
+    assert_eq!(sat.shell_activity(SHELL), "");
+    sat.wait_activity(SHELL, "error");
+    sat.expect_text(SHELL, "status-1", WAIT);
+    // Seen once, the error is gone.
+    sat.show_shell(SHELL);
+    assert_eq!(sat.shell_activity(SHELL), "");
+    // A command that succeeds is done, not an error (an error would rank
+    // above done and stay).
+    sat.send_text(SHELL, "echo pass-$((40+2)); sleep 2; true\n");
+    sat.expect_text(SHELL, "pass-42", WAIT);
+    sat.show_shell(second);
+    sat.wait_activity(SHELL, "done");
 }
 
 #[test]

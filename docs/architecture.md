@@ -59,11 +59,12 @@ without a display (ground rules, requirement 14).
   activity tracker calls it after every read); `live_sessions()` counts
   live sessions (the leak test).
 - `activity` (ADR 0017): `Activity`, a pure state machine for one shell.
-  The caller feeds it the screen events, "output arrived", foreground
-  observations and visibility (`set_visible(visible)`), each with an
-  explicit `Instant` where time matters. The events that it uses are the
-  M3 events of `Screen`: program status (OSC 7501), prompt marks (OSC 133)
-  and reset.
+  The caller feeds it the screen events, "output arrived" (it counts only
+  while the shell is hidden), foreground observations and visibility
+  (`set_visible(visible)`), each with an explicit `Instant` where time
+  matters. The events that it uses are the M3 events of `Screen`: program
+  status (OSC 7501), prompt marks (OSC 133: the prompt start, and the
+  command end with its exit code) and reset.
   `state(now)` gives needs you, error, done or working (or none);
   `next_deadline(now)` gives the next time that anything can change. No
   clock reads, no GTK.
@@ -172,7 +173,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   ordered by a sort function over `Model::rows()`; rows are kept across
   syncs. Widget names `project-ID`, `shell-ID`, `new-shell-ID`,
   `edit-project-ID`, `close-shell-ID`, `new-project`, `sidebar-list`.
-  A shell row has an activity dot (ADR 0017): `set_activity(shell,
+  A shell row has an activity dot in its indent, transparent without a
+  state (ADR 0017): `set_activity(shell,
   state)` sets the state of the row (one CSS class `activity-needs-you`,
   `activity-error`, `activity-done` or `activity-working`, the tooltip
   and the accessible description) and `activity(shell)` reads it back

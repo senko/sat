@@ -313,6 +313,9 @@ ground rules ("Decisions for M3").
    replays it in a hidden shell and checks the states.
 4. (done) Exit test, maintenance pass. Results in the devlog
    (2026-12-09, "M3 exit test" and "M3 maintenance pass").
+5. (done) Fixes from the owner check (2026-12-09): the dot in the indent,
+   output counts only while hidden, red for a non-zero exit code that
+   bash reports (works items 1 and 2 below; ground rules 2026-12-09).
 
 ### Works list (confirmed by the owner, 2026-12-08)
 
@@ -322,20 +325,25 @@ ground rules ("Decisions for M3").
      a program reports that it is blocked (OSC 7501: it waits for a
      permission, an answer or a login).
    - **Error** (red): a program reports an error (OSC 7501) or failed
-     progress (OSC 9;4 state 2).
+     progress (OSC 9;4 state 2); bash reports a non-zero exit code
+     (OSC 133;D, with the optional `~/.bashrc` line in docs/config.md;
+     added at the owner check).
    - **Done** (green): a program reports done (OSC 7501); a program that
      ran in the shell ends and the shell is back at its prompt for 1 s.
    - **Working** (blue): a program reports working (OSC 7501) or
      progress (OSC 9;4 states 1, 3 and 4); the shell printed output in
-     the last 5 seconds.
+     the last 5 seconds while hidden (owner check: output from before
+     the switch does not count).
    Without any of these, the row has no colour. The colours are
    libadwaita's named colours, so they follow the light and dark style.
-   The look: **owner check**.
-2. A bell, a notification, an error and done stay until the shell is
-   shown; showing it clears them. (Clarified in feature 1: done means
-   "back at the prompt", so a newer report of the same program, or a
-   program that starts again in the shell, replaces done.) A blocked or working report, progress
-   and output are live: they end when the program reports another state,
+   The dot is in the indent of the shell rows (owner check). The look:
+   **owner check**.
+2. A bell, a notification, an error (also a failed command) and done
+   stay until the shell is shown; showing it clears them. (Clarified in
+   feature 1: done means "back at the prompt", so a newer report of the
+   same program, or a program that starts again in the shell, replaces
+   done.) A blocked or working report, progress and output are live:
+   they end when the program reports another state,
    removes its progress, sends no progress update for 15 s, prints
    nothing for 5 s, or exits (the shell is back in front).
 3. The visible shell's row shows no state colour (it is highlighted).

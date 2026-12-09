@@ -121,3 +121,26 @@ exceptions: sat accepts fewer color forms (see above), and Ghostty has
 more `cursor-style` values (`block_hollow`) and many more keys. sat treats
 every key that it does not know as an error, so a Ghostty config with
 other keys gives warnings, not a failure. `scrollback-lines` is sat's own.
+
+## Failed commands in hidden shells (bash)
+
+This is not part of the config file. A command that ends in a hidden
+shell turns its sidebar dot green (done), whether it succeeded or failed:
+only bash knows the exit code. To get a red dot (error) for a non-zero
+exit code, add this line at the end of `~/.bashrc`:
+
+```sh
+PROMPT_COMMAND=('printf "\e]133;D;%s\a" "$?"' "${PROMPT_COMMAND[@]}")
+```
+
+At each prompt, bash then reports the exit code of the last command to the
+terminal (OSC 133;D). bash gives each element of the `PROMPT_COMMAND`
+array the command's `$?`, so the prompt hooks of other tools (starship,
+powerline and similar) still see it (the GUI test checks this). Put the
+line at the end of the file: the hooks that other tools add earlier in
+the file then run after it, and the first prompt reports the code of this
+line, which is 0. A later assignment to `PROMPT_COMMAND` by another tool
+can remove the hook or run its own command before it. It needs bash 5.1
+or later (older bash runs only the first element of the array, so the
+other hooks would stop). Terminals that do not know the report ignore it.
+Any non-zero code counts as failed, for example `grep` without a match.

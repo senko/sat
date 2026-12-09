@@ -31,18 +31,35 @@ visible does not count as ended while hidden.
    while hidden (mark); a program status record in state blocked (live).
 2. `Error`: a program status record in state error that is not seen; OSC
    9;4 state 2 that arrived while hidden (mark). An active progress report
-   (states 1, 3, 4) replaces that mark. State 0 does not.
+   (states 1, 3, 4) replaces that mark. State 0 does not. A command end
+   with a non-zero exit code (OSC 133;D) that arrived while hidden (mark;
+   see "Exit codes" below).
 3. `Done`: a program status record in state done that is not seen; a
    foreground program that ended while hidden (mark).
 4. `Working`: a program status record in state working; active progress
    (OSC 9;4 states 1, 3, 4) for up to 15 s after the last report, until
-   state 0; output within the last 5 s.
+   state 0; output that arrived while hidden, within the last 5 s.
 
-**Marks** (bell, notification, progress error, command done) are set only
-while the shell is hidden. Becoming visible clears them and marks all done
-and error records as seen. Live states are tracked while visible too, so a
-shell that works when hidden shows working at once. The GUI shows states
-only for hidden shells.
+**Marks** (bell, notification, progress error, failed command, command
+done) are set only while the shell is hidden. Becoming visible clears them
+and the output time, and marks all done and error records as seen. Live
+states are tracked while visible too, so a shell that works when hidden
+shows working at once. The GUI shows states only for hidden shells.
+
+**Output** counts only while the shell is hidden (owner check, 2026-12-09).
+Before, output while visible counted too: the echo of a command that the
+user typed just before switching away (`sleep 10`, Enter, switch) showed
+working for up to 5 s, though the command printed nothing.
+
+**Exit codes** (owner decision, 2026-12-09). sat does not change the
+shell's setup. The owner can add one line to `~/.bashrc` (docs/config.md,
+"Failed commands in hidden shells") that sends `OSC 133 ; D ; <exit code>`
+at each prompt. A non-zero code that arrives while hidden sets the failed
+command mark; code 0 and a report without a code set nothing. A program
+that starts later does not clear the mark (unlike command done): prompt
+hooks of other tools can start programs after the report, so the mark
+stays until the shell is shown. Without the line, a failed command shows
+done.
 
 **Command done.** The observation goes from running to not running while
 hidden. It must stay not running for 1 s (`DONE_DEBOUNCE`); the caller
@@ -50,8 +67,9 @@ observes again at the deadline, and only an observation at least 1 s after
 the end sets the mark. An observation of a running program cancels it and
 clears the mark: done means "back at the prompt", so a program that starts
 again in the hidden shell replaces it (as a newer program status report
-replaces a done record). So a loop of short commands gives no mark. No shell setup
-is needed (no OSC 133 injection).
+replaces a done record). So a loop of short commands gives no mark. No
+shell setup is needed (no OSC 133 injection; exit codes need the optional
+line above).
 
 **Program status records** follow the spec
 (<https://www.superlogical.com/rex/docs/build/program-status>, the header
@@ -95,10 +113,11 @@ percentage and id; app, title and message are copied capped at 256 bytes
 - The rules are testable without GTK or a clock.
 - A program that stops without a clear leaves a done or error record until
   the user shows the shell; this is the spec's rule.
-- Output keeps a shell working for 5 s, also when a program only redraws.
-  The owner chose this ("output means working").
-- `Activity` ignores OSC 133 command marks except the prompt start. A
-  failed command (exit code) gives no error state in M3.
+- Output in a hidden shell keeps it working for 5 s, also when a program
+  only redraws. The owner chose this ("output means working").
+- `Activity` uses two OSC 133 marks: the prompt start and the command end
+  with its exit code. A failed command gives the error state only with the
+  `~/.bashrc` line.
 - `Screen` keeps at most 1024 events between two `take_events` calls;
   later events are dropped (one debug log line per drain). A flood of
   events (for example thousands of status reports in one read) can lose
@@ -128,9 +147,9 @@ stack switches; `Terminal::set_visible` observes the program before every
 change, in both directions. A new
 terminal starts hidden for `Activity`; `show_shell` shows it at once.
 
-**Display.** A shell row has a dot before the title (hidden without a
-state), one CSS class (`activity-needs-you`, `activity-error`,
-`activity-done`, `activity-working`) and a tooltip and accessible
+**Display.** A shell row has a dot before the title, one CSS class
+(`activity-needs-you`, `activity-error`, `activity-done`,
+`activity-working`) and a tooltip and accessible
 description with "Needs you", "Error", "Done" or "Working". Colors, from
 libadwaita 1.7 CSS variables: error `--error-color`, done `--success-color`
 (both derived from the style, so they follow light and dark), needs you
@@ -138,7 +157,10 @@ libadwaita 1.7 CSS variables: error `--error-color`, done `--success-color`
 styles; libadwaita has no orange state color, `--warning-color` is amber
 and turns brown in the light style, and `--accent-color` follows the
 user's accent). The automation method `ShellActivity(id)` returns what the
-row shows (ADR 0009).
+row shows (ADR 0009). The dot (8 px) and the space after it (4 px) are
+the indent of the title under its project; without a state the dot is
+transparent, so the title does not move when the dot appears and a row
+with a dot looks like a bulleted list item (owner check, 2026-12-09).
 
 **Focus reports.** Tests show that they hold without a change: a hidden
 shell that enabled mode 1004 gets `CSI O` when another shell is shown and
