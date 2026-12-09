@@ -52,7 +52,23 @@ fn drag_over(
         line: line.0.to_owned(),
         half: line.1.to_owned(),
     };
-    sat.wait_for("the drag state", Sat::drag_state, |state| *state == want);
+    // The drop target may have seen no motion yet (under load, the last
+    // XTEST motions can arrive while GTK sets up the drag). While it has
+    // not reported the hover, move by one pixel along the row; y stays, so
+    // the half stays. Alternating gives a real motion at each poll.
+    let nudge = std::cell::Cell::new(false);
+    sat.wait_for(
+        "the drag state",
+        |s| {
+            let state = s.drag_state();
+            if state.hover != want.hover {
+                nudge.set(!nudge.get());
+                x.move_to((to.0 + f64::from(u8::from(nudge.get())), to.1));
+            }
+            state
+        },
+        |state| *state == want,
+    );
 }
 
 /// Releases the button and waits until the drag has ended.

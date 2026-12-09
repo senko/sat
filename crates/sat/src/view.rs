@@ -77,7 +77,7 @@ pub(crate) use route::ScrollAmount;
 
 /// Rows that one notch of a mouse wheel scrolls (the same count as the
 /// arrow keys that it sends in the alternate screen).
-pub(crate) const ROWS_PER_WHEEL_STEP: f64 = 3.0;
+const ROWS_PER_WHEEL_STEP: f64 = 3.0;
 
 /// The most arrow keys that one scroll event sends in the alternate
 /// screen, and the most wheel reports per axis. A huge delta (the
@@ -528,12 +528,18 @@ impl TerminalView {
         Some((m.width, m.height, px(self.width()), px(self.height())))
     }
 
-    /// Connects the focus, click and key controllers and the input method.
+    /// Connects the focus, pointer, scroll and key controllers and the input
+    /// method.
     fn setup_input(&self) {
-        let imp = self.imp();
-        let im = &imp.im;
-        im.set_input_purpose(gtk::InputPurpose::Terminal);
+        self.imp().im.set_input_purpose(gtk::InputPurpose::Terminal);
+        self.setup_focus();
+        self.setup_pointer();
+        self.setup_scroll();
+        self.setup_keys();
+    }
 
+    /// Connects the focus controller.
+    fn setup_focus(&self) {
         let focus = gtk::EventControllerFocus::new();
         let weak = self.downgrade();
         focus.connect_enter(move |_| {
@@ -548,9 +554,10 @@ impl TerminalView {
             }
         });
         self.add_controller(focus);
+    }
 
-        self.setup_pointer();
-
+    /// Connects the scroll controller.
+    fn setup_scroll(&self) {
         // Both axes: horizontal scrolling goes to programs that have the
         // mouse (sat's own scrolling uses only the vertical one).
         let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::BOTH_AXES);
@@ -580,7 +587,11 @@ impl TerminalView {
             glib::Propagation::Stop
         });
         self.add_controller(scroll);
+    }
 
+    /// Connects the key controller and the input method.
+    fn setup_keys(&self) {
+        let im = &self.imp().im;
         let keys = gtk::EventControllerKey::new();
         keys.set_im_context(Some(im));
         let weak = self.downgrade();
@@ -676,7 +687,7 @@ impl TerminalView {
     }
 
     /// Sends input to the shell; logs a failure.
-    pub(crate) fn send_input(&self, input: &Input) -> anyhow::Result<()> {
+    fn send_input(&self, input: &Input) -> anyhow::Result<()> {
         let terminal = self
             .terminal()
             .ok_or_else(|| anyhow!("the view has no terminal"))?;

@@ -93,8 +93,8 @@ mod tests {
 
     #[test]
     fn odd_names_do_not_match() {
-        let scratch = scratch("odd");
-        let dir = scratch.0.clone();
+        let odd = scratch("odd");
+        let dir = odd.0.clone();
         assert!(!entry_exists(std::slice::from_ref(&dir), ""));
         assert!(!entry_exists(&[dir], "../x"));
     }

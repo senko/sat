@@ -425,6 +425,15 @@ and a click types nothing. A program that keeps running keeps the mouse
 across output and a visibility change; Ctrl+C ends it and the mouse goes
 off.
 
+Exit-test gap cases: touchpad amounts add up to whole steps
+(`touchpad_amounts_add_up_to_whole_steps`: fractions through `Scroll`,
+the remainder dropped on a change of direction); the pixel formats report
+what the widget supplies (`the_pixel_formats_report_what_the_widget_supplies`,
+mode 1016, a tolerance of 3 device pixels); the mouse goes off when the
+foreground program ends in a hidden shell, is killed (`kill -9`) or is
+suspended (Ctrl+Z); and a flood of mode changes in one shell leaves the
+mouse of another shell alone.
+
 `crates/sat/tests/mouse_vim.rs` (works item 8) runs `vim -u NONE -N` with
 `mouse=a` on 200 numbered lines: `ttymouse=sgr`, a click moves the cursor
 (`iX` inserts at the clicked cell), a drag starts Visual mode and yanks the
@@ -630,8 +639,9 @@ Known flaky tests:
   after 30s`. The drag had started, but the drop target never saw a
   motion. Likely cause: under load the test's last XTEST motions arrive
   while GTK is still setting up the drag on X11, and no motion follows.
-  Fix planned in the M4 maintenance pass (move the pointer by a pixel
-  while the hover is missing).
+  Fixed in the M4 maintenance pass: `drag_over` moves the pointer by one
+  pixel along the row while the hover is missing. The test stays on the
+  list until it has passed in the full runs of the next milestone.
 
 Watched (not on the list): one run in ten of `cargo test -p sat --test
 mouse` failed in the M4 exit test, in an implementer's worktree; the

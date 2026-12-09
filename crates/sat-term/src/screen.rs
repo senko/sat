@@ -41,12 +41,15 @@ use libghostty_vt::{
         ProgressReport, ProgressState, Replied, SemanticPrompt, SemanticPromptKind,
     },
     fmt::{Format, Formatter},
+    key,
     mode::Mode,
     point::{Coordinate, Point},
     report::SizeReportSize,
     selection::{Selection, gesture::Gesture},
     terminal::{Boundary, ScrollViewport},
 };
+
+use crate::mouse::{MouseEncoder, MouseEvent};
 
 use crate::{
     Error,
@@ -517,9 +520,9 @@ impl OnSize for Handler {
 pub struct Screen {
     pub(crate) terminal: Terminal<'static>,
     /// The key encoder; its options follow the terminal's modes.
-    encoder: libghostty_vt::key::Encoder<'static>,
+    key_encoder: key::Encoder<'static>,
     /// The mouse encoder (ADR 0018); it keeps the cell of the last event.
-    mouse: crate::mouse::MouseEncoder,
+    mouse: MouseEncoder,
     /// A mouse reset waits for the parser to reach the ground state
     /// ([`Screen::disable_mouse_reporting`]).
     mouse_reset_pending: bool,
@@ -558,6 +561,22 @@ impl Screen {
             cell_px: None,
             dropped_events: 0,
         };
+        Self::register_effects(&mut terminal, handler)?;
+        terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
+        Self::apply_options(&mut terminal, options)?;
+        Ok(Self {
+            terminal,
+            key_encoder: key::Encoder::new()?,
+            mouse: MouseEncoder::new()?,
+            mouse_reset_pending: false,
+            reader: Reader::new()?,
+            gesture: Gesture::new()?,
+            selection_digest: None,
+        })
+    }
+
+    /// Registers the terminal effects (callbacks) with `handler`.
+    fn register_effects(terminal: &mut Terminal<'static>, handler: Handler) -> Result<(), Error> {
         terminal
             .register_effects(handler)?
             .with_on_pty_write()?
@@ -573,7 +592,15 @@ impl Screen {
             .with_on_clipboard_read()?
             .with_on_xtversion()?
             .with_on_size()?;
-        terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
+        Ok(())
+    }
+
+    /// Sets the default colors, the palette and the cursor style from
+    /// `options`.
+    fn apply_options(
+        terminal: &mut Terminal<'static>,
+        options: ScreenOptions,
+    ) -> Result<(), Error> {
         terminal
             .set_default_fg_color(Some(
                 options.foreground.unwrap_or(DEFAULT_FOREGROUND).into(),
@@ -589,15 +616,7 @@ impl Screen {
             }
             terminal.set_default_color_palette(Some(palette))?;
         }
-        Ok(Self {
-            terminal,
-            encoder: libghostty_vt::key::Encoder::new()?,
-            mouse: crate::mouse::MouseEncoder::new()?,
-            mouse_reset_pending: false,
-            reader: Reader::new()?,
-            gesture: Gesture::new()?,
-            selection_digest: None,
-        })
+        Ok(())
     }
 
     /// Processes output of the child process (text and control sequences).
@@ -806,14 +825,14 @@ impl Screen {
     /// from the terminal's current modes. The result may be empty (for
     /// example a release in the legacy encoding, or a composing key).
     pub fn encode_key(&mut self, event: &KeyEvent) -> Result<Vec<u8>, Error> {
-        self.encoder.set_options_from_terminal(&self.terminal);
+        self.key_encoder.set_options_from_terminal(&self.terminal);
         // When the flags cannot be read, assume the kitty protocol: the
         // legacy C0 rule then stays off.
         let kitty_flags = self
             .terminal
             .kitty_keyboard_flags()
-            .unwrap_or(libghostty_vt::key::KittyKeyFlags::ALL);
-        crate::input::encode(&mut self.encoder, kitty_flags, event)
+            .unwrap_or(key::KittyKeyFlags::ALL);
+        crate::input::encode(&mut self.key_encoder, kitty_flags, event)
     }
 
     /// Tells whether a program has the mouse: one of the tracking modes 9,
@@ -835,11 +854,11 @@ impl Screen {
     /// the format taken from the terminal's current modes. `event`'s
     /// position is in device pixels from the top-left corner of the grid.
     /// The result is empty when the program gets nothing (see
-    /// [`MouseEvent`](crate::MouseEvent), and: no mode is on, the cell size
+    /// [`MouseEvent`], and: no mode is on, the cell size
     /// is unknown, motion stays in the same cell, the X10 format cannot
     /// say a column or row beyond 223, a press outside the grid in mode
     /// 1000).
-    pub fn encode_mouse(&mut self, event: &crate::MouseEvent) -> Result<Vec<u8>, Error> {
+    pub fn encode_mouse(&mut self, event: &MouseEvent) -> Result<Vec<u8>, Error> {
         if self.mouse_reset_pending {
             return Ok(Vec::new());
         }

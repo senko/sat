@@ -13,7 +13,7 @@
 use libghostty_vt::{
     RenderState,
     render::{CellIteration, CellIterator, Dirty, RowId, RowIterator},
-    screen::{CellContentTag, CellWide},
+    screen::{Cell as RawCell, CellContentTag, CellWide},
     style::{StyleColor, Underline as VtUnderline},
     terminal::CursorStyle,
 };
@@ -391,6 +391,67 @@ fn palette_color(color: StyleColor, palette: &[libghostty_vt::color::Rgb; 256]) 
     }
 }
 
+/// The style of one cell.
+fn cell_style(
+    raw: RawCell,
+    cell: &CellIteration<'static, '_>,
+    palette: &[libghostty_vt::color::Rgb; 256],
+) -> Result<CellStyle, Error> {
+    let mut style = CellStyle::default();
+    if raw.has_styling().unwrap_or(false) {
+        let s = cell.style()?;
+        style = CellStyle {
+            fg: rgb_opt(cell.fg_color()?),
+            bg: rgb_opt(cell.bg_color()?),
+            underline_color: palette_color(s.underline_color, palette),
+            bold: s.bold,
+            italic: s.italic,
+            faint: s.faint,
+            inverse: s.inverse,
+            invisible: s.invisible,
+            strikethrough: s.strikethrough,
+            overline: s.overline,
+            underline: underline(s.underline),
+        };
+    } else if matches!(
+        raw.content_tag(),
+        Ok(CellContentTag::BgColorPalette | CellContentTag::BgColorRgb)
+    ) {
+        style.bg = rgb_opt(cell.bg_color()?);
+    }
+    Ok(style)
+}
+
+/// Appends the text of one cell to `out.text`: its grapheme cluster, or a
+/// space when it has none.
+fn push_cell_text(
+    raw: RawCell,
+    wide: CellWide,
+    cell: &CellIteration<'static, '_>,
+    grapheme: &mut String,
+    out: &mut Row,
+) -> Result<(), Error> {
+    let mut pushed = false;
+    if wide != CellWide::SpacerHead && raw.has_text().unwrap_or(false) {
+        cell.graphemes_utf8(grapheme)?;
+        truncate_at_char(grapheme, MAX_CLUSTER_BYTES);
+        // The terminal executes control characters and does not store
+        // them; this keeps NUL and other controls out of the shaper
+        // whatever the engine does.
+        if grapheme.contains(char::is_control) {
+            grapheme.retain(|c| !c.is_control());
+        }
+        if !grapheme.is_empty() {
+            out.text.push_str(grapheme);
+            pushed = true;
+        }
+    }
+    if !pushed {
+        out.text.push(' ');
+    }
+    Ok(())
+}
+
 /// Reads the cells of one row into `out`.
 fn read_cells(
     cells: &mut CellIteration<'static, '_>,
@@ -407,47 +468,9 @@ fn read_cells(
         if wide == CellWide::SpacerTail {
             continue;
         }
-        let mut style = CellStyle::default();
-        if raw.has_styling().unwrap_or(false) {
-            let s = cell.style()?;
-            style = CellStyle {
-                fg: rgb_opt(cell.fg_color()?),
-                bg: rgb_opt(cell.bg_color()?),
-                underline_color: palette_color(s.underline_color, palette),
-                bold: s.bold,
-                italic: s.italic,
-                faint: s.faint,
-                inverse: s.inverse,
-                invisible: s.invisible,
-                strikethrough: s.strikethrough,
-                overline: s.overline,
-                underline: underline(s.underline),
-            };
-        } else if matches!(
-            raw.content_tag(),
-            Ok(CellContentTag::BgColorPalette | CellContentTag::BgColorRgb)
-        ) {
-            style.bg = rgb_opt(cell.bg_color()?);
-        }
+        let style = cell_style(raw, cell, palette)?;
         let byte = u32::try_from(out.text.len()).unwrap_or(u32::MAX);
-        let mut pushed = false;
-        if wide != CellWide::SpacerHead && raw.has_text().unwrap_or(false) {
-            cell.graphemes_utf8(grapheme)?;
-            truncate_at_char(grapheme, MAX_CLUSTER_BYTES);
-            // The terminal executes control characters and does not store
-            // them; this keeps NUL and other controls out of the shaper
-            // whatever the engine does.
-            if grapheme.contains(char::is_control) {
-                grapheme.retain(|c| !c.is_control());
-            }
-            if !grapheme.is_empty() {
-                out.text.push_str(grapheme);
-                pushed = true;
-            }
-        }
-        if !pushed {
-            out.text.push(' ');
-        }
+        push_cell_text(raw, wide, cell, grapheme, out)?;
         out.cells.push(Cell {
             byte,
             col: x,

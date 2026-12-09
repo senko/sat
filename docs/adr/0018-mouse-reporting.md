@@ -1,7 +1,7 @@
 # ADR 0018: Mouse reporting
 
-Date: 2026-12-09. Status: accepted (the `sat-term` part; the GUI routing
-is a separate feature and extends this ADR).
+Date: 2026-12-09. Status: accepted (the `sat-term` part; addenda for
+the GUI: feature 2a and feature 2b).
 
 ## Context
 
@@ -197,23 +197,6 @@ Shift+middle pastes PRIMARY (the gestures, as before).
 **Automation.** `MouseClick`, `MouseDrag` and `Scroll` run through the same
 routing without modifiers (ADR 0009 addendum of 2026-12-09). The view has
 the widget name `view-ID`.
-
-**Hooks for feature 2b.**
-
-- Focus click: add a field (for example "the view or the window had no
-  focus") to `PressContext` and a target (for example `Focus`) to
-  `PointerTarget`. `TerminalView::button_pressed` stores it in `Held`; the
-  legacy controller stops the press and the release of such a button
-  (today it stops `Report` only) and grabs the focus. The reported press
-  now calls `grab_focus` itself, because the gestures do not see it.
-- Pointer shape: `Terminal::program_has_mouse()` and Shift. Call the
-  update from the motion handler (`pointer_moved`), from the key
-  controller for Shift down and up, and after output that changes
-  `mouse_tracking()` (`Screen::feed` already notices the change).
-- Switch-off at the prompt: in `terminal.rs`, where the foreground program
-  is observed (`observe_program`), call `disable_mouse_reporting` when the
-  program ends. `Held` needs nothing: a reported button that is down then
-  gets its release report, which the encoder drops (no mode).
 
 **Not covered.** A press in the first few pixels of the view goes to the
 handle of the sidebar's `GtkPaned` (its input area reaches into the view),

@@ -8,8 +8,8 @@ M3 colours the row of a hidden shell by what happens in it. The owner chose
 the signals and four states (ground rules, "Decisions for M3"; works list
 in `docs/roadmap.md`). The survey (`docs/m3-survey.md`) lists the signals
 and how kitty and iTerm2 order them. This ADR records the rules of the
-state machine in `sat-term` (`activity`, no GTK). The GUI wiring is a
-separate feature.
+state machine in `sat-term` (`activity`, no GTK). For the GUI wiring, see the
+addendum.
 
 ## Decision
 

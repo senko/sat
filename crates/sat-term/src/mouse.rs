@@ -65,7 +65,7 @@ pub enum MouseButton {
 
 impl MouseButton {
     /// True for the four wheel buttons, which are reported as presses only.
-    pub fn is_wheel(self) -> bool {
+    pub(crate) fn is_wheel(self) -> bool {
         matches!(
             self,
             Self::WheelUp | Self::WheelDown | Self::WheelLeft | Self::WheelRight
@@ -129,7 +129,7 @@ impl MouseEncoder {
 
     /// Takes the modes and the format from `terminal` (the encoder holds
     /// no reference to it, so this runs before every event).
-    pub(crate) fn sync(&mut self, terminal: &Terminal<'_>) {
+    fn sync(&mut self, terminal: &Terminal<'_>) {
         self.encoder.set_options_from_terminal(terminal);
     }
 
@@ -174,7 +174,7 @@ impl MouseEncoder {
                 MouseAction::Motion => Action::Motion,
             })
             .set_button(event.button.map(MouseButton::to_engine))
-            .set_mods(engine_mods(event.mods))
+            .set_mods(reportable_mods(event.mods))
             .set_position(Position {
                 x: event.x.clamp(-MAX_POSITION, MAX_POSITION),
                 y: event.y.clamp(-MAX_POSITION, MAX_POSITION),
@@ -186,7 +186,7 @@ impl MouseEncoder {
 }
 
 /// Only Shift, Alt and Ctrl are mouse modifier bits.
-fn engine_mods(mods: Mods) -> Mods {
+fn reportable_mods(mods: Mods) -> Mods {
     mods & (Mods::SHIFT | Mods::ALT | Mods::CTRL)
 }
 

@@ -37,7 +37,7 @@ fn is_set_by_sat(name: &OsStr) -> bool {
 
 /// Builds the environment of the child from `base` (normally the caller's
 /// environment) and the chosen `term`.
-pub fn child_env(base: impl IntoIterator<Item = (OsString, OsString)>, term: &str) -> Env {
+pub(crate) fn child_env(base: impl IntoIterator<Item = (OsString, OsString)>, term: &str) -> Env {
     let mut env: Env = base
         .into_iter()
         .filter(|(name, _)| !is_removed(name) && !is_set_by_sat(name))

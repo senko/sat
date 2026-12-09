@@ -91,12 +91,6 @@ fn parse_sgr(text: &str) -> Vec<(u32, u32, u32, char)> {
         .collect()
 }
 
-/// Presses and releases `button` at the pointer's position.
-fn click(x: &Xtest<'_>, button: u8) {
-    x.press(button);
-    x.release(button);
-}
-
 #[test]
 fn buttons_are_reported_and_back_and_forward_are_not() {
     let sat = start("m-buttons", "1000;1006");
@@ -105,10 +99,10 @@ fn buttons_are_reported_and_back_and_forward_are_not() {
     x.move_to(cells.center(4, 2));
     let got = reports(&sat, || {
         for button in [xtest::LEFT, xtest::MIDDLE, xtest::RIGHT] {
-            click(&x, button);
+            x.click_button(button);
         }
-        click(&x, xtest::BACK);
-        click(&x, xtest::FORWARD);
+        x.click_button(xtest::BACK);
+        x.click_button(xtest::FORWARD);
     });
     let want = [
         sgr(0, 5, 3, 'M'),
@@ -128,7 +122,7 @@ fn the_x10_format_is_used_without_1006() {
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     // ESC [ M, then 32 + button (3: release), 32 + column, 32 + row.
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, "^[[M %#^[[M#%#");
 }
 
@@ -205,8 +199,8 @@ fn modifiers_are_reported() {
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     let got = reports(&sat, || {
-        x.with_keys(&[keysym::CONTROL_L], || click(&x, xtest::LEFT));
-        x.with_keys(&[keysym::ALT_L], || click(&x, xtest::RIGHT));
+        x.with_keys(&[keysym::CONTROL_L], || x.click_button(xtest::LEFT));
+        x.with_keys(&[keysym::ALT_L], || x.click_button(xtest::RIGHT));
         // Shift+wheel goes to the program, still vertical, with Shift.
         x.with_keys(&[keysym::SHIFT_L], || x.wheel(xtest::WHEEL_UP, 1));
         x.with_keys(&[keysym::CONTROL_L], || x.wheel(xtest::WHEEL_DOWN, 1));
@@ -261,12 +255,9 @@ fn a_release_outside_the_view_or_the_window_is_reported() {
 /// Shows "hello world" in row 5 from column 3 (0-based), with the cursor
 /// back at the top left for the program's output. Not in column 0: a press
 /// in the first pixels of the view goes to the handle of the paned.
-fn show_text(sat: &Sat) {
-    clear(sat);
-    sat.feed_output(SHELL, b"\x1b[6;4Hhello world\x1b[H");
-}
+const HELLO: &str = "\x1b[6;4Hhello world\x1b[H";
 
-/// Drags over "hello" of [`show_text`] with the left button and the keys
+/// Drags over "hello" of [`HELLO`] with the left button and the keys
 /// `modifiers` down.
 fn drag_over_hello(x: &Xtest<'_>, cells: &Cells, modifiers: &[u32]) {
     x.with_keys(modifiers, || {
@@ -296,21 +287,21 @@ fn shift_keeps_the_selection_while_a_program_has_the_mouse() {
     let cells = sat.cells(SHELL);
     let shift = [keysym::SHIFT_L];
 
-    show_text(&sat);
+    sat.show(HELLO);
     drag_over_hello(&x, &cells, &shift);
     assert_eq!(sat.selection_text(SHELL), "hello");
     assert_eq!(sat.clipboard_text("primary"), "hello");
     x.move_to(cells.center(11, 5));
     x.with_keys(&shift, || {
-        click(&x, xtest::LEFT);
-        click(&x, xtest::LEFT);
+        x.click_button(xtest::LEFT);
+        x.click_button(xtest::LEFT);
     });
     assert_eq!(sat.selection_text(SHELL), "world");
     // Another cell, so that the next clicks count from one.
     x.move_to(cells.center(5, 5));
     x.with_keys(&shift, || {
         for _ in 0..3 {
-            click(&x, xtest::LEFT);
+            x.click_button(xtest::LEFT);
         }
     });
     assert_eq!(sat.selection_text(SHELL), "hello world");
@@ -337,7 +328,7 @@ fn shift_keeps_the_selection_while_a_program_has_the_mouse() {
     // Shift+middle pastes the primary selection.
     sat.set_clipboard_text("primary", "pasted");
     clear(&sat);
-    x.with_keys(&shift, || click(&x, xtest::MIDDLE));
+    x.with_keys(&shift, || x.click_button(xtest::MIDDLE));
     sat.expect_text(SHELL, "pasted", WAIT);
     assert_eq!(printed(&sat), "pasted");
 }
@@ -348,11 +339,11 @@ fn a_reported_middle_click_does_not_paste() {
     let x = Xtest::connect(&sat);
     sat.set_clipboard_text("primary", "pasted");
     x.move_to(sat.cells(SHELL).center(4, 2));
-    let got = reports(&sat, || click(&x, xtest::MIDDLE));
+    let got = reports(&sat, || x.click_button(xtest::MIDDLE));
     assert_eq!(got, [sgr(1, 5, 3, 'M'), sgr(1, 5, 3, 'm')].concat());
     // A paste would be asynchronous: another round trip through the
     // program, and still nothing.
-    let got = reports(&sat, || click(&x, xtest::RIGHT));
+    let got = reports(&sat, || x.click_button(xtest::RIGHT));
     assert_eq!(got, [sgr(2, 5, 3, 'M'), sgr(2, 5, 3, 'm')].concat());
 }
 
@@ -365,23 +356,17 @@ fn fill_scrollback(sat: &Sat) {
     sat.feed_output(SHELL, lines.as_bytes());
 }
 
-/// True when the view of shell 1 shows the bottom.
-fn at_bottom(sat: &Sat) -> bool {
-    let (offset, total, visible) = sat.scroll_position(SHELL);
-    offset + visible >= total
-}
-
 #[test]
 fn the_wheel_goes_to_the_program_not_to_the_scrollback_or_arrow_keys() {
     let sat = start("m-no-scroll", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     fill_scrollback(&sat);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
     x.move_to(cells.center(4, 2));
     let got = reports(&sat, || x.wheel(xtest::WHEEL_UP, 3));
     assert_eq!(got, sgr(64, 5, 3, 'M').repeat(3));
-    assert!(at_bottom(&sat), "{:?}", sat.scroll_position(SHELL));
+    assert!(sat.at_bottom(), "{:?}", sat.scroll_position(SHELL));
     // The automation method goes the same way, at the last position.
     let got = reports(&sat, || sat.scroll(SHELL, -1.0));
     assert_eq!(got, sgr(64, 5, 3, 'M'));
@@ -398,7 +383,7 @@ fn a_reported_press_or_wheel_step_clears_the_selection() {
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let select = || {
-        show_text(&sat);
+        sat.show(HELLO);
         drag_over_hello(&x, &cells, &[keysym::SHIFT_L]);
         assert_eq!(sat.selection_text(SHELL), "hello");
     };
@@ -422,7 +407,7 @@ fn a_scrolled_back_view_keeps_the_mouse() {
     let cells = sat.cells(SHELL);
     fill_scrollback(&sat);
     sat.send_keys(SHELL, &["<Shift>Page_Up"]);
-    assert!(!at_bottom(&sat));
+    assert!(!sat.at_bottom());
     let (offset, _, _) = sat.scroll_position(SHELL);
     // A drag selects (the row shows "line N").
     drag_back_over(&x, &cells, 2, 4);
@@ -440,7 +425,7 @@ fn a_scrolled_back_view_keeps_the_mouse() {
     assert!(before.ends_with("line 200"), "{before:?}");
     // At the bottom the program gets the mouse again.
     x.move_to(cells.center(4, 2));
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
 }
 
@@ -451,12 +436,12 @@ fn without_tracking_the_mouse_is_sats() {
     sat.feed_output(SHELL, b"\x1b[?1000l");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
-    show_text(&sat);
+    sat.show(HELLO);
     drag_over_hello(&x, &cells, &[]);
     assert_eq!(sat.selection_text(SHELL), "hello");
     // The middle button pastes PRIMARY.
     x.move_to(cells.center(8, 2));
-    click(&x, xtest::MIDDLE);
+    x.click_button(xtest::MIDDLE);
     sat.wait_for(
         "the paste",
         |sat| sat.screen_text(SHELL),
@@ -469,7 +454,7 @@ fn without_tracking_the_mouse_is_sats() {
     let (after, _, _) = sat.scroll_position(SHELL);
     assert_eq!(after + 3, offset);
     let got = reports(&sat, || {
-        click(&x, xtest::RIGHT);
+        x.click_button(xtest::RIGHT);
         x.move_to(cells.center(2, 2));
     });
     assert_eq!(got, "");
@@ -496,7 +481,7 @@ fn the_automation_methods_follow_the_same_routing() {
     );
     // Without tracking, MouseDrag selects as before.
     sat.feed_output(SHELL, b"\x1b[?1002l");
-    show_text(&sat);
+    sat.show(HELLO);
     sat.mouse_drag(SHELL, (3, 5), (7, 5));
     assert_eq!(sat.selection_text(SHELL), "hello");
 }
@@ -521,7 +506,7 @@ fn a_shell_switch_with_a_button_down_releases_it() {
         [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat()
     );
     // The next press is reported as usual; shell 2 got nothing.
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 7, 4, 'M'), sgr(0, 7, 4, 'm')].concat());
     let text = sat.screen_text(2);
     assert!(!text.contains("[<"), "{text}");
@@ -554,7 +539,7 @@ fn a_flood_of_mode_changes_breaks_nothing() {
         x.release(xtest::RIGHT);
         x.wheel(xtest::WHEEL_UP, 1);
         x.wheel(xtest::WHEEL_RIGHT, 1);
-        x.with_keys(&shift, || click(&x, xtest::LEFT));
+        x.with_keys(&shift, || x.click_button(xtest::LEFT));
         x.move_to(cells.center(col + 5, 1));
     }
     std::fs::write(sat.home().join("stop"), b"").expect("write the stop file");
@@ -599,7 +584,7 @@ fn two_buttons_held_at_once_each_get_one_release() {
     .concat();
     assert_eq!(got, want);
     // Nothing is left down: the next click is a plain press and release.
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 7, 3, 'M'), sgr(0, 7, 3, 'm')].concat());
 }
 
@@ -620,7 +605,7 @@ fn tracking_off_between_press_and_release_leaves_nothing_stuck() {
     });
     assert_eq!(got, sgr(0, 5, 3, 'M'));
     // The next press is sat's: a drag selects.
-    show_text(&sat);
+    sat.show(HELLO);
     drag_over_hello(&x, &cells, &[]);
     assert_eq!(sat.selection_text(SHELL), "hello");
 }
@@ -630,11 +615,11 @@ fn a_reported_press_after_a_shift_selection_clears_it() {
     let sat = start("m-shift-then-press", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
-    show_text(&sat);
+    sat.show(HELLO);
     drag_over_hello(&x, &cells, &[keysym::SHIFT_L]);
     assert_eq!(sat.selection_text(SHELL), "hello");
     x.move_to(cells.center(8, 2));
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 9, 3, 'M'), sgr(0, 9, 3, 'm')].concat());
     assert_eq!(sat.selection_text(SHELL), "");
 }
@@ -654,7 +639,7 @@ fn a_focus_click_from_the_sidebar_only_focuses() {
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.set_clipboard_text("primary", "pasted");
-    show_text(&sat);
+    sat.show(HELLO);
     // A drag: not reported, and no selection.
     focus_sidebar(&sat, &x);
     drag_over_hello(&x, &cells, &[]);
@@ -664,12 +649,12 @@ fn a_focus_click_from_the_sidebar_only_focuses() {
     for button in [xtest::MIDDLE, xtest::RIGHT] {
         focus_sidebar(&sat, &x);
         x.move_to(cells.center(8, 2));
-        click(&x, button);
+        x.click_button(button);
         assert_eq!(sat.visible_shell(), (SHELL, true));
     }
     // The next click is reported, and nothing came before it.
     x.move_to(cells.center(4, 2));
-    click(&x, xtest::LEFT);
+    x.click_button(xtest::LEFT);
     assert_eq!(
         printed(&sat),
         [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat()
@@ -682,7 +667,7 @@ fn a_focus_click_from_another_window_only_focuses() {
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.set_clipboard_text("primary", "pasted");
-    show_text(&sat);
+    sat.show(HELLO);
     // The window manager activates the window, then passes the press on
     // (mutter on X11): the view has the focus at the press.
     x.focus_other_window();
@@ -693,7 +678,7 @@ fn a_focus_click_from_another_window_only_focuses() {
     assert_eq!(sat.visible_shell(), (SHELL, true));
     assert_eq!(sat.selection_text(SHELL), "");
     // The next click, without a motion before it, is reported.
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 8, 6, 'M'), sgr(0, 8, 6, 'm')].concat());
 
     // The press reaches the inactive window, and the window manager
@@ -710,7 +695,7 @@ fn a_focus_click_from_another_window_only_focuses() {
     x.focus_window();
     // The user moves on and clicks: reported, and nothing came before.
     x.move_to(cells.center(4, 2));
-    click(&x, xtest::LEFT);
+    x.click_button(xtest::LEFT);
     assert_eq!(
         printed(&sat),
         [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat()
@@ -723,7 +708,7 @@ fn a_focus_click_without_a_program_that_has_the_mouse_selects() {
     sat.feed_output(SHELL, b"\x1b[?1002l");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
-    show_text(&sat);
+    sat.show(HELLO);
     focus_sidebar(&sat, &x);
     drag_over_hello(&x, &cells, &[]);
     assert_eq!(sat.visible_shell(), (SHELL, true));
@@ -798,26 +783,12 @@ fn the_pointer_is_an_arrow_while_the_program_has_the_mouse() {
     }
 }
 
-/// Runs `command` in shell 1 (an empty one runs nothing) and waits for
-/// the marker that `printf 'TAG-%s ' 42` prints after it (no line break
-/// after the marker).
-fn run_then_mark(sat: &Sat, command: &str, tag: &str) {
-    let mark = format!("printf '{tag}-%s ' $((40+2))");
-    let line = if command.is_empty() {
-        format!("{mark}\n")
-    } else {
-        format!("{command}; {mark}\n")
-    };
-    sat.send_text(SHELL, &line);
-    sat.expect_text(SHELL, &format!("{tag}-42"), WAIT);
-}
-
 /// Clicks at the prompt after the marker `TAG-42` and types `|`. Returns
 /// the text after the marker: the prompt and `|`, with nothing between
 /// them when the click was not reported.
 fn click_at_prompt(sat: &Sat, x: &Xtest<'_>, tag: &str) -> String {
     x.move_to(sat.cells(SHELL).center(10, 1));
-    click(x, xtest::LEFT);
+    x.click_button(xtest::LEFT);
     sat.send_text(SHELL, "|");
     sat.expect_text(SHELL, "|", WAIT);
     let text = sat.screen_text(SHELL);
@@ -861,12 +832,12 @@ fn a_program_that_keeps_running_keeps_the_mouse() {
     // nothing.
     sat.show_shell(SHELL);
     x.move_to(cells.center(4, 2));
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
     expect_shape(&sat, ARROW);
     // Ctrl+C ends it: back at the prompt, the mouse is off.
     sat.send_text(SHELL, "\x03");
-    run_then_mark(&sat, "", "back");
+    sat.run_marked_inline(SHELL, "", "back");
     expect_shape(&sat, IBEAM);
     let after = click_at_prompt(&sat, &x, "back");
     assert!(after.trim_end().ends_with("$ |"), "{after:?}");
@@ -923,7 +894,7 @@ fn the_pixel_formats_report_what_the_widget_supplies() {
     // pixels, so allow 3 (much less than a cell).
     for (col, row) in [(4u32, 2u32), (10, 5)] {
         x.move_to(cells.center(col, row));
-        let got = reports(&sat, || click(&x, xtest::LEFT));
+        let got = reports(&sat, || x.click_button(xtest::LEFT));
         let events = parse_sgr(&got);
         assert_eq!(events.len(), 2, "{got}");
         let want_x = (f64::from(col) + 0.5) * f64::from(cell_w);
@@ -942,7 +913,7 @@ fn the_pixel_formats_report_what_the_widget_supplies() {
     // 1015 (urxvt): decimal, cells from 1, button code plus 32.
     sat.feed_output(SHELL, b"\x1b[?1016l\x1b[?1015h");
     x.move_to(cells.center(4, 2));
-    let got = reports(&sat, || click(&x, xtest::LEFT));
+    let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, "^[[32;5;3M^[[35;5;3M");
 }
 
@@ -1020,12 +991,12 @@ fn the_mouse_goes_off_when_the_program_is_suspended() {
     sat.send_text(SHELL, "\x1a");
     sat.expect_text(SHELL, "Stopped", WAIT);
     expect_shape(&sat, IBEAM);
-    run_then_mark(&sat, "", "stopped");
+    sat.run_marked_inline(SHELL, "", "stopped");
     let after = click_at_prompt(&sat, &x, "stopped");
     assert!(after.trim_end().ends_with("$ |"), "{after:?}");
     // The stopped job is not left behind (Ctrl+U drops the typed `|`).
     sat.send_text(SHELL, "\x15");
-    run_then_mark(&sat, "kill -9 %1", "cleaned");
+    sat.run_marked_inline(SHELL, "kill -9 %1", "cleaned");
 }
 
 #[test]
@@ -1056,7 +1027,7 @@ fn a_flood_in_one_shell_leaves_the_mouse_of_another_alone() {
     x.move_to(cells.center(4, 2));
     for _ in 0..3 {
         expect_shape_in(&sat, 2, ARROW);
-        let got = reports_in(&sat, 2, || click(&x, xtest::LEFT));
+        let got = reports_in(&sat, 2, || x.click_button(xtest::LEFT));
         assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
     }
     std::fs::write(sat.home().join("stop"), b"").expect("write the stop file");
@@ -1064,7 +1035,7 @@ fn a_flood_in_one_shell_leaves_the_mouse_of_another_alone() {
     // After it: the same.
     expect_shape_in(&sat, 2, ARROW);
     x.move_to(cells.center(6, 3));
-    let got = reports_in(&sat, 2, || click(&x, xtest::RIGHT));
+    let got = reports_in(&sat, 2, || x.click_button(xtest::RIGHT));
     assert_eq!(got, [sgr(2, 7, 4, 'M'), sgr(2, 7, 4, 'm')].concat());
     // The flood's own shell is back to sat's mouse (the reset at its end).
     sat.show_shell(SHELL);

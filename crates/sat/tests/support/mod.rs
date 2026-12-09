@@ -1778,6 +1778,25 @@ impl Sat {
         self.expect_text(id, &format!("{tag}-42"), WAIT);
     }
 
+    /// Like [`Sat::run_marked`], with the marker `printf 'TAG-%s ' 42`: no
+    /// line break after it, so that the prompt follows on the same line.
+    pub(crate) fn run_marked_inline(&self, id: u64, command: &str, tag: &str) {
+        let mark = format!("printf '{tag}-%s ' $((40+2))");
+        let line = if command.is_empty() {
+            format!("{mark}\n")
+        } else {
+            format!("{command}; {mark}\n")
+        };
+        self.send_text(id, &line);
+        self.expect_text(id, &format!("{tag}-42"), WAIT);
+    }
+
+    /// True when the view of shell `SHELL` shows the bottom of the scrollback.
+    pub(crate) fn at_bottom(&self) -> bool {
+        let (offset, total, visible) = self.scroll_position(SHELL);
+        offset + visible >= total
+    }
+
     /// Starts sat with project 1 (shells 1 to `in_first`) and project 2
     /// (shell `in_first + 1`), waits for all prompts and shows shell
     /// `shown`.

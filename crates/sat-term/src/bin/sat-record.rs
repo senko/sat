@@ -297,6 +297,45 @@ struct Runner {
     log: Vec<(u128, u128, bool)>,
 }
 
+/// Runs the action of `step` (number `index`, 0-based) and says whether
+/// the step is finished. `waited` is the time since the step began.
+fn step_ready(
+    step: &Step,
+    index: usize,
+    session: &mut Session,
+    output: &[u8],
+    waited: Duration,
+) -> Result<bool, String> {
+    let ready = match &step.action {
+        StepAction::Expect(text) => session
+            .screen()
+            .plain_text()
+            .map_err(|e| e.to_string())?
+            .contains(text.as_str()),
+        StepAction::ExpectBytes(bytes) => output
+            .windows(bytes.len().max(1))
+            .any(|w| w == bytes.as_slice()),
+        StepAction::Send(bytes) => {
+            session.write_input(bytes).map_err(|e| e.to_string())?;
+            true
+        }
+        StepAction::Focus(gained) => {
+            if session.screen().encode_focus(*gained).is_none() {
+                eprintln!(
+                    "sat-record: warning: step {}: the program has not enabled focus \
+                     reporting (mode 1004); nothing is sent: {}",
+                    index + 1,
+                    step.text
+                );
+            }
+            session.send_focus(*gained).map_err(|e| e.to_string())?;
+            true
+        }
+        StepAction::Wait(d) => waited >= *d,
+    };
+    Ok(ready)
+}
+
 impl Runner {
     fn new(steps: Vec<Step>, now: Instant) -> Self {
         Self {
@@ -321,33 +360,7 @@ impl Runner {
     ) -> Result<(), String> {
         while let Some(step) = self.steps.get(self.next) {
             let waited = now.saturating_duration_since(self.started);
-            let ready = match &step.action {
-                StepAction::Expect(text) => session
-                    .screen()
-                    .plain_text()
-                    .map_err(|e| e.to_string())?
-                    .contains(text.as_str()),
-                StepAction::ExpectBytes(bytes) => output
-                    .windows(bytes.len().max(1))
-                    .any(|w| w == bytes.as_slice()),
-                StepAction::Send(bytes) => {
-                    session.write_input(bytes).map_err(|e| e.to_string())?;
-                    true
-                }
-                StepAction::Focus(gained) => {
-                    if session.screen().encode_focus(*gained).is_none() {
-                        eprintln!(
-                            "sat-record: warning: step {}: the program has not enabled focus \
-                             reporting (mode 1004); nothing is sent: {}",
-                            self.next + 1,
-                            step.text
-                        );
-                    }
-                    session.send_focus(*gained).map_err(|e| e.to_string())?;
-                    true
-                }
-                StepAction::Wait(d) => waited >= *d,
-            };
+            let ready = step_ready(step, self.next, session, output, waited)?;
             // The step timeout and `optional` do not apply to `wait`.
             let expired =
                 !ready && waited >= step.timeout && !matches!(step.action, StepAction::Wait(_));

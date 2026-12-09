@@ -1,6 +1,7 @@
 //! Who gets a mouse button: the program (mouse reports) or sat (selection,
-//! middle-click paste). No GTK here; [`super::pointer`] has the event
-//! handling (ADR 0018, addendum "GUI").
+//! middle-click paste). No widgets and no event loop here (only GDK
+//! constants and modifier types); [`super::pointer`] has the event handling
+//! (ADR 0018, addendum "GUI").
 //!
 //! [`pointer_target`] is the one place that decides, at each press. The
 //! decision holds until the release of the button ([`Held`]), so that the

@@ -57,7 +57,7 @@ impl KeyEvent {
 
 /// True for a key that only changes the state of the modifiers: Shift,
 /// Control, Alt, Super (Meta) and the lock keys.
-pub fn is_modifier_key(key: Key) -> bool {
+pub(crate) fn is_modifier_key(key: Key) -> bool {
     matches!(
         key,
         Key::ShiftLeft

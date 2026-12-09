@@ -218,6 +218,12 @@ impl<'a> Xtest<'a> {
         self.release(LEFT);
     }
 
+    /// Presses and releases `button` at the pointer's position.
+    pub(crate) fn click_button(&self, button: u8) {
+        self.press(button);
+        self.release(button);
+    }
+
     /// `steps` wheel steps (button [`WHEEL_UP`], [`WHEEL_DOWN`],
     /// [`WHEEL_LEFT`] or [`WHEEL_RIGHT`]) at the pointer's position.
     pub(crate) fn wheel(&self, button: u8, steps: u32) {

@@ -27,12 +27,6 @@ fn numbers(sat: &Sat) -> Vec<u32> {
         .collect()
 }
 
-/// True when the viewport shows the bottom.
-fn at_bottom(sat: &Sat) -> bool {
-    let (offset, total, visible) = sat.scroll_position(SHELL);
-    offset + visible >= total
-}
-
 /// Replaces the shell with `cat -v` (see `Sat::exec_cat`), then clears the
 /// screen. `prefix` is a command line before that.
 fn start_cat(sat: &Sat, prefix: &str) {
@@ -43,7 +37,7 @@ fn start_cat(sat: &Sat, prefix: &str) {
 #[test]
 fn wheel_scrolls_the_scrollback() {
     let sat = start_with_numbers("s-wheel", 3000);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
     let (offset, total, visible) = sat.scroll_position(SHELL);
     assert!(total > 3000 && visible > 10, "{total} {visible}");
     let bottom = numbers(&sat);
@@ -56,10 +50,10 @@ fn wheel_scrolls_the_scrollback() {
     let up = numbers(&sat);
     assert!(!up.contains(&3000), "the last number is still visible");
     assert!(up.first() < bottom.first(), "{up:?} {bottom:?}");
-    assert!(!at_bottom(&sat));
+    assert!(!sat.at_bottom());
 
     sat.scroll(SHELL, 10.0);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
     assert_eq!(numbers(&sat), bottom);
 }
 
@@ -111,9 +105,9 @@ fn typing_returns_to_the_bottom() {
     ];
     for send in senders {
         sat.scroll(SHELL, -20.0);
-        assert!(!at_bottom(&sat));
+        assert!(!sat.at_bottom());
         send(&sat);
-        assert!(at_bottom(&sat));
+        assert!(sat.at_bottom());
     }
 }
 
@@ -133,7 +127,7 @@ fn page_keys_without_shift_go_to_the_program() {
     sat.send_keys(SHELL, &["bar", "<Alt>Page_Up", "<Alt>Page_Down", "bar"]);
     sat.expect_text(SHELL, "|^[[5;3~^[[6;3~|", WAIT);
     assert_eq!(sat.scroll_position(SHELL), position);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
 }
 
 #[test]
@@ -207,7 +201,7 @@ fn output_keeps_the_viewport_where_the_user_reads() {
     sat.scroll(SHELL, -30.0);
     let text = sat.screen_text(SHELL);
     let position = sat.scroll_position(SHELL);
-    assert!(!at_bottom(&sat));
+    assert!(!sat.at_bottom());
     // Output as if the shell wrote it (a command would first scroll to the
     // bottom, because typing does).
     let more = (3001..3101).fold(String::new(), |s, n| s + &format!("{n}\r\n"));
@@ -217,7 +211,7 @@ fn output_keeps_the_viewport_where_the_user_reads() {
     assert_eq!(after.0, position.0, "the offset changed");
     assert_eq!(after.1, position.1 + 100, "the total did not grow");
     sat.scroll(SHELL, 1000.0);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
     assert_eq!(numbers(&sat).last(), Some(&3100));
 }
 
@@ -250,7 +244,7 @@ fn scroll_rejects_hostile_arguments() {
     sat.scroll(SHELL, 0.0);
     sat.scroll(SHELL, -10_000.0);
     sat.scroll(SHELL, 10_000.0);
-    assert!(at_bottom(&sat));
+    assert!(sat.at_bottom());
 }
 
 /// `scrollback-lines = 100` in the config file limits the scrollback: after

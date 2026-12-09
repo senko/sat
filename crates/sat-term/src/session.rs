@@ -73,7 +73,7 @@ pub struct SessionOptions {
     /// Cell size in pixels (width, height); `(0, 0)` when unknown.
     pub cell_px: (u32, u32),
     /// The environment that the child inherits. `None` means the
-    /// environment of the caller. [`env::child_env`] changes it.
+    /// environment of the caller. The session changes it (see [`env`]).
     pub base_env: Option<Env>,
     /// Overrides `TERM` (default: `xterm-ghostty` if its terminfo entry
     /// exists, else `xterm-256color`).
@@ -215,6 +215,34 @@ fn open_pty(
     Ok((pty, pts))
 }
 
+/// Opens a PTY of size `size` and starts `program` on it with exactly the
+/// environment `child_env`, in `cwd` if given. The PTY is non-blocking.
+fn start_child(
+    program: &OsStr,
+    args: &[OsString],
+    child_env: Env,
+    cwd: Option<PathBuf>,
+    size: pty_process::Size,
+) -> Result<(pty_process::blocking::Pty, Child), Error> {
+    let spawn_err = |source| Error::Spawn {
+        program: program.to_string_lossy().into_owned(),
+        source,
+    };
+    let (pty, pts) = open_pty(size).map_err(spawn_err)?;
+    let mut command = pty_process::blocking::Command::new(program)
+        .args(args)
+        .env_clear()
+        .envs(child_env);
+    if let Some(dir) = cwd {
+        command = command.current_dir(dir);
+    }
+    let child = command.spawn(pts).map_err(spawn_err)?;
+
+    let flags = fcntl_getfl(&pty).map_err(|e| io_err("fcntl(F_GETFL)", e))?;
+    fcntl_setfl(&pty, flags | OFlags::NONBLOCK).map_err(|e| io_err("fcntl(F_SETFL)", e))?;
+    Ok((pty, child))
+}
+
 impl Session {
     /// Starts the child on a new PTY.
     pub fn spawn(options: SessionOptions) -> Result<Self, Error> {
@@ -237,26 +265,10 @@ impl Session {
             .unwrap_or_else(|| env::choose_term(&base).to_owned());
         let child_env = env::child_env(base, &term);
 
-        let program_name = program.to_string_lossy().into_owned();
-        let spawn_err = |source| Error::Spawn {
-            program: program_name.clone(),
-            source,
-        };
         let (cw, ch) = options.cell_px;
         let size =
             pty_process::Size::new_with_pixel(rows, cols, pixels(cols, cw), pixels(rows, ch));
-        let (pty, pts) = open_pty(size).map_err(spawn_err)?;
-        let mut command = pty_process::blocking::Command::new(&program)
-            .args(&options.args)
-            .env_clear()
-            .envs(child_env);
-        if let Some(dir) = cwd {
-            command = command.current_dir(dir);
-        }
-        let child = command.spawn(pts).map_err(spawn_err)?;
-
-        let flags = fcntl_getfl(&pty).map_err(|e| io_err("fcntl(F_GETFL)", e))?;
-        fcntl_setfl(&pty, flags | OFlags::NONBLOCK).map_err(|e| io_err("fcntl(F_SETFL)", e))?;
+        let (pty, child) = start_child(&program, &options.args, child_env, cwd, size)?;
 
         let mut screen = Screen::with_options(cols, rows, options.screen.clone())?;
         if cw > 0 && ch > 0 {

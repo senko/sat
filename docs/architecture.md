@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting. |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
@@ -254,7 +254,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   and `intercept()`, the one place where sat takes keys for itself before
   the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
 - Mouse ([ADR 0018](adr/0018-mouse-reporting.md), addenda "GUI" and
-  "GUI (M4 feature 2b)"): `view/route.rs` (no GTK calls) has
+  "GUI (M4 feature 2b)"): `view/route.rs` (no widgets and no event
+  loop; it only uses GDK constants) has
   `pointer_target`, the one place that decides at each press whether the
   program (mouse reports), sat (selection, paste) or nobody (the focus
   click) gets a button; `Held`, which keeps that decision per button until

@@ -3,6 +3,30 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M4 maintenance pass
+
+Two read-only reviewers (sat-term and sat-core; sat), one implementer, a
+review of the diff. `just check` passes; behaviour is unchanged.
+
+- sat-term: `Screen::with_options`, `Session::spawn`, `read_cells` and
+  `sat-record`'s `advance` split into smaller functions (pure moves); the
+  key encoder field is `key_encoder` next to the mouse encoder; imports
+  instead of inline paths; `MouseEncoder::sync` private,
+  `reportable_mods` instead of `engine_mods`; `MouseButton::is_wheel`,
+  `input::is_modifier_key` and `env::child_env` crate-private.
+- sat: view.rs `setup_input` split per controller (same order);
+  `ROWS_PER_WHEEL_STEP` and `send_input` private.
+- Tests: `Sat::run_marked_inline`, `Sat::at_bottom` and
+  `Xtest::click_button` in the harness instead of copies in mouse.rs and
+  scroll.rs. The flaky drag test (`dnd.rs`) now moves the pointer by a
+  pixel while the drop target has not seen it; it stays on the flaky list
+  until it has passed in the full runs of the next milestone.
+- Docs: ADR 0018 (status, the stale plan text for feature 2b), ADR 0017
+  (context), architecture.md (sat-term at M4, the routing module),
+  testing.md (the exit-test mouse tests), the hostile README.
+
+M4 is ready for the owner checks.
+
 ## 2026-12-09: M4 exit test
 
 Measured on 054d825, release, Xvfb, cairo, load 0.15-0.5 (no build):
