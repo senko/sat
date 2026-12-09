@@ -264,16 +264,16 @@ impl Terminal {
         Ok(Self { shared })
     }
 
-    /// Tells the terminal that its shell is shown or hidden. Before a hide
-    /// it observes the foreground program (ADR 0017), so that a program
-    /// that ended while the shell was shown does not count as ended while
-    /// hidden. Showing clears the marks; hiding may show a state at once.
+    /// Tells the terminal that its shell is shown or hidden. Before every
+    /// change it observes the foreground program (ADR 0017), so that a
+    /// program that ended while the shell was shown does not count as
+    /// ended while hidden. Showing clears the marks; hiding may show a
+    /// state at once.
     pub(crate) fn set_visible(&self, visible: bool) {
         {
             let mut state = self.shared.state.borrow_mut();
-            let now = Instant::now();
-            observe_program(&mut state, now);
-            state.activity.set_visible(visible, now);
+            observe_program(&mut state, Instant::now());
+            state.activity.set_visible(visible);
         }
         refresh_activity(&self.shared);
     }
@@ -619,6 +619,8 @@ fn drain_output(shared: &Rc<Shared>) {
         }
     }
     if any {
+        // The tracker only tests for "some byte arrived", so 1 stands for
+        // "output arrived" here (`any` means at least one byte was read).
         note_output(shared, 1);
         after_output(shared);
     }

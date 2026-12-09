@@ -803,13 +803,12 @@ fn project_call(
             if app.show_shell(id, true) {
                 invocation.return_value(None);
             } else {
-                invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+                unknown_shell(invocation, id);
             }
         }),
         "CloseShell" => with_args(params, invocation, |(id,): (u64,), invocation| {
             if app.view(id).is_none() {
-                return invocation
-                    .return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+                return unknown_shell(invocation, id);
             }
             match app.close_shell(id) {
                 Ok(()) => invocation.return_value(None),
@@ -834,10 +833,12 @@ fn project_call(
         }
         "ShellActivity" => with_args(params, invocation, |(id,): (u64,), invocation| {
             if app.view(id).is_none() {
-                return invocation
-                    .return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
+                return unknown_shell(invocation, id);
             }
-            let name = app.sidebar().activity(id).map_or("", activity_name);
+            let name = app
+                .sidebar()
+                .activity(id)
+                .map_or("", sidebar::activity_name);
             invocation.return_value(Some(&(name,).to_variant()));
         }),
         "VisibleShell" => {
@@ -848,17 +849,6 @@ fn project_call(
             invocation.return_value(Some(&(visible.unwrap_or(0), focused).to_variant()));
         }
         _ => unknown_method(invocation),
-    }
-}
-
-/// The name of an activity state in `ShellActivity`.
-fn activity_name(state: sat_term::activity::State) -> &'static str {
-    use sat_term::activity::State;
-    match state {
-        State::NeedsYou => "needs-you",
-        State::Error => "error",
-        State::Done => "done",
-        State::Working => "working",
     }
 }
 
@@ -1220,8 +1210,13 @@ fn with_view(
 ) {
     match target.app.view(id) {
         Some(view) => f(&view, invocation),
-        None => invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}")),
+        None => unknown_shell(invocation, id),
     }
+}
+
+/// Answers with the "no shell with this ID" error.
+fn unknown_shell(invocation: gio::DBusMethodInvocation, id: ShellId) {
+    invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
 }
 
 /// Runs `f` with the shell `id`, or answers with an error.
@@ -1234,9 +1229,7 @@ fn with_shell(
     with_view(target, id, invocation, |view, invocation| {
         match view.terminal() {
             Some(shell) => f(shell, invocation),
-            None => {
-                invocation.return_dbus_error(ERR_UNKNOWN_SHELL, &format!("no shell with ID {id}"));
-            }
+            None => unknown_shell(invocation, id),
         }
     });
 }

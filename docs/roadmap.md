@@ -311,7 +311,8 @@ ground rules ("Decisions for M3").
    needs a permission, the answer, the end of the turn) with a recorder
    that answers the terminal queries as sat does; a fixture test that
    replays it in a hidden shell and checks the states.
-4. Exit test, maintenance pass.
+4. (done) Exit test, maintenance pass. Results in the devlog
+   (2026-12-09, "M3 exit test" and "M3 maintenance pass").
 
 ### Works list (confirmed by the owner, 2026-12-08)
 

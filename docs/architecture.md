@@ -27,8 +27,8 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts. |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -53,20 +53,30 @@ without a display (ground rules, requirement 14).
   has exited, unless the caller reaps it itself
   (`leave_reaping_to_caller`, the GUI). `Session::program` is the program
   that runs (the GUI's shell row name); `Session::foreground_job` names a
-  program other than the shell in the foreground (`tcgetpgrp` on the PTY,
-  for the close confirmation); `live_sessions()` counts live sessions (the
-  leak test).
+  program other than the shell in the foreground (`tcgetpgrp` on the PTY
+  and a `/proc` read, for the close confirmation); `Session::program_running`
+  answers only whether there is one (one `tcgetpgrp`, no `/proc`; the
+  activity tracker calls it after every read); `live_sessions()` counts
+  live sessions (the leak test).
 - `activity` (ADR 0017): `Activity`, a pure state machine for one shell.
   The caller feeds it the screen events, "output arrived", foreground
-  observations and visibility, each with an explicit `Instant`.
+  observations and visibility (`set_visible(visible)`), each with an
+  explicit `Instant` where time matters. The events that it uses are the
+  M3 events of `Screen`: program status (OSC 7501), prompt marks (OSC 133)
+  and reset.
   `state(now)` gives needs you, error, done or working (or none);
   `next_deadline(now)` gives the next time that anything can change. No
   clock reads, no GTK.
 - Pure helpers: `shell` (which shell to start) and `terminfo` (does
   `xterm-ghostty` exist), both internal to the crate; `env` (the child
   environment, ADR 0007).
-- `sat-record` (binary) records the PTY output of a non-interactive
-  command into `fixtures/pty/`.
+- `sat-record` (binary) makes the PTY fixtures in `fixtures/pty/`. Three
+  modes: plain recording of a command; interactive recording with
+  `--script` (it drives the program, answers terminal queries as sat does,
+  and writes `.timing` and `.steps` files); `--scrub IN OUT` (makes a
+  fixture from a recording of a real session). The script grammar and the
+  scrub rules are in docs/testing.md, "Fixture recorder", and in
+  `crates/sat-term/src/bin/sat-record/scrub.rs`.
 - `frame` (`Screen::read_frame`, `Screen::needs_redraw`): the render
   state as plain data for the renderer: default colors, cursor, and per
   row its identity (`RowKey`), dirty flag and cells (text, column, width,
@@ -162,6 +172,11 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   ordered by a sort function over `Model::rows()`; rows are kept across
   syncs. Widget names `project-ID`, `shell-ID`, `new-shell-ID`,
   `edit-project-ID`, `close-shell-ID`, `new-project`, `sidebar-list`.
+  A shell row has an activity dot (ADR 0017): `set_activity(shell,
+  state)` sets the state of the row (one CSS class `activity-needs-you`,
+  `activity-error`, `activity-done` or `activity-working`, the tooltip
+  and the accessible description) and `activity(shell)` reads it back
+  (`ShellActivity` of the automation interface).
   The selected row is the visible shell. The scrolled window
   has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
   The sidebar reports user actions to `App` through callbacks; it does not

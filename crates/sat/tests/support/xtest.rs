@@ -20,7 +20,7 @@
 //! EWMH `_NET_WM_PID`:
 //! <https://specifications.freedesktop.org/wm-spec/latest/>.
 
-use std::os::unix::net::UnixStream;
+use std::{cell::OnceCell, os::unix::net::UnixStream};
 
 use x11rb::{
     connection::Connection as _,
@@ -74,6 +74,9 @@ pub(crate) struct Xtest<'a> {
     window: xproto::Window,
     /// The screen position of the window surface's origin.
     origin: (i32, i32),
+    /// The window that [`Xtest::focus_other_window`] focuses, created at
+    /// the first call and reused.
+    other: OnceCell<xproto::Window>,
 }
 
 impl<'a> Xtest<'a> {
@@ -114,6 +117,7 @@ impl<'a> Xtest<'a> {
             root,
             window,
             origin: (i32::from(at.dst_x), i32::from(at.dst_y)),
+            other: OnceCell::new(),
         }
     }
 
@@ -125,25 +129,29 @@ impl<'a> Xtest<'a> {
 
     /// Sets the X input focus to a window of this connection (sat's window
     /// loses it, as when the user activates another window) and waits
-    /// until sat handled it.
+    /// until sat handled it. The window is a 1x1 window that the first
+    /// call creates and maps; later calls reuse it.
     pub(crate) fn focus_other_window(&self) {
-        let other = self.conn.generate_id().expect("a window ID");
-        self.conn
-            .create_window(
-                0,
-                other,
-                self.root,
-                0,
-                0,
-                1,
-                1,
-                0,
-                xproto::WindowClass::INPUT_OUTPUT,
-                0,
-                &xproto::CreateWindowAux::new(),
-            )
-            .expect("create window request");
-        self.conn.map_window(other).expect("map window request");
+        let other = *self.other.get_or_init(|| {
+            let other = self.conn.generate_id().expect("a window ID");
+            self.conn
+                .create_window(
+                    0,
+                    other,
+                    self.root,
+                    0,
+                    0,
+                    1,
+                    1,
+                    0,
+                    xproto::WindowClass::INPUT_OUTPUT,
+                    0,
+                    &xproto::CreateWindowAux::new(),
+                )
+                .expect("create window request");
+            self.conn.map_window(other).expect("map window request");
+            other
+        });
         self.set_input_focus(other);
     }
 

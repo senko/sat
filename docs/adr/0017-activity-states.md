@@ -17,8 +17,8 @@ separate feature.
 `Instant` from the caller, and no function reads a clock, so tests use a
 fake clock. Inputs: `on_event` (each `sat_term::Event`), `on_output(bytes,
 now)` (O(1), no allocation: it stores one `Instant`), `observe_program(
-running, now)` (from `Session::foreground_job().is_some()`) and
-`set_visible(visible, now)`. Outputs: `state(now) -> Option<State>` and
+running, now)` (from `Session::program_running()`) and
+`set_visible(visible)`. Outputs: `state(now) -> Option<State>` and
 `next_deadline(now) -> Option<Instant>`. The GUI sets one timer from the
 deadline, and at a due "done" check it observes the program again. The
 caller also observes the program after output (visible or not) and just
@@ -99,6 +99,10 @@ percentage and id; app, title and message are copied capped at 256 bytes
   The owner chose this ("output means working").
 - `Activity` ignores OSC 133 command marks except the prompt start. A
   failed command (exit code) gives no error state in M3.
+- `Screen` keeps at most 1024 events between two `take_events` calls;
+  later events are dropped (one debug log line per drain). A flood of
+  events (for example thousands of status reports in one read) can lose
+  the last ones; see the roadmap backlog.
 
 ## Addendum: GUI (M3 feature 2)
 
@@ -106,7 +110,7 @@ percentage and id; app, title and message are copied capped at 256 bytes
 `Activity`. It feeds it: each event in `after_output`; `on_output(bytes,
 Instant::now())` for each read with bytes (not for `FeedOutput` of the
 automation interface, which feeds the screen only); an observation after
-each read and just before a hide. The observation is
+each read and just before every visibility change. The observation is
 `Session::program_running()`: one `tcgetpgrp` compared with the shell's PID,
 no `/proc` read, so it is cheap in a flood (`foreground_job` shares the
 check). After each of these inputs the terminal computes the displayed
@@ -119,8 +123,9 @@ ends and when the terminal drops. `Callbacks::activity_changed` runs only
 when the displayed state changed.
 
 **Visibility.** `App::show_shell` calls `Terminal::set_visible(false)` on
-the shell that leaves (this observes the program first) and
-`set_visible(true)` on the new one, before the stack switches. A new
+the shell that leaves and `set_visible(true)` on the new one, before the
+stack switches; `Terminal::set_visible` observes the program before every
+change, in both directions. A new
 terminal starts hidden for `Activity`; `show_shell` shows it at once.
 
 **Display.** A shell row has a dot before the title (hidden without a

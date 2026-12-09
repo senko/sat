@@ -7,10 +7,18 @@
 //! program (DSR, DA, XTVERSION, size reports) are collected as bytes for the
 //! PTY, drained with [`Screen::take_replies`].
 //!
+//! The events: [`Event::TitleChanged`], [`Event::Bell`],
+//! [`Event::WorkingDirectory`], [`Event::Notification`],
+//! [`Event::ProgressReport`], [`Event::ProgramStatus`], [`Event::Prompt`],
+//! [`Event::Reset`] and [`Event::ClipboardWrite`].
+//!
 //! Sequences: <https://invisible-island.net/xterm/ctlseqs/ctlseqs.html>
 //! (XTVERSION, DSR, DA, XTWINOPS, OSC 52 clipboard), OSC 7 (working
 //! directory), OSC 9 and OSC 777 (notification), OSC 9;4 (progress,
-//! `ConEmu`).
+//! `ConEmu`), OSC 7501 (program status,
+//! <https://www.superlogical.com/rex/docs/build/program-status>) and
+//! OSC 133 (shell marks, semantic prompts,
+//! <https://gitlab.freedesktop.org/Per_Bothner/specifications/-/blob/master/proposals/semantic-prompts.md>).
 //!
 //! Clipboard (OSC 52): a program's write becomes [`Event::ClipboardWrite`]
 //! (at most [`MAX_CLIPBOARD_BYTES`]); a program's read is always denied,
@@ -60,11 +68,11 @@ const MAX_REPLY_BYTES: usize = 64 * 1024;
 const MAX_TEXT_BYTES: usize = 4096;
 
 /// The longest program status id that an event keeps, in bytes.
-pub const MAX_STATUS_ID_BYTES: usize = 256;
+pub(crate) const MAX_STATUS_ID_BYTES: usize = 256;
 
 /// The longest program status app, title or message that an event keeps,
-/// in bytes. M3 does not show them.
-pub const MAX_STATUS_TEXT_BYTES: usize = 256;
+/// in bytes.
+pub(crate) const MAX_STATUS_TEXT_BYTES: usize = 256;
 
 /// The longest clipboard text from a program (OSC 52) that the screen
 /// accepts, in bytes after decoding. A longer write is denied. At most one
@@ -75,7 +83,7 @@ pub const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
 /// The longest paste that [`Screen::encode_paste`] takes, in bytes.
 pub const MAX_PASTE_BYTES: usize = 64 * 1024 * 1024;
 
-/// The default number of scrollback lines (roadmap M1 item 6).
+/// The default number of scrollback lines (ADR 0012, `scrollback-lines`).
 pub const DEFAULT_SCROLLBACK_LINES: usize = 10_000;
 
 /// Bytes of scrollback memory that [`Screen`] allows per line of the line
@@ -249,8 +257,8 @@ pub enum Event {
         percent: Option<u8>,
     },
     /// A program status report (OSC 7501). Only reports that pass the
-    /// checks of the spec arrive. The strings are untrusted; the id is cut
-    /// at [`MAX_STATUS_ID_BYTES`], the others at [`MAX_STATUS_TEXT_BYTES`].
+    /// checks of the spec arrive. The strings are untrusted; the id and
+    /// the other strings are cut at 256 bytes.
     ProgramStatus {
         /// The state.
         state: StatusState,
@@ -291,12 +299,16 @@ struct Handler {
     replies: Vec<u8>,
     /// Cell size in pixels; `None` while unknown (size reports then say 0).
     cell_px: Option<(u32, u32)>,
+    /// Events dropped at the cap since the last `take_events`.
+    dropped_events: usize,
 }
 
 impl Handler {
     fn push(&mut self, event: Event) {
         if self.events.len() < MAX_EVENTS {
             self.events.push(event);
+        } else {
+            self.dropped_events = self.dropped_events.saturating_add(1);
         }
     }
 
@@ -539,6 +551,7 @@ impl Screen {
             events: Vec::new(),
             replies: Vec::new(),
             cell_px: None,
+            dropped_events: 0,
         };
         terminal
             .register_effects(handler)?
@@ -692,7 +705,16 @@ impl Screen {
     pub fn take_events(&mut self) -> Vec<Event> {
         self.terminal
             .effect_handler_mut::<Handler>()
-            .map(|h| std::mem::take(&mut h.events))
+            .map(|h| {
+                if h.dropped_events > 0 {
+                    log::debug!(
+                        "event queue full ({MAX_EVENTS}): dropped {} events",
+                        h.dropped_events
+                    );
+                    h.dropped_events = 0;
+                }
+                std::mem::take(&mut h.events)
+            })
             .unwrap_or_default()
     }
 

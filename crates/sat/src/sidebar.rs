@@ -84,33 +84,36 @@ pub(crate) fn new_shell_button_name(project: ProjectId) -> String {
     format!("new-shell-{project}")
 }
 
-/// The CSS class that a shell row has for an activity state, and the name
-/// that the tooltip and the automation interface show.
-pub(crate) fn activity_class(state: Activity) -> &'static str {
-    match state {
-        Activity::NeedsYou => "activity-needs-you",
-        Activity::Error => "activity-error",
-        Activity::Done => "activity-done",
-        Activity::Working => "activity-working",
-    }
-}
-
-/// The text for a state in the tooltip and the accessible description.
-fn activity_text(state: Activity) -> &'static str {
-    match state {
-        Activity::NeedsYou => "Needs you",
-        Activity::Error => "Error",
-        Activity::Done => "Done",
-        Activity::Working => "Working",
-    }
-}
-
-const ACTIVITY_CLASSES: [&str; 4] = [
-    "activity-needs-you",
-    "activity-error",
-    "activity-done",
-    "activity-working",
+/// All activity states, for removing the CSS classes of the old state.
+const ACTIVITY_STATES: [Activity; 4] = [
+    Activity::NeedsYou,
+    Activity::Error,
+    Activity::Done,
+    Activity::Working,
 ];
+
+/// The stable name and the display text of an activity state: the name is
+/// what the automation interface reports (`ShellActivity`) and what the CSS
+/// class derives from; the text goes to the tooltip and the accessible
+/// description.
+fn activity_info(state: Activity) -> (&'static str, &'static str) {
+    match state {
+        Activity::NeedsYou => ("needs-you", "Needs you"),
+        Activity::Error => ("error", "Error"),
+        Activity::Done => ("done", "Done"),
+        Activity::Working => ("working", "Working"),
+    }
+}
+
+/// The stable name of an activity state (used by the automation interface).
+pub(crate) fn activity_name(state: Activity) -> &'static str {
+    activity_info(state).0
+}
+
+/// The CSS class that a shell row has for an activity state.
+fn activity_class(state: Activity) -> String {
+    format!("activity-{}", activity_name(state))
+}
 
 /// Style of the activity dot (the colors are libadwaita's CSS variables:
 /// ADR 0017, "GUI"), of the close buttons (small, and visible only on the
@@ -389,16 +392,16 @@ impl Sidebar {
         if widgets.activity.replace(state) == state {
             return;
         }
-        for class in ACTIVITY_CLASSES {
-            widgets.row.remove_css_class(class);
+        for old in ACTIVITY_STATES {
+            widgets.row.remove_css_class(&activity_class(old));
         }
         if let Some(state) = state {
-            widgets.row.add_css_class(activity_class(state));
+            widgets.row.add_css_class(&activity_class(state));
         }
         if let Some(dot) = &widgets.dot {
             dot.set_visible(state.is_some());
         }
-        let text = state.map(activity_text);
+        let text = state.map(|state| activity_info(state).1);
         widgets.row.set_tooltip_text(text);
         widgets
             .row

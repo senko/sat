@@ -3,6 +3,34 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M3 maintenance pass
+
+Two read-only reviewers (sat-term and sat-core; sat), one implementer, a
+review of the diff. `just check` passes; behaviour is unchanged except a
+debug log line when the screen drops events past its cap of 1,024 per
+read (ADR 0017, "Consequences"; backlog).
+
+- sat: one table for the four activity states (name, text, CSS class)
+  instead of four; one "unknown shell" error helper for five automation
+  methods; comments on the visibility observation and the output count of
+  the drain.
+- sat-term: `Activity::set_visible` lost its unused time parameter;
+  `sat-record` split into smaller functions (`record_session`,
+  `record_loop`, `read_output`), `StepAction` instead of a second
+  `Action`, one `with_suffix` helper; the replay test's deadline loop is
+  one helper; two status caps are crate-private.
+- Tests: `support::fixtures()` and `support::sleep_until`; the activity
+  helpers are in the main `impl Sat` block; the extra X window of
+  `focus_other_window` is created once.
+- Docs: architecture.md (sat-term at M3, the three `sat-record` modes,
+  `program_running`, the sidebar dot), the screen module doc (all events,
+  OSC 7501 and OSC 133 URLs), one full copy each of the script grammar
+  (testing.md) and the scrub rules (scrub.rs), the fixture READMEs,
+  ADR 0017 (`program_running`, the event cap), credits (OSC 133 proposal,
+  kitty protocol pages, Howard Hinnant's date algorithm).
+
+M3 is ready for the owner checks.
+
 ## 2026-12-09: M3 exit test
 
 Measured on f0f5fb3 plus the gap tests (test-only), release, Xvfb, cairo;

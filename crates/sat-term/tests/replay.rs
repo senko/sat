@@ -1,7 +1,7 @@
 //! Replay of a recorded Claude Code session (`fixtures/pty/claude-code-trust.bin`):
 //! the chunks go through a `Screen` with their recorded timing, the events
 //! and the output to an `Activity` that is hidden from the start, with a
-//! fake clock. No PTY and no GUI. Checks works item 4 of M3.
+//! fake clock. No PTY and no GUI (ADR 0017).
 
 #[allow(
     dead_code,
@@ -16,8 +16,11 @@ use sat_term::{
     activity::{Activity, State},
 };
 
-/// The recording: its chunks as (time in ms, bytes).
-type Chunks = Vec<(u64, Vec<u8>)>;
+/// One chunk of a recording: (time in ms, bytes).
+type Chunk = (u64, Vec<u8>);
+
+/// The chunks of a recording.
+type Chunks = Vec<Chunk>;
 
 fn load(name: &str) -> (Chunks, (u16, u16)) {
     let dir = common::fixtures().join("pty");
@@ -52,17 +55,13 @@ fn load(name: &str) -> (Chunks, (u16, u16)) {
 /// Replays `chunks` with the program status reports (OSC 7501). Returns the
 /// state changes as (ms, state): after each chunk and at each deadline in
 /// between, one entry per change.
-fn replay(chunks: &[(u64, Vec<u8>)], size: (u16, u16)) -> Vec<(u64, Option<State>)> {
+fn replay(chunks: &[Chunk], size: (u16, u16)) -> Vec<(u64, Option<State>)> {
     replay_with(chunks, size, true)
 }
 
 /// As [`replay`]; with `reports` false the program status events are
 /// dropped, so that only output, bells and notifications act.
-fn replay_with(
-    chunks: &[(u64, Vec<u8>)],
-    size: (u16, u16),
-    reports: bool,
-) -> Vec<(u64, Option<State>)> {
+fn replay_with(chunks: &[Chunk], size: (u16, u16), reports: bool) -> Vec<(u64, Option<State>)> {
     let start = Instant::now();
     let at = |ms: u64| start + Duration::from_millis(ms);
     let mut screen = Screen::new(size.0, size.1).expect("screen");
@@ -75,14 +74,7 @@ fn replay_with(
     };
     let mut last = 0;
     for (ms, bytes) in chunks {
-        while let Some(d) = activity.next_deadline(at(last)) {
-            let dms = u64::try_from(d.duration_since(start).as_millis()).expect("ms");
-            if dms >= *ms {
-                break;
-            }
-            last = dms;
-            note(dms, activity.state(at(dms)));
-        }
+        drain_deadlines(&activity, start, &mut last, Some(*ms), &mut note);
         let now = at(*ms);
         screen.feed(bytes);
         activity.on_output(bytes.len(), now);
@@ -97,16 +89,33 @@ fn replay_with(
         last = *ms;
         note(*ms, activity.state(now));
     }
-    while let Some(d) = activity.next_deadline(at(last)) {
-        let dms = u64::try_from(d.duration_since(start).as_millis()).expect("ms");
-        last = dms;
-        note(dms, activity.state(at(dms)));
-    }
+    drain_deadlines(&activity, start, &mut last, None, &mut note);
     changes
 }
 
+/// Walks the deadlines of `activity` that come before `until` ms (all of
+/// them for `None`): sets `last` to the time of each and gives the state
+/// then to `note`. `start` is the fake clock's time zero.
+fn drain_deadlines(
+    activity: &Activity,
+    start: Instant,
+    last: &mut u64,
+    until: Option<u64>,
+    note: &mut impl FnMut(u64, Option<State>),
+) {
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    while let Some(d) = activity.next_deadline(at(*last)) {
+        let dms = u64::try_from(d.duration_since(start).as_millis()).expect("ms");
+        if until.is_some_and(|u| dms >= u) {
+            break;
+        }
+        *last = dms;
+        note(dms, activity.state(at(dms)));
+    }
+}
+
 /// The index of the first chunk that holds `needle`.
-fn chunk_with(chunks: &[(u64, Vec<u8>)], needle: &[u8]) -> usize {
+fn chunk_with(chunks: &[Chunk], needle: &[u8]) -> usize {
     chunks
         .iter()
         .position(|(_, b)| b.windows(needle.len()).any(|w| w == needle))
@@ -177,7 +186,7 @@ fn scrubbed_fixture_replays_in_any_chunking() {
     let (chunks, size) = load("claude-code-trust");
     let bytes: Vec<u8> = chunks.iter().flat_map(|(_, b)| b.clone()).collect();
     for size_of_chunk in [bytes.len(), 4093, 7, 1] {
-        let rechunked: Vec<(u64, Vec<u8>)> = bytes
+        let rechunked: Chunks = bytes
             .chunks(size_of_chunk)
             .enumerate()
             .map(|(i, b)| (u64::try_from(i).expect("index") * 10, b.to_vec()))

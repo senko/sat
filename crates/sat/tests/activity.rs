@@ -12,7 +12,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use gtk::glib::prelude::*;
-use support::{CLEAR, SHELL, Sat, WAIT, xtest::Xtest};
+use support::{CLEAR, SHELL, Sat, WAIT, fixtures, sleep_until, xtest::Xtest};
 
 /// Opens shell 2: it is shown, shell 1 is hidden. Returns its ID.
 fn hide_first(sat: &Sat) -> u64 {
@@ -211,18 +211,6 @@ fn the_visible_shell_gets_reports_when_the_window_loses_the_focus() {
     sat.expect_text(SHELL, "^[[I", WAIT);
 }
 
-/// The directory of the hostile PTY streams.
-fn hostile_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/pty")
-}
-
-/// Sleeps until `at` has passed since `since`.
-fn sleep_until(since: Instant, at: Duration) {
-    if let Some(rest) = at.checked_sub(since.elapsed()) {
-        std::thread::sleep(rest);
-    }
-}
-
 #[test]
 fn a_progress_report_without_updates_expires_after_fifteen_seconds() {
     let sat = Sat::start_at_prompt("act-progress-expiry");
@@ -296,8 +284,7 @@ fn find_from(data: &[u8], from: usize, needle: &[u8]) -> usize {
 #[test]
 fn a_claude_code_session_shows_needs_you_then_done() {
     let sat = Sat::start_at_prompt("act-claude");
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/pty/claude-code-trust.bin");
+    let fixture = fixtures().join("pty/claude-code-trust.bin");
     let data = std::fs::read(&fixture).expect("the Claude Code fixture");
     let blocked = find_from(&data, 0, b"\x1b]7501;state=blocked");
     let blocked_end = find_from(&data, blocked, b"\x07") + 1;
@@ -385,7 +372,7 @@ fn hostile_streams_in_a_hidden_shell_do_not_disturb_the_others() {
         "bell-flood.bin",
     ];
     for (n, file) in files.into_iter().enumerate() {
-        let path = hostile_dir().join(file);
+        let path = fixtures().join("hostile/pty").join(file);
         sat.run_marked(
             SHELL,
             // A stream can end inside a string; ESC \ ends it, so that it

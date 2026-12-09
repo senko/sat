@@ -133,7 +133,7 @@ impl Activity {
     /// Before hiding a shell, call [`Activity::observe_program`] with the
     /// current foreground state: a program that ended while the shell was
     /// visible must not count as ended while hidden.
-    pub fn set_visible(&mut self, visible: bool, _now: Instant) {
+    pub fn set_visible(&mut self, visible: bool) {
         if visible && !self.visible {
             self.marks = Marks::default();
             self.ended_at = None;
@@ -174,7 +174,7 @@ impl Activity {
     }
 
     /// Feeds an observation of the foreground program (`true` when
-    /// `Session::foreground_job` is `Some`). Call it after output (also
+    /// `Session::program_running` is true). Call it after output (also
     /// while the shell is visible), before hiding the shell, and at the
     /// time that [`Activity::next_deadline`] gives. A program that starts
     /// again clears the command done mark: done means "back at the
@@ -389,18 +389,18 @@ mod tests {
             v.on_event(&event, c.now());
             assert_eq!(v.state(c.now()), None);
             // Leaving after the event leaves no mark.
-            v.set_visible(false, c.now());
+            v.set_visible(false);
             assert_eq!(v.state(c.now()), None);
         }
     }
 
     #[test]
     fn becoming_visible_clears_the_marks() {
-        let (mut a, mut c) = hidden();
+        let (mut a, c) = hidden();
         a.on_event(&Event::Bell, c.now());
-        a.set_visible(true, c.now());
+        a.set_visible(true);
         assert_eq!(a.state(c.now()), None);
-        a.set_visible(false, c.advance(S));
+        a.set_visible(false);
         assert_eq!(a.state(c.now()), None);
     }
 
@@ -441,15 +441,15 @@ mod tests {
 
     #[test]
     fn live_states_show_at_once_when_hidden() {
-        let mut c = Clock::new();
+        let c = Clock::new();
         let mut a = Activity::new(true);
         a.on_event(&status(StatusState::Working, ""), c.now());
         a.on_event(&progress(Progress::Set), c.now());
-        a.set_visible(false, c.advance(S));
+        a.set_visible(false);
         assert_eq!(a.state(c.now()), Some(State::Working));
         let mut b = Activity::new(true);
         b.on_event(&status(StatusState::Blocked, ""), c.now());
-        b.set_visible(false, c.now());
+        b.set_visible(false);
         assert_eq!(b.state(c.now()), Some(State::NeedsYou));
     }
 
@@ -491,19 +491,19 @@ mod tests {
         a.on_event(&status(StatusState::Done, "a"), c.now());
         a.on_event(&status(StatusState::Error, "b"), c.now());
         assert_eq!(a.state(c.advance(S * 100)), Some(State::Error));
-        a.set_visible(true, c.now());
+        a.set_visible(true);
         assert_eq!(a.state(c.now()), None);
-        a.set_visible(false, c.now());
+        a.set_visible(false);
         assert_eq!(a.state(c.now()), None);
     }
 
     #[test]
     fn report_while_visible_is_seen_at_once() {
-        let mut c = Clock::new();
+        let c = Clock::new();
         let mut a = Activity::new(true);
         a.on_event(&status(StatusState::Done, ""), c.now());
         a.on_event(&status(StatusState::Error, "x"), c.now());
-        a.set_visible(false, c.advance(S));
+        a.set_visible(false);
         assert_eq!(a.state(c.now()), None);
         // A new report while hidden is not seen; it replaces the record.
         a.on_event(&status(StatusState::Done, ""), c.now());
@@ -614,7 +614,7 @@ mod tests {
         a.on_event(&progress(Progress::Indeterminate), c.now());
         assert_eq!(a.state(c.now()), Some(State::Working));
         a.on_event(&progress(Progress::Error), c.now());
-        a.set_visible(true, c.now());
+        a.set_visible(true);
         assert_eq!(a.state(c.now()), None);
         // While visible: no mark.
         a.on_event(&progress(Progress::Error), c.now());
@@ -640,7 +640,7 @@ mod tests {
         // The mark stays, and further observations keep it.
         a.observe_program(false, c.advance(100 * S));
         assert_eq!(a.state(c.now()), Some(State::Done));
-        a.set_visible(true, c.now());
+        a.set_visible(true);
         assert_eq!(a.state(c.now()), None);
     }
 
@@ -684,14 +684,14 @@ mod tests {
         let mut a = Activity::new(true);
         a.observe_program(true, c.now());
         a.observe_program(false, c.advance(S));
-        a.set_visible(false, c.advance(S));
+        a.set_visible(false);
         a.observe_program(false, c.advance(5 * S));
         assert_eq!(a.state(c.now()), None);
         // Becoming visible during the debounce cancels the check.
         let mut b = Activity::new(false);
         b.observe_program(true, c.now());
         b.observe_program(false, c.now());
-        b.set_visible(true, c.now());
+        b.set_visible(true);
         assert_eq!(b.next_deadline(c.now()), None);
         b.observe_program(false, c.advance(5 * S));
         assert_eq!(b.state(c.now()), None);
@@ -706,7 +706,7 @@ mod tests {
         a.on_event(&Event::Reset, c.now());
         assert_eq!(a.record_count(), 0);
         assert_eq!(a.state(c.now()), Some(State::NeedsYou));
-        a.set_visible(true, c.now());
+        a.set_visible(true);
         assert_eq!(a.state(c.now()), None);
     }
 

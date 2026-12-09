@@ -6,10 +6,12 @@
 //! passed on, so `cargo test` opens no window on the user's session, from
 //! any terminal. The tests call sat through its D-Bus automation interface.
 //!
-//! Every wait has a deadline and no wait is a sleep: the harness waits on
-//! pipes, process IDs (pidfd), D-Bus signals and frames of sat's window
-//! (`WaitFrames`). A guard stops the processes (SIGTERM, then SIGKILL) when
-//! it is dropped, also when the test panics.
+//! Every wait has a deadline and the harness does not sleep to wait: it
+//! waits on pipes, process IDs (pidfd), D-Bus signals and frames of sat's
+//! window (`WaitFrames`). The tests of real timers (`activity.rs`) sleep on
+//! purpose, with [`sleep_until`] or `std::thread::sleep`. A guard stops
+//! the processes (SIGTERM, then SIGKILL) when it is dropped, also when the
+//! test panics.
 //!
 //! sat gets a fixed font set: `FONTCONFIG_FILE` points to `fonts/fonts.conf`
 //! (see [`FONT_FILES`]), with the font cache in the test's directory.
@@ -995,6 +997,47 @@ impl Sat {
             .unwrap_or_else(|e| panic!("WaitFrames({count}): {e}\nlog:\n{}", self.log()));
     }
 
+    /// `ShellActivity(id)`: what the row of the shell shows (`needs-you`,
+    /// `error`, `done`, `working`, or an empty string).
+    pub(crate) fn shell_activity(&self, id: u64) -> String {
+        let reply = self
+            .call("ShellActivity", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("ShellActivity: {e}\nlog:\n{}", self.log()));
+        reply
+            .get::<(String,)>()
+            .expect("ShellActivity replies (s)")
+            .0
+    }
+
+    /// Waits until the row of shell `id` shows `want` (at most [`WAIT`]).
+    pub(crate) fn wait_activity(&self, id: u64, want: &str) {
+        self.wait_for(
+            &format!("the activity of shell {id}"),
+            |sat| sat.shell_activity(id),
+            |now| now == want,
+        );
+    }
+
+    /// Starts a loop in the shell that prints each line that it reads,
+    /// with escapes interpreted (`printf %b`), and waits until it runs. It
+    /// is a program in the foreground (`bash -c`, in its own process
+    /// group), so OSC 7501 working and blocked records live while it runs.
+    /// [`Sat::emit`] sends a line; Ctrl+D (`"\x04"`) ends it.
+    pub(crate) fn start_emitter(&self, id: u64) {
+        self.send_text(
+            id,
+            "stty -echo; echo ready-$((40+2)); \
+             bash -c 'while IFS= read -r l; do printf \"%b\" \"$l\"; done'\n",
+        );
+        self.expect_text(id, "ready-42", WAIT);
+    }
+
+    /// Makes the program of [`Sat::start_emitter`] print `escapes` (text
+    /// such as `\e]7501;state=done\a`).
+    pub(crate) fn emit(&self, id: u64, escapes: &str) {
+        self.send_text(id, &format!("{escapes}\n"));
+    }
+
     /// `DropRow(dragged, target, half)`: whether the order changed.
     pub(crate) fn drop_row(&self, dragged: &str, target: &str, half: &str) -> bool {
         self.try_drop_row(dragged, target, half)
@@ -1709,45 +1752,14 @@ impl Sat {
     }
 }
 
-impl Sat {
-    /// `ShellActivity(id)`: what the row of the shell shows (`needs-you`,
-    /// `error`, `done`, `working`, or an empty string).
-    pub(crate) fn shell_activity(&self, id: u64) -> String {
-        let reply = self
-            .call("ShellActivity", Some(&(id,).to_variant()), CALL_TIMEOUT)
-            .unwrap_or_else(|e| panic!("ShellActivity: {e}\nlog:\n{}", self.log()));
-        reply
-            .get::<(String,)>()
-            .expect("ShellActivity replies (s)")
-            .0
+/// Sleeps until `at` has passed since `since` (for tests of real timers).
+pub(crate) fn sleep_until(since: Instant, at: Duration) {
+    if let Some(rest) = at.checked_sub(since.elapsed()) {
+        std::thread::sleep(rest);
     }
+}
 
-    /// Waits until the row of shell `id` shows `want` (at most [`WAIT`]).
-    pub(crate) fn wait_activity(&self, id: u64, want: &str) {
-        self.wait_for(
-            &format!("the activity of shell {id}"),
-            |sat| sat.shell_activity(id),
-            |now| now == want,
-        );
-    }
-
-    /// Starts a loop in the shell that prints each line that it reads,
-    /// with escapes interpreted (`printf %b`), and waits until it runs. It
-    /// is a program in the foreground (`bash -c`, in its own process
-    /// group), so OSC 7501 working and blocked records live while it runs.
-    /// [`Sat::emit`] sends a line; Ctrl+D (`"\x04"`) ends it.
-    pub(crate) fn start_emitter(&self, id: u64) {
-        self.send_text(
-            id,
-            "stty -echo; echo ready-$((40+2)); \
-             bash -c 'while IFS= read -r l; do printf \"%b\" \"$l\"; done'\n",
-        );
-        self.expect_text(id, "ready-42", WAIT);
-    }
-
-    /// Makes the program of [`Sat::start_emitter`] print `escapes` (text
-    /// such as `\e]7501;state=done\a`).
-    pub(crate) fn emit(&self, id: u64, escapes: &str) {
-        self.send_text(id, &format!("{escapes}\n"));
-    }
+/// The `fixtures` directory of the repository.
+pub(crate) fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }

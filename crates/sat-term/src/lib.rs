@@ -26,8 +26,7 @@ pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
 pub use screen::{
     ClipboardTarget, DEFAULT_SCROLLBACK_LINES, Event, MAX_CLIPBOARD_BYTES, MAX_PASTE_BYTES,
-    MAX_STATUS_ID_BYTES, MAX_STATUS_TEXT_BYTES, Progress, PromptMark, Screen, ScreenOptions,
-    ScrollPosition, StatusKind, StatusState,
+    Progress, PromptMark, Screen, ScreenOptions, ScrollPosition, StatusKind, StatusState,
 };
 pub use selection::Pointer;
 pub use session::{Poll, ReadOutcome, Session, SessionOptions, live_sessions};

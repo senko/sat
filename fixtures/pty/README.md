@@ -4,6 +4,10 @@ Recordings of program output (`NAME.bin`) with `NAME.bin.meta` (`key = value`
 lines: cols, rows, term, command, date). Made by `sat-record`
 (docs/testing.md, "Fixture recorder"). A scripted recording also has
 `NAME.bin.timing` (`ms bytes` per read) and `NAME.bin.steps`.
+`crates/sat-term/tests/replay.rs` reads `.timing` and `.meta` (not `.steps`).
+`sat-record --scrub` leaves the text of `.steps` as written (the script's
+own `expect` and `send` text) and only replaces absolute paths; the manual
+search (below) covers it.
 
 - `ls-color.bin`: `ls --color=always -lgo` in a directory with fixed files.
 - `claude-code-trust.bin`: Claude Code 2.1.340 (model haiku, 100x30, TERM

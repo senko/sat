@@ -95,7 +95,7 @@ fn working_then_done_with_message() {
     rig.feed(&report("state=done"));
     rig.settle();
     assert_eq!(rig.state(), Some(State::Done));
-    rig.activity.set_visible(true, rig.now);
+    rig.activity.set_visible(true);
     assert_eq!(rig.state(), None);
 }
 
@@ -156,14 +156,14 @@ fn progress_bell_and_notifications() {
     rig.feed(b"\x07");
     rig.settle();
     assert_eq!(rig.state(), Some(State::NeedsYou));
-    rig.activity.set_visible(true, rig.now);
+    rig.activity.set_visible(true);
     assert_eq!(rig.state(), None);
-    rig.activity.set_visible(false, rig.now);
+    rig.activity.set_visible(false);
     rig.feed(b"\x1b]777;notify;Title;Body\x07");
     rig.settle();
     assert_eq!(rig.state(), Some(State::NeedsYou));
-    rig.activity.set_visible(true, rig.now);
-    rig.activity.set_visible(false, rig.now);
+    rig.activity.set_visible(true);
+    rig.activity.set_visible(false);
     rig.feed(b"\x1b]9;hello\x07");
     rig.settle();
     assert_eq!(rig.state(), Some(State::NeedsYou));

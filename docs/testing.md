@@ -71,8 +71,9 @@ variables, and use files with fixed times.
 Interactive recording (`--script FILE`, used for Claude Code): the
 session answers the terminal queries as sat does (DA1, XTVERSION, modes,
 kitty keyboard, OSC 7501 support, colours): `Session` writes the replies
-to the PTY after every read. The script has one step per line (`#`
-starts a comment); a step may start with `timeout=SECS` (default 30)
+to the PTY after every read. This section holds the full script grammar.
+The script has one step per line (empty lines and lines that start with
+`#` are skipped); a step may start with `timeout=SECS` (default 30)
 and `optional`. Both apply only to `expect` and `expect-bytes`: such a step
 that has not matched after the timeout fails the run, or, with `optional`,
 is skipped. `send`, `focus` and `wait` ignore both (`wait` always sleeps
@@ -90,47 +91,30 @@ On every way out (success, failed step, overall timeout, I/O error)
 `sat-record` stops the program (SIGHUP to its process group, up to 2 s,
 then SIGKILL) and reaps it. A failed step prints the screen, and
 `sat-record` exits with status 1; the files stay for diagnosis. The
-default `--timeout` is 600 s with a script; after the last step the
-program must exit within 15 s. A scripted run also writes
+default `--timeout` is 600 s with a script and 60 s without one; after
+the last step the program must exit within 15 s. A scripted run also writes
 `NAME.bin.timing` (one line per read: `ms bytes`, ms since the start)
 and `NAME.bin.steps` (one line per step: `start_ms end_ms step`, with
-`(skipped)` for a skipped optional step), so that a test can replay the
-recording with its real timing.
+` (skipped)` after the text of a skipped optional step), so that a test
+can replay the recording with its real timing.
 
 Scrub mode: `sat-record --scrub IN OUT` makes a fixture from a recording
 of a real session (it shows the owner's screen: names, paths,
 organisation). The scrubber is allow-list based (default-deny): what is not
 listed becomes filler, and the output has exactly the input's byte length,
 so that the `.timing` byte counts stay valid. A public recording holds
-control sequences and timing only. What stays:
-
-- C0 controls, ESC sequences, CSI (parameters, intermediates, final byte).
-- DCS: parameter, intermediate and final bytes (data is filler). APC `G`
-  (kitty graphics): the control keys up to the first `;` (payload is
-  filler). Other APC, SOS, PM: all filler.
-- OSC with a number of 1 to 4 digits; otherwise (also without `;`) the
-  whole payload is filler. Colours (4, 5, 6, 10 to 19, 104 to 119): digits,
-  `?`, `rgb:` specs, `#hex`. OSC 133: the mark letter, a numeric exit code
-  after `D`, option keys with `=` (values are filler). OSC 9: only
-  `4;<digits>[;<digits>]` (progress); other text is filler. OSC 8: the
-  parameter keys, `;`, `:` and `/` of the URI. OSC 7: `;`, `:`, `/`. OSC
-  777: `notify;` and the `;`. OSC 99: metadata keys `d e w p a o u` with
-  values (digits or known words), other single-letter keys with filler
-  values; the payload is filler. OSC 7501: `state`, `kind`, `progress`
-  values from the known sets (digits for progress), `app` when it matches
-  `[a-z0-9._-]{1,32}`, `id` with its `/` (segments are filler); `msg` and
-  `title` become the base64 of filler (canonical base64 only, else `x`);
-  other fields are filler; the payload `?` stays. All other OSCs (titles
-  0/1/2, 52, 1337, ...): filler, `;` stays.
-- Printed text, per UTF-8 character: `x`; `é`, `•` for 2 and 3 bytes
-  (width 1); `😀` for 4 bytes (width 2); an invalid byte gives `x`.
+control sequences and timing only: escape and CSI sequences, the
+structure of DCS, APC and OSC sequences (colours, prompt marks, progress,
+hyperlink keys, working directory, notification keys, program status
+fields from known sets), and one filler character per printed character.
+The full rules are in the module doc of
+`crates/sat-term/src/bin/sat-record/scrub.rs`.
 
 `IN.timing` is copied; `IN.steps` and `IN.meta` are copied with absolute
 paths replaced by `<path>`. Never commit the raw recording: after
 scrubbing, search all files for the login name, the full name, the home
 directory, the host name, `@` addresses, `/home/` and organisation names.
-The rules are in `crates/sat-term/src/bin/sat-record/scrub.rs`. The
-scrubber removes text that programs show in normal use; it keeps the
+The scrubber removes text that programs show in normal use; it keeps the
 structure of sequences, so data that a program deliberately encodes in
 kept parameters (for example APC `G` key values or OSC 7501 `app`) gets
 through. That is why the manual search is required.
@@ -471,36 +455,53 @@ gone.
 ## Activity tests
 
 `crates/sat/tests/activity.rs` (M3, ADR 0017 addendum "GUI") checks the
-activity states of the rows through `ShellActivity`: bell and OSC 777 give
-needs-you and showing the shell clears it; OSC 7501 working, blocked,
-error and done from a program in the foreground (`Sat::start_emitter` runs
-a `bash -c` loop that prints each line that it reads, `Sat::emit` sends
-one); OSC 9;4 active and error; output gives working for about 5 s; a
-command that ends while the shell is hidden gives done after 1 s, and one
-that ended while it was visible does not; priority; the visible row shows
-nothing and a switch from a working program shows working at once; focus
-reports (`CSI O` / `CSI I`) to a hidden shell that is switched away and
-back, and to the visible shell when the window loses the X focus
-(`Xtest::focus_other_window`, `Xtest::focus_window`: without a window
-manager the test sets the X input focus). More cases (M3 exit test): an OSC
-9;4;3 report without updates shows working at 6 s and ends by about 15 s
-with no new input (the timer is armed for the progress deadline); a
-removed report (9;4;0) ends with the output window, not after 15 s; a
-working record ends with its program (done, working does not return); the
-Claude Code fixture (`fixtures/pty/claude-code-trust.bin`, split at its OSC
-7501 reports into three parts that one `sh -c` job prints with 1 s pauses)
-shows needs-you, then not needs-you, then done while the program runs; a
-hidden shell that exits with an output window or a done check pending
-leaves no log warning and does not change another hidden shell; hostile
-streams (`osc7501-garbage`, `osc7501-ids`, `osc9-4-garbage`, `bell-flood`)
-`cat` in a hidden shell give a valid state and leave the others alone (the
-command ends with ESC `\` so that a stream that ends inside a string does
-not swallow the marker); window focus changes send no reports to hidden
-shells. Real time passes where a timeout must pass: the 5 s output window,
-the 1 s debounce, the 15 s progress timeout, and 6 s waits that show that a
-record or a progress report outlives the output window. A freshly started
-hidden shell shows working for 5 s (its prompt output): tests that need
-"no state" wait for it with `Sat::wait_activity(id, "")`.
+activity states of the rows through `ShellActivity`. Helpers in
+`support/mod.rs`: `Sat::shell_activity`, `Sat::wait_activity`,
+`Sat::start_emitter` (a `bash -c` loop that prints each line that it reads,
+a program in the foreground) and `Sat::emit` (sends one line). One test
+per item:
+
+- A bell and an OSC 777 notification give needs-you; showing the shell
+  clears it, and an OSC 9 notification while visible leaves no mark.
+- OSC 7501 working, blocked, error and done from a program in the
+  foreground; the visible row shows nothing, and a switch from a working
+  program shows working at once.
+- OSC 9;4 active and error.
+- Output in a hidden shell gives working for about 5 s.
+- A command that ends while the shell is hidden gives done after 1 s.
+- A command that ended while the shell was visible does not give done.
+- Priority: needs-you wins over working.
+- `ShellActivity` for an unknown shell is `UnknownShell`.
+- Focus reports (`CSI O` / `CSI I`) go to a hidden shell that is switched
+  away and back.
+- The visible shell gets focus reports when the window loses the X focus
+  (`Xtest::focus_other_window`, `Xtest::focus_window`). Without a window
+  manager these set the X input focus; they do not activate a window as a
+  window manager does. `focus_other_window` creates its 1x1 window once.
+- An OSC 9;4;3 report without updates shows working at 6 s and ends by
+  about 15 s with no new input (the timer is armed for the progress
+  deadline).
+- A removed report (9;4;0) ends with the output window, not after 15 s.
+- A working record ends with its program (done; working does not return).
+- The Claude Code fixture (`fixtures/pty/claude-code-trust.bin`, split at
+  its OSC 7501 reports into three parts that one `sh -c` job prints with
+  1 s pauses) shows needs-you, then not needs-you, then done while the
+  program runs.
+- A hidden shell that exits with an output window or a done check pending
+  leaves no log warning and does not change another hidden shell.
+- Hostile streams (`osc7501-garbage`, `osc7501-ids`, `osc9-4-garbage`,
+  `bell-flood`) `cat` in a hidden shell give a valid state and leave the
+  others alone (the command ends with ESC `\` so that a stream that ends
+  inside a string does not swallow the marker).
+- Window focus changes send no reports to hidden shells.
+
+Real time passes where a timeout must pass: the 5 s output window, the
+1 s debounce, the 15 s progress timeout, and 6 s waits that show that a
+record or a progress report outlives the output window. These tests sleep
+on purpose (`support::sleep_until`); the rest of the harness does not
+(see the module doc of `support/mod.rs`). A freshly started hidden shell
+shows working for 5 s (its prompt output): tests that need "no state" wait
+for it with `Sat::wait_activity(id, "")`.
 
 ## Throughput test
 

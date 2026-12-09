@@ -304,7 +304,7 @@ fn feed_output_shows_text_and_answers_queries() {
 fn hostile_output_renders_without_a_panic() {
     let sat = Sat::start("hostile");
     sat.expect_text(SHELL, "$", WAIT);
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/pty");
+    let dir = support::fixtures().join("hostile/pty");
     let mut count = 0;
     for entry in std::fs::read_dir(&dir).expect("hostile directory") {
         let path = entry.expect("directory entry").path();

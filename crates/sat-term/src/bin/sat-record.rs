@@ -14,37 +14,27 @@
 //!
 //! Interactive recording: `--script FILE` drives the program. The terminal
 //! answers queries as sat does (`Session` writes the replies to the PTY
-//! after every read). The script has one step per line; empty lines and
-//! lines that start with `#` are skipped; a step may start with
-//! `timeout=SECS` (default 30) and `optional`. Both apply only to the
-//! `expect` and `expect-bytes` steps: such a step that has not matched
-//! after the timeout fails the run, or, with `optional`, is skipped (the
-//! steps file marks it). `send`, `focus` and `wait` run at once or sleep
-//! and ignore both (`wait` always sleeps its full time):
+//! after every read). The script has one step per line (`expect`,
+//! `expect-bytes`, `send`, `wait`, `focus`); a step may start with
+//! `timeout=SECS` (default 30) and `optional`. The full grammar is in
+//! docs/testing.md, "Fixture recorder".
 //!
-//! ```text
-//! expect TEXT           the visible screen text contains TEXT
-//! expect-bytes ESCAPED  the output so far contains these bytes
-//! send ESCAPED          input; escapes \r \n \t \e \\ \xHH
-//! wait SECONDS          sleep (may be fractional)
-//! focus in | focus out  focus report (sent only when the program enabled
-//!                       mode 1004; otherwise sat-record warns on stderr)
-//! ```
-//!
-//! On every way out (success, failed step, overall timeout, I/O error)
+//! The default `--timeout` is 600 s with a script and 60 s without one. On
+//! every way out (success, failed step, overall timeout, I/O error)
 //! sat-record stops the program: SIGHUP to its process group, up to 2 s for
 //! it to exit, then SIGKILL, and reaps it. A failed step gives an error;
-//! the files stay for diagnosis. The default `--timeout` is 600 s with a script.
-//! After the last step the program must exit within 15 s. A scripted run
-//! also writes `FILE.timing` (one line per read: `ms bytes`, ms since the
-//! start) and `FILE.steps` (one line per step: `start_ms end_ms step`).
+//! the files stay for diagnosis. After the last step the program must exit
+//! within 15 s. A scripted run also writes `FILE.timing` (one line per
+//! read: `ms bytes`, ms since the start) and `FILE.steps` (one line per
+//! step: `start_ms end_ms step`, with `(skipped)` after a skipped optional
+//! step).
 //!
 //! Scrubbing: `sat-record --scrub IN OUT` copies a recording of a real
 //! session so that it can become a fixture. It keeps the control
 //! characters and escape sequences and replaces the content text with
-//! filler of the same byte length (the rules are in the `scrub` module).
-//! `IN.timing` is copied; `IN.steps` and `IN.meta` are copied with absolute
-//! paths replaced by `<path>`. The text that a script sent stays.
+//! filler of the same byte length (the full rules are in the `scrub`
+//! module). `IN.timing` is copied; `IN.steps` and `IN.meta` are copied with
+//! absolute paths replaced by `<path>`. The text that a script sent stays.
 
 use std::{
     ffi::OsString,
@@ -133,7 +123,9 @@ fn parse_num<T: std::str::FromStr>(value: &OsString, name: &str) -> Result<T, St
 }
 
 /// Formats seconds since the Unix epoch as `YYYY-MM-DDTHH:MM:SSZ`
-/// (civil-from-days algorithm, proleptic Gregorian calendar).
+/// (proleptic Gregorian calendar). The date part is the civil-from-days
+/// algorithm (the inverse is days-from-civil) by Howard Hinnant, public
+/// domain: <https://howardhinnant.github.io/date_algorithms.html>.
 fn format_utc(secs: u64) -> String {
     let days = i64::try_from(secs / 86_400).unwrap_or(0);
     let rem = secs % 86_400;
@@ -152,6 +144,14 @@ fn format_utc(secs: u64) -> String {
         rem % 3600 / 60,
         rem % 60
     )
+}
+
+/// `base` with `suffix` appended to the file name (`NAME.bin` and `.meta`
+/// give `NAME.bin.meta`).
+fn with_suffix(base: &Path, suffix: &str) -> PathBuf {
+    let mut name = base.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 fn shell_word(arg: &OsString) -> String {
@@ -178,7 +178,7 @@ const SCRIPT_TICK: Duration = Duration::from_millis(50);
 
 /// What a script step does.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Action {
+enum StepAction {
     /// Wait until the visible screen text contains the text.
     Expect(String),
     /// Wait until the output so far contains the bytes.
@@ -194,7 +194,7 @@ enum Action {
 /// One line of a script.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Step {
-    action: Action,
+    action: StepAction,
     /// The time limit of an expect step.
     timeout: Duration,
     /// An expect step that times out is skipped instead of failing.
@@ -259,19 +259,21 @@ fn parse_script(text: &str) -> Result<Vec<Step>, String> {
         }
         let (verb, arg) = line.split_once(' ').unwrap_or((line, ""));
         let action = match verb {
-            "expect" if !arg.is_empty() => Action::Expect(arg.to_owned()),
-            "expect-bytes" if !arg.is_empty() => Action::ExpectBytes(unescape(arg).map_err(at)?),
-            "send" => Action::Send(unescape(arg).map_err(at)?),
+            "expect" if !arg.is_empty() => StepAction::Expect(arg.to_owned()),
+            "expect-bytes" if !arg.is_empty() => {
+                StepAction::ExpectBytes(unescape(arg).map_err(at)?)
+            }
+            "send" => StepAction::Send(unescape(arg).map_err(at)?),
             "wait" => {
                 let secs: f64 = arg.trim().parse().map_err(|_| at("bad seconds".into()))?;
                 if !(0.0..=3600.0).contains(&secs) {
                     return Err(at("seconds out of range".into()));
                 }
-                Action::Wait(Duration::from_secs_f64(secs))
+                StepAction::Wait(Duration::from_secs_f64(secs))
             }
             "focus" => match arg.trim() {
-                "in" => Action::Focus(true),
-                "out" => Action::Focus(false),
+                "in" => StepAction::Focus(true),
+                "out" => StepAction::Focus(false),
                 _ => return Err(at("focus needs in or out".into())),
             },
             _ => return Err(at(format!("unknown step {line:?}"))),
@@ -320,19 +322,19 @@ impl Runner {
         while let Some(step) = self.steps.get(self.next) {
             let waited = now.saturating_duration_since(self.started);
             let ready = match &step.action {
-                Action::Expect(text) => session
+                StepAction::Expect(text) => session
                     .screen()
                     .plain_text()
                     .map_err(|e| e.to_string())?
                     .contains(text.as_str()),
-                Action::ExpectBytes(bytes) => output
+                StepAction::ExpectBytes(bytes) => output
                     .windows(bytes.len().max(1))
                     .any(|w| w == bytes.as_slice()),
-                Action::Send(bytes) => {
+                StepAction::Send(bytes) => {
                     session.write_input(bytes).map_err(|e| e.to_string())?;
                     true
                 }
-                Action::Focus(gained) => {
+                StepAction::Focus(gained) => {
                     if session.screen().encode_focus(*gained).is_none() {
                         eprintln!(
                             "sat-record: warning: step {}: the program has not enabled focus \
@@ -344,11 +346,11 @@ impl Runner {
                     session.send_focus(*gained).map_err(|e| e.to_string())?;
                     true
                 }
-                Action::Wait(d) => waited >= *d,
+                StepAction::Wait(d) => waited >= *d,
             };
             // The step timeout and `optional` do not apply to `wait`.
             let expired =
-                !ready && waited >= step.timeout && !matches!(step.action, Action::Wait(_));
+                !ready && waited >= step.timeout && !matches!(step.action, StepAction::Wait(_));
             if !(ready || expired && step.optional) {
                 if expired {
                     return Err(format!(
@@ -434,22 +436,40 @@ fn stop_child(session: &mut Session) {
     );
 }
 
+/// The state of one recording run.
+struct Recording {
+    out: BufWriter<File>,
+    /// All output so far.
+    output: Vec<u8>,
+    /// The `.timing` text so far.
+    timing: String,
+    runner: Runner,
+    begin: Instant,
+    deadline: Instant,
+}
+
+/// How the recording loop ended.
+enum LoopEnd {
+    /// The overall timeout passed.
+    Timeout,
+    /// The PTY closed or a step failed (`Some`: the message).
+    Finished(Option<String>),
+}
+
 fn record_session(args: &Args, steps: Vec<Step>, session: &mut Session) -> Result<(), String> {
     let file = File::create(&args.out).map_err(|e| format!("{}: {e}", args.out.display()))?;
-    let mut out = BufWriter::new(file);
     let begin = Instant::now();
-    let deadline = begin + args.timeout;
-    let scripted = args.script.is_some();
-    let mut runner = Runner::new(steps, begin);
-    let mut output = Vec::new();
-    let mut timing = String::new();
-    let mut write_error = None;
-    let mut failure = None;
-    let mut exit_by = None;
-    loop {
-        let now = Instant::now();
-        let left = deadline.saturating_duration_since(now);
-        if left.is_zero() {
+    let mut rec = Recording {
+        out: BufWriter::new(file),
+        output: Vec::new(),
+        timing: String::new(),
+        runner: Runner::new(steps, begin),
+        begin,
+        deadline: begin + args.timeout,
+    };
+    let failure = match record_loop(args, session, &mut rec)? {
+        LoopEnd::Timeout => {
+            let Recording { out, .. } = rec;
             drop(out);
             let _ = std::fs::remove_file(&args.out);
             return Err(format!(
@@ -458,15 +478,41 @@ fn record_session(args: &Args, steps: Vec<Step>, session: &mut Session) -> Resul
                 args.out.display()
             ));
         }
-        if let Err(e) = runner.advance(session, &output, begin, now) {
-            failure = Some(e);
-            break;
+        LoopEnd::Finished(failure) => failure,
+    };
+    rec.out.flush().map_err(|e| e.to_string())?;
+    if let Some(message) = failure {
+        // The caller stops the program; the files stay for diagnosis.
+        write_side_files(args, &rec.timing, &rec.runner);
+        let screen = session.screen().plain_text().unwrap_or_default();
+        eprintln!("sat-record: the screen at the failure:\n{screen}");
+        return Err(format!("{message} (the program was stopped)"));
+    }
+    let status = wait_for_exit(session, rec.deadline)?;
+    write_side_files(args, &rec.timing, &rec.runner);
+    write_meta(args, status)
+}
+
+/// Reads the output and runs the script until the PTY closes, a step
+/// fails or the overall timeout passes.
+fn record_loop(args: &Args, session: &mut Session, rec: &mut Recording) -> Result<LoopEnd, String> {
+    let scripted = args.script.is_some();
+    let mut exit_by = None;
+    loop {
+        let now = Instant::now();
+        let left = rec.deadline.saturating_duration_since(now);
+        if left.is_zero() {
+            return Ok(LoopEnd::Timeout);
         }
-        if runner.done() && scripted {
+        if let Err(e) = rec.runner.advance(session, &rec.output, rec.begin, now) {
+            return Ok(LoopEnd::Finished(Some(e)));
+        }
+        if rec.runner.done() && scripted {
             let by = *exit_by.get_or_insert(now + EXIT_GRACE);
             if now >= by {
-                failure = Some("the program did not exit after the last step".into());
-                break;
+                return Ok(LoopEnd::Finished(Some(
+                    "the program did not exit after the last step".into(),
+                )));
             }
         }
         let wait = if scripted {
@@ -475,42 +521,41 @@ fn record_session(args: &Args, steps: Vec<Step>, session: &mut Session) -> Resul
             left
         };
         session.poll(Some(wait)).map_err(|e| e.to_string())?;
-        let outcome = session
-            .read_available_with(1 << 20, |chunk| {
-                if let Err(e) = out.write_all(chunk) {
-                    write_error = Some(e);
-                }
-                output.extend_from_slice(chunk);
-                let ms = begin.elapsed().as_millis();
-                let _ = writeln!(timing, "{ms} {}", chunk.len());
-            })
-            .map_err(|e| e.to_string())?;
-        if let Some(e) = write_error {
-            return Err(format!("{}: {e}", args.out.display()));
-        }
-        if outcome.eof {
-            if let Err(e) = runner.advance(session, &output, begin, Instant::now()) {
-                failure = Some(e);
-            } else if !runner.done() {
-                failure = Some(format!(
+        if read_output(args, session, rec)? {
+            let failure = match rec
+                .runner
+                .advance(session, &rec.output, rec.begin, Instant::now())
+            {
+                Err(e) => Some(e),
+                Ok(()) if !rec.runner.done() => Some(format!(
                     "the program exited before step {}",
-                    runner.next + 1
-                ));
-            }
-            break;
+                    rec.runner.next + 1
+                )),
+                Ok(()) => None,
+            };
+            return Ok(LoopEnd::Finished(failure));
         }
     }
-    out.flush().map_err(|e| e.to_string())?;
-    if let Some(message) = failure {
-        // The caller stops the program; the files stay for diagnosis.
-        write_side_files(args, &timing, &runner);
-        let screen = session.screen().plain_text().unwrap_or_default();
-        eprintln!("sat-record: the screen at the failure:\n{screen}");
-        return Err(format!("{message} (the program was stopped)"));
+}
+
+/// Reads what the PTY has: writes it to the file and records it in
+/// `output` and `timing`. Returns true at end of file.
+fn read_output(args: &Args, session: &mut Session, rec: &mut Recording) -> Result<bool, String> {
+    let mut write_error = None;
+    let outcome = session
+        .read_available_with(1 << 20, |chunk| {
+            if let Err(e) = rec.out.write_all(chunk) {
+                write_error = Some(e);
+            }
+            rec.output.extend_from_slice(chunk);
+            let ms = rec.begin.elapsed().as_millis();
+            let _ = writeln!(rec.timing, "{ms} {}", chunk.len());
+        })
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = write_error {
+        return Err(format!("{}: {e}", args.out.display()));
     }
-    let status = wait_for_exit(session, deadline)?;
-    write_side_files(args, &timing, &runner);
-    write_meta(args, status)
+    Ok(outcome.eof)
 }
 
 /// Writes `FILE.timing` and `FILE.steps` when the recording was scripted.
@@ -519,10 +564,9 @@ fn write_side_files(args: &Args, timing: &str, runner: &Runner) {
         return;
     }
     for (suffix, text) in [(".timing", timing), (".steps", &runner.steps_file())] {
-        let mut path = args.out.clone().into_os_string();
-        path.push(suffix);
+        let path = with_suffix(&args.out, suffix);
         if let Err(e) = std::fs::write(&path, text) {
-            eprintln!("sat-record: {}: {e}", path.to_string_lossy());
+            eprintln!("sat-record: {}: {e}", path.display());
         }
     }
 }
@@ -546,10 +590,8 @@ fn write_meta(args: &Args, status: ExitStatus) -> Result<(), String> {
         command.join(" "),
         format_utc(date)
     );
-    let mut meta_path = args.out.clone().into_os_string();
-    meta_path.push(".meta");
-    std::fs::write(&meta_path, meta)
-        .map_err(|e| format!("{}: {e}", meta_path.to_string_lossy()))?;
+    let meta_path = with_suffix(&args.out, ".meta");
+    std::fs::write(&meta_path, meta).map_err(|e| format!("{}: {e}", meta_path.display()))?;
     if status.success() {
         Ok(())
     } else {
@@ -575,16 +617,11 @@ fn wait_for_exit(session: &mut Session, deadline: Instant) -> Result<ExitStatus,
 
 /// `--scrub IN OUT`: copies the recording and its side files, scrubbed.
 fn scrub_files(input: &Path, output: &Path) -> Result<(), String> {
-    let with = |base: &Path, suffix: &str| {
-        let mut name = base.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    };
     let err = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
     let bytes = std::fs::read(input).map_err(|e| err(input, e))?;
     std::fs::write(output, scrub::scrub(&bytes)).map_err(|e| err(output, e))?;
     for suffix in [".timing", ".steps", ".meta"] {
-        let (from, to) = (with(input, suffix), with(output, suffix));
+        let (from, to) = (with_suffix(input, suffix), with_suffix(output, suffix));
         let Ok(text) = std::fs::read_to_string(&from) else {
             continue;
         };
@@ -672,17 +709,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(steps.len(), 7);
-        assert_eq!(steps[0].action, Action::Expect("Do you trust".into()));
+        assert_eq!(steps[0].action, StepAction::Expect("Do you trust".into()));
         assert_eq!(steps[1].timeout, Duration::from_secs(5));
         assert_eq!(
             steps[1].action,
-            Action::ExpectBytes(b"\x1b]7501;state=done".to_vec())
+            StepAction::ExpectBytes(b"\x1b]7501;state=done".to_vec())
         );
-        assert_eq!(steps[2].action, Action::Send(b"\r\x03a\\".to_vec()));
+        assert_eq!(steps[2].action, StepAction::Send(b"\r\x03a\\".to_vec()));
         assert!(steps[3].optional && steps[3].timeout == Duration::from_secs(2));
-        assert_eq!(steps[4].action, Action::Wait(Duration::from_millis(500)));
-        assert_eq!(steps[5].action, Action::Focus(false));
-        assert_eq!(steps[6].action, Action::Focus(true));
+        assert_eq!(
+            steps[4].action,
+            StepAction::Wait(Duration::from_millis(500))
+        );
+        assert_eq!(steps[5].action, StepAction::Focus(false));
+        assert_eq!(steps[6].action, StepAction::Focus(true));
     }
 
     #[test]

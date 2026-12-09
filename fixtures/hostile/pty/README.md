@@ -1,6 +1,8 @@
 # Hostile PTY streams
 
-Small handcrafted byte streams. `crates/sat-term/tests/terminal.rs` feeds each
+Small handcrafted byte streams. `crates/sat-term/tests/activity.rs` also feeds
+the files (to an `Activity`, after a `Screen`), and `crates/sat/tests/activity.rs`
+`cat`s some of them in a hidden shell. `crates/sat-term/tests/terminal.rs` feeds each
 `*.bin` file to a fresh `Screen` (whole, and in chunks of 4093 and 7 bytes) and
 checks: no panic; frames can be read after each chunk; `plain_text` works;
 events and replies drain; a resize afterwards works; clicks (up to a triple
