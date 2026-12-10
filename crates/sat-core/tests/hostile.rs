@@ -43,6 +43,9 @@ fn dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/hostile/config")
 }
 
+/// The line cap, for the bound on the argument count.
+const MAX_LINE: usize = config::MAX_LINE_BYTES;
+
 /// Parses `bytes` within [`LIMIT`] and checks the invariants of any result.
 fn check(name: &str, bytes: &[u8]) -> (Config, usize) {
     let start = Instant::now();
@@ -63,6 +66,16 @@ fn check(name: &str, bytes: &[u8]) -> (Config, usize) {
         assert!(n <= config::MAX_SCROLLBACK_LINES, "{name}: lines {n}");
     }
     assert!(c.palette.len() <= 256);
+    if let Some(link) = &c.link_command {
+        assert!(!link.program().is_empty(), "{name}: no program");
+        assert!(!link.program().contains("%s"), "{name}: %s in the program");
+        let args = link.args("x");
+        assert_eq!(args.first().map(String::as_str), Some(link.program()));
+        assert!(
+            args.len() <= 1 + MAX_LINE / 2 + 1,
+            "{name}: too many arguments"
+        );
+    }
     for diag in &d {
         // The message must be printable and short.
         let msg = diag.to_string();

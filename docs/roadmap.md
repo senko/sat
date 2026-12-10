@@ -490,13 +490,17 @@ ground rules ("Decisions for M5").
    covers all neighbouring cells with the same URI, also on the next and
    previous rows. A plain-text URL is matched on the logical line (soft
    wraps joined). Check URIs (scheme, host of `file://`, length, control
-   characters). Tests with real bytes; OSC 8 cases in the hostile-input
-   set.
-2. Links in `sat` (hard): Ctrl+click and Shift+Ctrl+click, the
+   characters) and decide which links sat opens. Tests with real bytes;
+   OSC 8 cases in the hostile-input set.
+2. (done) The `link-command` key in `sat-core` (no GTK): split the command like
+   a shell would, without a shell, with line-numbered config warnings;
+   `%s` per argument, the link appended without `%s`. Hostile config
+   cases. Features 1 and 2 change separate crates and run in parallel.
+3. Links in `sat` (hard): Ctrl+click and Shift+Ctrl+click, the
    right-click menu, the hover underline, hand pointer and tooltip while
    Ctrl is held, the opener (default application or the `link-command`
    key), copying to the clipboard. GUI tests for each works item.
-3. Exit test, maintenance pass.
+4. Exit test, maintenance pass.
 
 ### Works list (confirmed by the owner, 2026-12-10)
 

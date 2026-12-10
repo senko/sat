@@ -44,6 +44,7 @@ key = "value in quotes"
 | `palette` | `N=#rrggbb`: sets entry N (0 to 255) of the 256-color palette. Entries 0 to 15 are the ANSI colors. | The palette of libghostty-vt (the xterm colors). |
 | `cursor-style` | `block`, `bar` or `underline`. | `block` |
 | `scrollback-lines` | Lines of scrollback: a whole number from 0 to 1000000. 0 turns scrollback off. | 10000 |
+| `link-command` | A program and its arguments that opens a link, for example `firefox --private-window %s`. `%s` is the link. | GNOME's default application for the link. |
 
 Notes:
 
@@ -63,6 +64,31 @@ Notes:
   terminal really holds: about 640 bytes per line at 80 columns, and sat
   allows at most 4 KiB per line, so the ceiling for one terminal is
   `scrollback-lines` × 4 KiB (40 MiB at the default, 4 GiB at 1000000).
+- `link-command`: sat runs the program directly, without a shell. `%s`
+  in a word becomes the link, as one argument: spaces, quotes, `$` or `;`
+  in the link have no effect. `--url=%s` works. Without `%s` sat adds the
+  link as the last argument. At most 8 `%s` in total, and none in the
+  first word (the program must not come from a link). The program is a
+  name on `PATH` or an absolute path. A `%` that is not followed by `s`
+  stays; there is no way to write a literal `%s` (`%%s` becomes `%` and
+  the link). An empty value, or a bad one (an error in the log), gives
+  the default. Whichever opener is used, sat opens only web, mail and
+  local-file links.
+- `link-command` quoting rules (like a POSIX shell, without expansion):
+  space and tab separate words; single quotes keep everything up to the
+  next single quote; in double quotes a backslash escapes only `"`, `\`,
+  `$` and the backtick, other backslashes stay; outside quotes a backslash
+  escapes the next character. `~`, `$VAR`, `*`, `|`, `;`, `&`, `>`, `<` and
+  `#` are ordinary characters: `~/bin/b` does not work, write an absolute
+  path or a program on `PATH`.
+- `link-command` and the config syntax: sat removes a `"` at the start
+  and the end of a value before it splits the words, and a value that
+  starts with `"` must end with `"`. So `"firefox --private-window %s"`
+  works, `"/opt/my browser/b" %s` is an error, and `"a b" "c"` silently
+  becomes `a b" "c`. Quote words with single quotes:
+  `link-command = '/opt/my browser/b' %s`.
+- `link-command` with a shell: write `sh -c 'firefox "$1"' sh %s`. Never
+  write `sh -c "firefox %s"`: that puts the link into shell code.
 
 ## Errors
 
@@ -107,6 +133,7 @@ background = #1e1e2e
 foreground = #cdd6f4
 cursor-style = bar
 scrollback-lines = 50000
+link-command = firefox --private-window %s
 
 # Make "red" and "bright red" softer.
 palette = 1=#f38ba8
@@ -120,7 +147,9 @@ The same lines mean the same in Ghostty for `font-family`, `font-size`,
 exceptions: sat accepts fewer color forms (see above), and Ghostty has
 more `cursor-style` values (`block_hollow`) and many more keys. sat treats
 every key that it does not know as an error, so a Ghostty config with
-other keys gives warnings, not a failure. `scrollback-lines` is sat's own.
+other keys gives warnings, not a failure. `scrollback-lines` and
+`link-command` are sat's own (Ghostty's `link-url` and `link-osc8` mean
+other things).
 
 ## Failed commands in hidden shells (bash)
 

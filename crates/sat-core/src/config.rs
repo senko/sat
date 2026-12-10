@@ -83,6 +83,115 @@ pub struct Config {
     pub cursor_style: Option<CursorStyle>,
     /// `scrollback-lines`: 0 to [`MAX_SCROLLBACK_LINES`].
     pub scrollback_lines: Option<usize>,
+    /// `link-command`: the program that opens links instead of the GNOME
+    /// default application.
+    pub link_command: Option<LinkCommand>,
+}
+
+/// The most `%s` placeholders that a `link-command` may have in total. This
+/// bounds the size of the argument vector.
+pub const MAX_LINK_PLACEHOLDERS: usize = 8;
+
+/// A validated `link-command`: a program and its arguments, split like a
+/// POSIX shell splits words but without a shell and without any expansion.
+/// It has at least one word, and the first word (the program) has no `%s`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkCommand {
+    words: Vec<String>,
+}
+
+impl LinkCommand {
+    /// Splits and checks `value`. `None` for an unclosed quote, a trailing
+    /// backslash, no words, an empty program, `%s` in the first word, or more than
+    /// [`MAX_LINK_PLACEHOLDERS`] `%s` in total.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        let words = split_words(value)?;
+        let program = words.first().filter(|p| !p.is_empty())?;
+        let placeholders: usize = words.iter().map(|w| w.matches("%s").count()).sum();
+        if program.contains("%s") || placeholders > MAX_LINK_PLACEHOLDERS {
+            return None;
+        }
+        Some(Self { words })
+    }
+
+    /// The program: a name on `PATH` or an absolute path.
+    #[must_use]
+    pub fn program(&self) -> &str {
+        self.words.first().map_or("", String::as_str)
+    }
+
+    /// The argument vector for `target`, program first. Each `%s` in a word
+    /// becomes `target`; `target` is never split or expanded again. When no
+    /// word has `%s`, `target` is the last argument. A `%` not followed by
+    /// `s` stays.
+    #[must_use]
+    pub fn args(&self, target: &str) -> Vec<String> {
+        let mut out: Vec<String> = self.words.iter().map(|w| w.replace("%s", target)).collect();
+        if !self.words.iter().any(|w| w.contains("%s")) {
+            out.push(target.to_owned());
+        }
+        out
+    }
+}
+
+/// Splits `text` into words like a POSIX shell: space and tab separate;
+/// single quotes keep everything up to the next single quote; in double
+/// quotes a backslash escapes only `"`, `\`, `$` and a backtick; outside
+/// quotes a backslash escapes the next character. Nothing is expanded.
+/// `None` for an unclosed quote or a trailing backslash.
+fn split_words(text: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            '\'' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => {
+                in_word = true;
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        '\\' => {
+                            let next = chars.next()?;
+                            if !matches!(next, '"' | '\\' | '$' | '`') {
+                                word.push('\\');
+                            }
+                            word.push(next);
+                        }
+                        c => word.push(c),
+                    }
+                }
+            }
+            '\\' => {
+                in_word = true;
+                word.push(chars.next()?);
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    if in_word {
+        words.push(word);
+    }
+    Some(words)
 }
 
 /// One problem in the config file.
@@ -253,6 +362,7 @@ const FONT_SIZE_EXPECTED: &str = "a number of points from 1 to 200";
 const COLOR_EXPECTED: &str = "#rrggbb or rrggbb";
 const CURSOR_EXPECTED: &str = "block, bar or underline";
 const SCROLLBACK_EXPECTED: &str = "a number of lines from 0 to 1000000";
+const LINK_COMMAND_EXPECTED: &str = "a program and arguments; %s is the link, not in the program";
 const PALETTE_EXPECTED: &str = "N=#rrggbb with N from 0 to 255";
 
 /// Applies one non-comment line to `config`. On an error, `config` stays
@@ -286,6 +396,14 @@ fn apply_line(config: &mut Config, line: &str) -> Result<(), DiagnosticKind> {
                 value,
                 parse_scrollback,
                 SCROLLBACK_EXPECTED,
+            )?;
+        }
+        "link-command" => {
+            config.link_command = parse_value(
+                "link-command",
+                value,
+                LinkCommand::parse,
+                LINK_COMMAND_EXPECTED,
             )?;
         }
         "palette" => match parse_value("palette", value, parse_palette_entry, PALETTE_EXPECTED)? {
@@ -533,8 +651,105 @@ mod tests {
         }
     }
 
+    fn link(value: &str) -> Option<LinkCommand> {
+        ok(&format!("link-command = {value}")).link_command
+    }
+
+    fn words(value: &str) -> Vec<String> {
+        link(value).expect("a good value").words
+    }
+
+    #[test]
+    fn link_command_good_values() {
+        assert_eq!(
+            words("firefox --private-window %s"),
+            ["firefox", "--private-window", "%s"]
+        );
+        assert_eq!(
+            words(r#""firefox --private-window %s""#),
+            ["firefox", "--private-window", "%s"]
+        );
+        assert_eq!(words("'/opt/my browser/b' %s"), ["/opt/my browser/b", "%s"]);
+        assert_eq!(words("b --url=%s"), ["b", "--url=%s"]);
+        assert_eq!(words("xdg-open"), ["xdg-open"]);
+        assert_eq!(words("a\tb  c"), ["a", "b", "c"]);
+        assert_eq!(words(r"a\ b ''"), ["a b", ""]);
+        // In double quotes only \" \\ \$ and \` are escapes.
+        assert_eq!(
+            words(r#"a "x \" \$ \q\\" 'y\'"#),
+            ["a", r#"x " $ \q\"#, r"y\"]
+        );
+        // Nothing is expanded.
+        assert_eq!(
+            words("~/b $HOME *.x a|b;c&d>e<f#g"),
+            ["~/b", "$HOME", "*.x", "a|b;c&d>e<f#g"]
+        );
+    }
+
+    #[test]
+    fn link_command_bad_values() {
+        for v in [
+            "firefox 'abc",
+            "'firefox %s",
+            r"firefox %s\",
+            r"firefox \",
+            r#"b "a\"#,
+            "%s",
+            "%s firefox",
+            "fire%sfox x",
+            "'%s' x",
+            "'' x",
+            "b %s %s %s %s %s %s %s %s %s",
+            "b %s%s%s%s%s%s%s%s%s",
+        ] {
+            let (c, d) = bad_lines(format!("link-command = {v}").as_bytes());
+            assert_eq!(c.link_command, None, "{v}");
+            assert!(is_bad_value(&d, "link-command"), "{v}");
+        }
+        // The config syntax: a value that starts with a quote must end with one.
+        let (c, d) = bad_lines(br#"link-command = "/opt/my browser/b" %s"#);
+        assert_eq!(c.link_command, None);
+        assert_eq!(d, [(Some(1), DiagnosticKind::UnclosedQuote)]);
+        // Eight placeholders are fine.
+        assert!(link("b %s %s %s %s %s %s %s %s").is_some());
+    }
+
+    #[test]
+    fn link_command_empty_resets() {
+        let c = ok("link-command = b %s\nlink-command =");
+        assert_eq!(c.link_command, None);
+    }
+
+    #[test]
+    fn link_command_args() {
+        let c = link("firefox --private-window %s").expect("valid");
+        assert_eq!(c.program(), "firefox");
+        for t in [
+            "https://a.example/x?a=1&b=2",
+            "has space 'q' \"d\"",
+            "$(rm -rf ~); `id` | x > y",
+            "-n --gpu-launcher=evil",
+            "%s %s",
+            "",
+        ] {
+            assert_eq!(c.args(t), ["firefox", "--private-window", t], "{t}");
+        }
+        let c = link("b --url=%s --also=x%sy").expect("valid");
+        assert_eq!(c.args("u v"), ["b", "--url=u v", "--also=xu vy"]);
+        // No %s: the target is the last argument.
+        let c = link("b -x").expect("valid");
+        assert_eq!(c.args("-t; x"), ["b", "-x", "-t; x"]);
+        // A % that is not followed by s stays.
+        let c = link("b 100%% 50%").expect("valid");
+        assert_eq!(c.args("t"), ["b", "100%%", "50%", "t"]);
+        // Many placeholders in one word; the target is not expanded again.
+        let c = link("b %s%s%s%s%s%s%s%s").expect("valid");
+        assert_eq!(c.args("%s"), ["b", "%s%s%s%s%s%s%s%s"]);
+    }
+
     #[test]
     fn expected_texts_state_the_limits() {
+        assert!(LINK_COMMAND_EXPECTED.contains("%s"));
         let (lo, hi) = FONT_SIZE_RANGE;
         assert_eq!(
             FONT_SIZE_EXPECTED,

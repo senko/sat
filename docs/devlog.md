@@ -3,6 +3,28 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 feature 2, the `link-command` key
+
+- The plan has four features now: the `link-command` key moved out of the
+  GUI feature into its own feature in `sat-core` (no GTK). Features 1
+  (links in `sat-term`) and 2 change separate crates and ran in parallel;
+  feature 2 finished first.
+- `sat-core`: `Config.link_command: Option<LinkCommand>`. The value is
+  split like a POSIX shell splits words, without a shell and without
+  expansion (quotes and backslashes; `~`, `$VAR`, globs and shell
+  operators are ordinary characters). `LinkCommand::args(target)` puts
+  the link into every `%s` as one argument, or adds it at the end without
+  `%s`. Bad values give a line-numbered warning and the default opener:
+  an unclosed quote, a trailing backslash, no words or an empty program,
+  `%s` in the program name, more than 8 `%s`.
+- Tests: unit tests for the splitting, the bad values and `args` with
+  hostile targets; a hostile config file and an invariant in the
+  hostile-set test.
+- Docs: docs/config.md (the key, the quoting rules and the traps of the
+  config syntax, the safe `sh -c` form), ADR 0012 addendum. The review
+  found no defect; its four doc remarks are in the docs.
+- The key has no effect yet: the GUI uses it from feature 3.
+
 ## 2026-12-09: M5 survey, plan and works list
 
 - The owner chose T5, clickable links: the GNOME default application by

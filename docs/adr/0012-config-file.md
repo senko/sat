@@ -41,3 +41,30 @@ keys. The owner uses Ghostty, and its syntax is simple.
 - Errors show only in the log; a notice in the UI is backlog.
 - Color names, `#rgb`, cursor blinking, theme files and live reload are
   backlog. Later keys (keybindings, M2 settings) use the same parser.
+
+## Addendum 2026-12-10: `link-command`
+
+- **Key:** `link-command` replaces the default link opener (GNOME's
+  default application) with a program. Example:
+  `link-command = firefox --private-window %s`. An empty value resets it.
+- **Splitting in `sat-core`:** `LinkCommand::parse` splits the value like a
+  POSIX shell splits words, without a shell and without expansion: space
+  and tab separate; single quotes are literal; in double quotes a backslash
+  escapes only `"`, `\`, `$` and the backtick; outside quotes a backslash
+  escapes the next character; `~`, `$VAR`, globs and shell operators are
+  ordinary characters. `sat-core` does this (and not GLib in the `sat`
+  crate) so that a bad value gives a diagnostic with its line number and
+  the tests need no GTK.
+- **Bad values** (`BadValue`; the line has no effect, the default opener
+  applies): an unclosed quote, a trailing backslash, no words, `%s` in the
+  first word, more than 8 `%s` in total.
+- **Arguments:** `LinkCommand::args(target)` replaces every `%s` in each
+  word with the target. The target is never split again. Without `%s` it is
+  the last argument. The caller runs the program without a shell. A
+  target that is a whole word (or the appended argument) can still look
+  like an option (`-n`): the caller must open only targets that start
+  with an allowed scheme (the open check of M5 feature 1), which a `-`
+  cannot start.
+- **Syntax trap:** the config syntax strips outer double quotes only when
+  the value both starts and ends with one, so `"a b" %s` is an
+  `UnclosedQuote` error; `docs/config.md` shows the single-quote form.

@@ -19,3 +19,4 @@ keys, 100,000 valid palette lines, and a line of 1 MB of `=`.
 | `equals-only.conf`, `equals-lines.conf` | lines made of `=` |
 | `cr-mess.conf` | lone and doubled CR |
 | `bom-quotes.conf` | two byte order marks, unclosed quotes |
+| `link-command.conf` | unclosed quotes, trailing backslash, `%s` in the program, too many `%s`, empty words |
