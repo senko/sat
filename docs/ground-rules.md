@@ -206,3 +206,4 @@ repository. Read them before you start work. The product requirements
   - Links are underlined, with a hand pointer and the target as a
     tooltip, only while Ctrl is held.
 - (2026-12-10) The M5 works list is confirmed (docs/roadmap.md).
+- M5 is accepted (T5 done, 2026-12-10).

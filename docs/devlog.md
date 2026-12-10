@@ -3,6 +3,21 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 accepted
+
+- The owner did the M5 owner checks on the GNOME Wayland desktop in a
+  second, separate sat instance (as for M4) and reported:
+  - with Ctrl over a link: the underline, the hand pointer and the
+    tooltip show on Wayland;
+  - OSC 8 links are recognized;
+  - Ctrl+right-click shows the menu, and "Copy Link" and "Open Link"
+    work;
+  - with `link-command = firefox --private-window %s`, links open in a
+    private Firefox window.
+- The report did not name works item 8 (Claude Code) or the window focus
+  separately. The owner accepted M5. T5 is done; M5 is closed.
+- Next: the owner chooses the next target.
+
 ## 2026-12-10: M5 exit test, measurements
 
 Measured on e27d27e, release, Xvfb, cairo. Another project on the

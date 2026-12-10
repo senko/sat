@@ -468,7 +468,7 @@ ground rules ("Decisions for M4").
 10. The M1 to M3 works lists still hold, including the throughput and
     hidden-flood limits.
 
-## M5: T5, clickable links (done, waiting for the owner checks)
+## M5: T5, clickable links (done, accepted by the owner 2026-12-10)
 
 ### Survey (done, 2026-12-09)
 
