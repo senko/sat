@@ -302,3 +302,29 @@ No new methods. Changes (ADR 0018, addendum "GUI"):
   unknown shell: the usual error of the view methods.
 - `MouseClick` and `MouseDrag` are never the focus click: they act as
   clicks into a focused view. The focus click needs real events (XTEST).
+
+## Addendum (2026-12-10): links (M5 feature 3b)
+
+Read-only methods for the link hover and the link menu (ADR 0019,
+addendum "GUI (M5 feature 3b)"). An unknown shell: the usual error of the
+view methods.
+
+- `LinkHover(t id) -> (s target, a(qqq) spans, s tooltip)`: the link that
+  the view shows under the pointer while the link modifiers are held:
+  its target, its spans (viewport row, first column, last column, both
+  inclusive) and the text of its tooltip (the escaped target, cut after
+  500 characters). An empty target, no spans and an empty tooltip when it
+  shows none.
+- `LinkMenu(t id) -> (b open, s target, a(sbdddd) items)`: whether the
+  link menu is open, the target that its items act on, and per item its
+  label, whether it is enabled, and the bounds of its label (x, y,
+  width, height) in the coordinates of the window's surface, as
+  `WidgetBounds` gives them (the menu is a popup surface; its position
+  relative to the window's surface is added). Closed: `false`, an empty
+  target and no items.
+- No method opens the menu or activates an item: tests use real input
+  (`MouseClick` with button 3 goes through the same routing and opens
+  the menu on a link; XTEST clicks at the bounds of an item, and Escape).
+- `MouseClick` with button 3 on a link opens the link menu where sat gets
+  the button; the right button elsewhere still only gives the view the
+  focus.

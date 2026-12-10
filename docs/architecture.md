@@ -292,7 +292,21 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   then `gtk::UriLauncher` (GNOME's default application) or the
   `link-command` program through `gio::SubprocessLauncher` (no shell,
   sat's own environment, an activation token from the display's launch
-  context).
+  context). Addendum "GUI (M5 feature 3b)", `view/link.rs`: while the
+  link modifiers are held (`route::link_mods_held`: Ctrl; Ctrl+Shift while
+  the program has the mouse) and the pointer is over the view, the view
+  keeps the link under the pointer (`Hover`): a hit test when the
+  modifiers become held, when the pointer enters another cell, and at most
+  once per frame after the screen changed (a tick callback that the
+  redraw callback schedules). The renderer draws its underline over the
+  cached rows (`DrawParams::link`), the pointer shape is `pointer`, and a
+  GTK tooltip (a wrapping label) shows `display_target`. Ctrl comes from
+  key and pointer events as Shift does; losing the keyboard focus or the
+  pointer, or an unmap, ends the hover. A right press on a link where
+  sat gets the button (`PointerTarget::LinkMenu`, no other button down)
+  opens a `gtk::PopoverMenu` (a child of the view) with the actions
+  `link.open` (insensitive when `check_open` refuses) and `link.copy`
+  (CLIPBOARD), on the target of the press.
 - Scrolling: an `EventControllerScroll` on the view, both axes.
   `scroll_target` is the one place that decides where a scroll goes: wheel
   reports when the program has the mouse (one per notch, one per cell
@@ -307,7 +321,7 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   color resolution, run merging), `text` (Pango glyph runs on the grid),
   `boxdraw` (U+2500–U+259F in code), `mod` (one cached node per row, keyed
   by the libghostty-vt row ID and reused while the row is not dirty;
-  decorations, cursor).
+  decorations; the link underline and the cursor over the cached rows).
 - `settings.rs` ([ADR 0012](adr/0012-config-file.md), user reference
   [config.md](config.md)): sat reads `$XDG_CONFIG_HOME/sat/config` once in
   `main` (`settings::init`) and logs each diagnostic with `warn!`;

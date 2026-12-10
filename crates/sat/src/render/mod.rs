@@ -5,7 +5,8 @@
 //! the cell grid ([`text`]), then underline, strikethrough and overline as
 //! rectangles (curly underlines as a stroked path). Each row becomes one
 //! render node, cached by the row's identity and reused while the row is
-//! not dirty. The cursor is drawn last, outside the cache. Cell metrics are
+//! not dirty. The underline of the link under the pointer (ADR 0019) and
+//! the cursor are drawn last, outside the cache. Cell metrics are
 //! whole device pixels ([`model::CellMetrics`]). A change of the grid size
 //! (resize) empties the cache.
 //!
@@ -50,6 +51,10 @@ pub(crate) struct DrawParams<'a> {
     /// The text that an input method is composing (preedit); drawn over
     /// the cursor cell. Empty when there is none.
     pub(crate) preedit: &'a str,
+    /// The cells of the link that is shown under the pointer (ADR 0019,
+    /// addendum "GUI (M5 feature 3b)"): underlined over the cached rows.
+    /// Empty when there is none.
+    pub(crate) link: &'a [sat_term::Span],
 }
 
 /// Fonts and metrics for one font and scale.
@@ -227,6 +232,7 @@ impl Renderer {
             spare.insert(key, node);
         }
         self.spare = std::mem::replace(&mut self.cache, spare);
+        draw_link_underline(snapshot, &frame, p.link, &metrics);
         self.draw_cursor(snapshot, &frame, p, &metrics);
         Self::draw_preedit(snapshot, &frame, p, &metrics);
         self.frame = frame;
@@ -475,6 +481,48 @@ impl Renderer {
     }
 }
 
+/// The cells of `spans` that are inside a grid of `cols` x `rows`, as
+/// (row, first column, end column exclusive). Spans come from a hit test
+/// of an earlier screen state, so they are clipped, not trusted.
+fn clip_spans(
+    spans: &[sat_term::Span],
+    cols: u16,
+    rows: usize,
+) -> impl Iterator<Item = (usize, u16, u16)> + '_ {
+    spans.iter().filter_map(move |s| {
+        let row = usize::from(s.row);
+        let end = s.last_col.saturating_add(1).min(cols);
+        (row < rows && s.first_col < end).then_some((row, s.first_col, end))
+    })
+}
+
+/// Draws the underline of the link under the pointer: one line per span
+/// at the font's underline position and thickness, in the terminal's
+/// foreground color. Drawn after the cached rows, so that showing and
+/// hiding it rebuilds no row.
+fn draw_link_underline(
+    snapshot: &gtk::Snapshot,
+    frame: &Frame,
+    spans: &[sat_term::Span],
+    m: &CellMetrics,
+) {
+    let color = rgba(Paint::opaque(frame.foreground));
+    let cw = f64::from(m.width);
+    for (row, first, end) in clip_spans(spans, frame.cols, frame.rows.len()) {
+        let top = f64::from(m.height) * row as f64 + f64::from(m.underline_top);
+        snapshot.append_color(
+            &color,
+            &device_rect(
+                m,
+                f64::from(first) * cw,
+                top,
+                f64::from(end - first) * cw,
+                f64::from(m.line_thickness),
+            ),
+        );
+    }
+}
+
 /// Draws one decoration line span.
 fn draw_line(sub: &gtk::Snapshot, m: &CellMetrics, span: &Span<(Line, Paint)>) {
     let (line, paint) = span.value;
@@ -589,6 +637,29 @@ mod tests {
         assert_eq!(cell_at(&row, 3), Some(2));
         assert_eq!(cell_at(&row, 4), None);
         assert_eq!(cell_at(&row_of(&[], ""), 0), None);
+    }
+
+    #[test]
+    fn link_spans_are_clipped_to_the_grid() {
+        let span = |row, first_col, last_col| sat_term::Span {
+            row,
+            first_col,
+            last_col,
+        };
+        let spans = [
+            span(0, 2, 5),
+            span(1, 0, 9),
+            // Partly or wholly outside a 8 x 3 grid (a resize after the hit
+            // test), or reversed.
+            span(2, 7, 20),
+            span(2, 8, 9),
+            span(3, 0, 1),
+            span(1, 5, 4),
+            span(u16::MAX, u16::MAX, u16::MAX),
+        ];
+        let clipped: Vec<_> = clip_spans(&spans, 8, 3).collect();
+        assert_eq!(clipped, [(0, 2, 6), (1, 0, 8), (2, 7, 8)]);
+        assert_eq!(clip_spans(&spans, 0, 3).count(), 0);
     }
 
     #[test]
@@ -728,6 +799,7 @@ mod tests {
                 width: 1800.0,
                 height: 1080.0,
                 preedit: "",
+                link: &[],
             };
             let start = Instant::now();
             renderer.draw(&mut screen, &snapshot, &params);

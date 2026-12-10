@@ -25,31 +25,39 @@
 //!   release, and its motion is not reported.
 //! - sat's link opener, for a left press with Ctrl on a link where sat gets
 //!   the button (no program has the mouse, or Shift is held) and that is
-//!   not the focus click (ADR 0019, addendum "GUI (M5 feature 3a)"). Only
-//!   this case runs a hit test ([`TerminalView::link_at`]). The
+//!   not the focus click (ADR 0019, addendum "GUI (M5 feature 3a)"), with
+//!   a hit test ([`TerminalView::link_at`]). The
 //!   controller stops the press and the release, so the selection does
 //!   not change and the program gets no report. The release opens the
 //!   link ([`crate::opener`]) when the pointer did not move beyond GTK's
 //!   drag threshold and the link under the release position has the same
-//!   target ([`route::LinkClick`]).
+//!   target ([`route::LinkClick`]). A press of another button before the
+//!   release cancels the link click.
+//! - sat's link menu, for a right press on a link where sat gets the button
+//!   and that is not the focus click, while no other button is down (ADR
+//!   0019, addendum "GUI (M5 feature 3b)"; [`super::link`]). Only this case
+//!   and the one above run a hit test at a press. The press opens the
+//!   menu; the controller stops the press and the release.
 //! - sat, otherwise. The gestures handle the button as before mouse
 //!   reporting: left press, drag and release go to the selection gesture of
 //!   libghostty-vt (`sat_term::Screen::selection_press` and friends): a
 //!   drag selects cells, a double click a word, a triple click a line, a
 //!   plain click clears the selection. When the button goes up and a
 //!   selection exists, its text becomes the PRIMARY selection. The middle
-//!   button pastes the PRIMARY selection. The right button does nothing.
+//!   button pastes the PRIMARY selection. The right button elsewhere than
+//!   on a link does nothing.
 //!
 //! Motion without a button goes to the program while it has the mouse (the
 //! encoder sends it only in mode 1003). The back and forward buttons are
 //! not reported. The wheel is in [`TerminalView::on_scroll`].
 //!
-//! Pointer shape (works item 5): an arrow while the program has the mouse
-//! and Shift is not held, else an I-beam ([`route::pointer_shape`]). The
-//! view updates it at each pointer motion and each key event (with the
-//! modifiers of the event), and when the terminal reports a change of
+//! Pointer shape (M4 works item 5): an arrow while the program has the
+//! mouse and Shift is not held, else an I-beam ([`route::pointer_shape`]);
+//! a hand over a link that is shown while Ctrl is held ([`super::link`]).
+//! The view updates it at each pointer motion and each key event (with the
+//! modifiers of the event), when the terminal reports a change of
 //! `Terminal::program_has_mouse` (output, scrolling, the switch-off at the
-//! prompt).
+//! prompt), and when the shown link changes.
 //!
 //! Ctrl+Shift+C copies the selection to the CLIPBOARD, Ctrl+Shift+V pastes
 //! the CLIPBOARD ([`crate::input::intercept`]).
@@ -62,7 +70,13 @@
 use std::time::Instant;
 
 use anyhow::{anyhow, bail};
-use gtk::{gdk, glib, graphene, prelude::*, subclass::prelude::ObjectSubclassIsExt as _};
+use gtk::{
+    gdk,
+    glib::{self, translate::IntoGlib as _},
+    graphene,
+    prelude::*,
+    subclass::prelude::ObjectSubclassIsExt as _,
+};
 use sat_term::{Mods, MouseAction, MouseButton, MouseEvent, Pointer};
 
 use super::{
@@ -155,12 +169,19 @@ impl TerminalView {
         };
         let state = event.modifier_state();
         let mods = input::mods_from_gdk(state);
-        self.set_shift(mods.contains(Mods::SHIFT));
+        let moved = self.imp().pointer.replace(Some(point)) != Some(point);
+        // The hover follows the new position and modifiers (one hit test).
+        self.set_mods(mods);
         if kind == gdk::EventType::MotionNotify {
-            if self.imp().pointer.get() != Some(point) {
+            if moved {
                 self.other_input();
             }
             self.release_lost(state, point);
+            if self.imp().link_click.borrow().is_some() {
+                for p in self.motion_history(event) {
+                    self.link_click_moved(p);
+                }
+            }
             self.pointer_moved(point, mods);
             return glib::Propagation::Proceed;
         }
@@ -179,44 +200,61 @@ impl TerminalView {
             self.button_released(button, point, mods)
         };
         match target {
-            Some(PointerTarget::Report | PointerTarget::Focus | PointerTarget::Link) => {
-                glib::Propagation::Stop
-            }
+            Some(
+                PointerTarget::Report
+                | PointerTarget::Focus
+                | PointerTarget::Link
+                | PointerTarget::LinkMenu,
+            ) => glib::Propagation::Stop,
             Some(PointerTarget::Selection) | None => glib::Propagation::Proceed,
         }
     }
 
     /// A key event reached the view (capture phase, before the input
-    /// method): updates Shift for the pointer shape. A key after a window
-    /// activation means the activation was not a click.
+    /// method): updates Shift and Ctrl for the pointer shape and the links.
+    /// A key after a window activation means the activation was not a
+    /// click.
     fn key_seen(&self, event: &gdk::Event) {
         self.other_input();
         let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
             return;
         };
         // The state of a key event is the state before the key.
-        let shift = if matches!(key.keyval(), gdk::Key::Shift_L | gdk::Key::Shift_R) {
-            event.event_type() == gdk::EventType::KeyPress
-        } else {
-            event
-                .modifier_state()
-                .contains(gdk::ModifierType::SHIFT_MASK)
+        let pressed = event.event_type() == gdk::EventType::KeyPress;
+        let state = event.modifier_state();
+        let held = |keys: [gdk::Key; 2], mask: gdk::ModifierType| {
+            if keys.contains(&key.keyval()) {
+                pressed
+            } else {
+                state.contains(mask)
+            }
         };
-        self.set_shift(shift);
+        let mut mods = Mods::empty();
+        mods.set(
+            Mods::SHIFT,
+            held(
+                [gdk::Key::Shift_L, gdk::Key::Shift_R],
+                gdk::ModifierType::SHIFT_MASK,
+            ),
+        );
+        mods.set(
+            Mods::CTRL,
+            held(
+                [gdk::Key::Control_L, gdk::Key::Control_R],
+                gdk::ModifierType::CONTROL_MASK,
+            ),
+        );
+        self.set_mods(mods);
     }
 
-    /// Records whether Shift is held, and updates the pointer shape.
-    fn set_shift(&self, shift: bool) {
-        self.imp().shift.set(shift);
-        self.update_pointer_shape();
-    }
-
-    /// Sets the pointer shape for the current state: an arrow while the
-    /// program has the mouse and Shift is not held, else an I-beam.
+    /// Sets the pointer shape for the current state: a hand over a link
+    /// that is shown, an arrow while the program has the mouse and Shift is
+    /// not held, else an I-beam.
     pub(super) fn update_pointer_shape(&self) {
         let imp = self.imp();
         let has_mouse = self.terminal().is_some_and(Terminal::program_has_mouse);
-        let shape = route::pointer_shape(has_mouse, imp.shift.get());
+        let on_link = imp.hover.borrow().is_some();
+        let shape = route::pointer_shape(has_mouse, imp.shift.get(), on_link);
         if imp.shape.replace(shape) != shape {
             self.set_cursor_from_name(Some(shape));
         }
@@ -287,12 +325,41 @@ impl TerminalView {
         if event.surface()? != native.surface()? {
             return None;
         }
+        self.surface_point(&native, x, y)
+    }
+
+    /// A position in the surface of `native` (the view's native) in view
+    /// coordinates.
+    fn surface_point(&self, native: &gtk::Native, x: f64, y: f64) -> Option<(f64, f64)> {
         // Surface coordinates include the window's shadow; the native
         // widget's coordinates do not.
         let (dx, dy) = native.surface_transform();
         let point = graphene::Point::new((x - dx) as f32, (y - dy) as f32);
         let point = native.compute_point(self, &point)?;
         Some((f64::from(point.x()), f64::from(point.y())))
+    }
+
+    /// The positions that GDK merged into the motion `event` (motions
+    /// within one frame: `gdk_event_get_history`), in view coordinates,
+    /// oldest first. Empty for an event of another surface.
+    fn motion_history(&self, event: &gdk::Event) -> Vec<(f64, f64)> {
+        let Some(native) = self.native() else {
+            return Vec::new();
+        };
+        if event.surface() != native.surface() {
+            return Vec::new();
+        }
+        let axis = |a: gdk::AxisUse| usize::try_from(a.into_glib()).unwrap_or(usize::MAX);
+        let (ax, ay) = (axis(gdk::AxisUse::X), axis(gdk::AxisUse::Y));
+        event
+            .history()
+            .iter()
+            .filter(|c| c.flags().contains(gdk::AxisFlags::X | gdk::AxisFlags::Y))
+            .filter_map(|c| {
+                let (x, y) = (*c.axes().get(ax)?, *c.axes().get(ay)?);
+                self.surface_point(&native, x, y)
+            })
+            .collect()
     }
 
     /// A button went down at `point` (view coordinates). Decides who gets
@@ -314,24 +381,28 @@ impl TerminalView {
             return PointerTarget::Selection;
         };
         let mut link = None;
+        let mut held = imp.held.get();
         let context = PressContext {
             program_has_mouse: terminal.program_has_mouse(),
             mods,
             button,
             focus_click,
+            other_button_down: held.any(),
         };
         let target = route::pointer_target(context, || {
             link = self.link_at(point);
             link.is_some()
         });
-        // A left press also ends a link click that lost its release.
         if button == MouseButton::Left {
+            // A left press also ends a link click that lost its release.
             imp.link_click.replace(
-                link.filter(|_| target == PointerTarget::Link)
+                link.take()
+                    .filter(|_| target == PointerTarget::Link)
                     .map(|target| LinkClick::new(target.target, point)),
             );
+        } else if imp.link_click.take().is_some() {
+            log::debug!("{button:?} pressed during a link click: it opens nothing");
         }
-        let mut held = imp.held.get();
         // A press over a held button means its release was lost. The
         // release guard (`release_lost`) normally sends it before; log
         // what is left.
@@ -350,6 +421,11 @@ impl TerminalView {
                 self.grab_focus();
             }
             PointerTarget::Link => log::debug!("Ctrl+click on a link"),
+            PointerTarget::LinkMenu => {
+                if let Some(link) = link {
+                    self.open_link_menu(link.target, point);
+                }
+            }
             PointerTarget::Selection => {}
         }
         target
@@ -401,7 +477,7 @@ impl TerminalView {
 
     /// The link under `point` (view coordinates), `None` when there is
     /// none.
-    fn link_at(&self, point: (f64, f64)) -> Option<sat_term::Link> {
+    pub(super) fn link_at(&self, point: (f64, f64)) -> Option<sat_term::Link> {
         self.terminal()?
             .link_at(self.device_point(point.0, point.1))
     }
@@ -419,16 +495,23 @@ impl TerminalView {
     fn pointer_moved(&self, point: (f64, f64), mods: Mods) {
         let imp = self.imp();
         imp.pointer.set(Some(point));
+        self.link_click_moved(point);
         let held = imp.held.get();
-        if held.target(MouseButton::Left) == Some(PointerTarget::Link)
-            && let Some(click) = imp.link_click.borrow_mut().as_mut()
-        {
-            click.moved(point, self.drag_threshold());
-        }
         if let Some(button) = held.motion_button() {
             self.report(MouseAction::Motion, Some(button), point, mods, true);
         } else if !held.any() && self.terminal().is_some_and(Terminal::program_has_mouse) {
             self.report(MouseAction::Motion, None, point, mods, false);
+        }
+    }
+
+    /// The pointer was at `point` while the left button of a link click is
+    /// down: notes a drag.
+    fn link_click_moved(&self, point: (f64, f64)) {
+        let imp = self.imp();
+        if imp.held.get().target(MouseButton::Left) == Some(PointerTarget::Link)
+            && let Some(click) = imp.link_click.borrow_mut().as_mut()
+        {
+            click.moved(point, self.drag_threshold());
         }
     }
 
@@ -518,7 +601,7 @@ impl TerminalView {
 
     /// A view coordinate (logical pixels) as a pointer position in device
     /// pixels from the top left of the grid.
-    fn device_point(&self, x: f64, y: f64) -> Pointer {
+    pub(super) fn device_point(&self, x: f64, y: f64) -> Pointer {
         let scale = self.scale();
         Pointer {
             x: x * scale,
@@ -634,7 +717,9 @@ impl TerminalView {
     /// never the focus click: the automation methods click into a focused
     /// view (the focus click needs real events).
     fn automation_press(&self, button: MouseButton, (x, y): (f64, f64)) {
-        if self.button_pressed(button, (x, y), Mods::empty(), false) == PointerTarget::Report {
+        if self.button_pressed(button, (x, y), Mods::empty(), false) != PointerTarget::Selection {
+            // Reported to the program, or a right press on a link that
+            // opened the link menu.
             return;
         }
         match button {

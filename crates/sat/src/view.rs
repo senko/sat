@@ -44,7 +44,8 @@
 //!
 //! Pointer input (mouse reports, the focus click, the pointer shape,
 //! selection, copy and paste, middle-click paste, Ctrl+click on a link):
-//! see [`pointer`] and [`route`].
+//! see [`pointer`] and [`route`]. Links under the pointer while Ctrl is
+//! held, and the link menu of a right click: see [`link`].
 //!
 //! Lifetime: the view owns its [`Terminal`] (the only strong reference),
 //! so the terminal and its PTY go when the view goes. Nothing that the
@@ -53,6 +54,7 @@
 //! input method has the view as its client widget (a strong reference)
 //! only while the view is realized (ADR 0014 addendum "Lifetimes").
 
+mod link;
 mod pointer;
 mod route;
 
@@ -139,7 +141,7 @@ mod imp {
         time::Instant,
     };
 
-    use gtk::{glib, pango, prelude::*, subclass::prelude::*};
+    use gtk::{gio, glib, pango, prelude::*, subclass::prelude::*};
 
     use crate::{
         font,
@@ -184,8 +186,32 @@ mod imp {
         /// The handler of the window's `is-active` changes, while realized.
         pub(super) window_active: RefCell<Option<glib::SignalHandlerId>>,
         /// Shift is held, as the last pointer or key event of the view
-        /// said (for the pointer shape).
+        /// said (for the pointer shape and links).
         pub(super) shift: Cell<bool>,
+        /// Ctrl is held, as the last pointer or key event of the view said
+        /// (for links); false after the view lost the keyboard focus.
+        pub(super) ctrl: Cell<bool>,
+        /// The pointer is over the view (between the enter and the leave
+        /// of the pointer).
+        pub(super) inside: Cell<bool>,
+        /// The link shown under the pointer while the link modifiers are
+        /// held (ADR 0019, addendum "GUI (M5 feature 3b)").
+        pub(super) hover: RefCell<Option<super::link::Hover>>,
+        /// The link modifiers are held and the pointer is over the view:
+        /// output schedules a new hit test.
+        pub(super) hover_active: Cell<bool>,
+        /// The cell of the last hit test of the hover.
+        pub(super) hover_cell: Cell<Option<(i64, i64)>>,
+        /// The tick callback that runs the next hit test after output.
+        pub(super) hover_tick: RefCell<Option<gtk::TickCallbackId>>,
+        /// A query of the tooltip waits for the main loop.
+        pub(super) tooltip_query: Cell<bool>,
+        /// The link menu, created at the first right click on a link.
+        pub(super) menu: RefCell<Option<gtk::PopoverMenu>>,
+        /// The target of the press that opened the link menu.
+        pub(super) menu_target: RefCell<Option<String>>,
+        /// The actions of the link menu.
+        pub(super) actions: OnceCell<gio::SimpleActionGroup>,
         /// The pointer shape that the view has set (a CSS cursor name;
         /// empty before the first update).
         pub(super) shape: Cell<&'static str>,
@@ -226,6 +252,13 @@ mod imp {
                 view.queue_draw();
             });
         }
+
+        fn dispose(&self) {
+            // The link menu is a child of the view.
+            if let Some(menu) = self.menu.take() {
+                menu.unparent();
+            }
+        }
     }
 
     impl WidgetImpl for TerminalView {
@@ -249,6 +282,10 @@ mod imp {
         fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
             self.parent_size_allocate(width, height, baseline);
             self.obj().fit_grid(width, height);
+            // A widget with a popover child presents it at each allocation.
+            if let Some(menu) = self.menu.borrow().as_ref() {
+                menu.present();
+            }
         }
 
         fn realize(&self) {
@@ -274,8 +311,12 @@ mod imp {
         }
 
         fn unmap(&self) {
+            let obj = self.obj();
             // GTK's grab ends: a reported button gets its release now.
-            self.obj().cancel_buttons();
+            obj.cancel_buttons();
+            // The pointer is not over a hidden view: no link shows.
+            self.inside.set(false);
+            obj.refresh_hover(false);
             self.parent_unmap();
         }
 
@@ -308,6 +349,7 @@ mod imp {
             let pango = obj.pango_context();
             let preedit = self.preedit.borrow();
             let font = self.font();
+            let hover = self.hover.borrow();
             let params = DrawParams {
                 pango: &pango,
                 font: &font,
@@ -316,6 +358,7 @@ mod imp {
                 width,
                 height,
                 preedit: &preedit,
+                link: hover.as_ref().map_or(&[], |h| h.link.spans.as_slice()),
             };
             let drawn = terminal.with_screen(|screen| renderer.draw(screen, snapshot, &params));
             if drawn.is_none() {
@@ -460,13 +503,15 @@ impl TerminalView {
         let weak = view.downgrade();
         terminal.set_redraw(move || {
             if let Some(view) = weak.upgrade() {
-                view.queue_draw();
+                view.screen_changed();
             }
         });
         let weak = view.downgrade();
         terminal.set_mouse_changed(move || {
             if let Some(view) = weak.upgrade() {
-                view.update_pointer_shape();
+                // Whether links show depends on it too; this also updates
+                // the pointer shape.
+                view.refresh_hover(false);
             }
         });
         view.update_pointer_shape();
@@ -505,7 +550,7 @@ impl TerminalView {
         if let Err(e) = terminal.resize(grid.0, grid.1, (metrics.width, metrics.height)) {
             log::warn!("cannot resize the terminal: {e}");
         }
-        self.queue_draw();
+        self.screen_changed();
     }
 
     /// The cell metrics for the current font and scale, `None` while the
@@ -537,6 +582,7 @@ impl TerminalView {
         self.imp().im.set_input_purpose(gtk::InputPurpose::Terminal);
         self.setup_focus();
         self.setup_pointer();
+        self.setup_links();
         self.setup_scroll();
         self.setup_keys();
     }
@@ -642,6 +688,10 @@ impl TerminalView {
                 imp.im.reset();
                 imp.preedit.borrow_mut().clear();
             }
+            // The release of Ctrl goes elsewhere now; the next pointer
+            // event says whether it is still held.
+            imp.ctrl.set(false);
+            self.refresh_hover(false);
         }
         if let Some(terminal) = self.terminal()
             && let Err(e) = terminal.send_focus(gained)

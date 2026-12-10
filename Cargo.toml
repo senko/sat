@@ -23,8 +23,9 @@ thiserror = "2.0.21"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 # Tests only: real pointer and key input through XTest on the test's own
-# Xvfb (ADR 0015). Pure Rust, no libX11 or libxcb.
-x11rb = { version = "0.13.2", default-features = false, features = ["xtest"] }
+# Xvfb (ADR 0015), and the input shape of popups (SHAPE, ADR 0019). Pure
+# Rust, no libX11 or libxcb.
+x11rb = { version = "0.13.2", default-features = false, features = ["xtest", "shape"] }
 
 # PTY and child process (ADR 0007). No tokio.
 pty-process = { version = "0.5.4", default-features = false }

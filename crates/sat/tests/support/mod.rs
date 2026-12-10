@@ -210,6 +210,47 @@ pub(crate) fn wait_exit(child: &mut Child, timeout: Duration) -> Option<ExitStat
     }
 }
 
+/// One process as `/proc/PID/stat` describes it.
+#[derive(Debug, Clone, Copy)]
+struct ProcStat {
+    pid: u32,
+    /// The state letter (`Z` for a zombie).
+    state: char,
+    ppid: u32,
+}
+
+/// All processes, from a scan of `/proc`
+/// (<https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html>).
+fn processes() -> Vec<ProcStat> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // `pid (comm) state ppid ...`; comm may contain spaces and ')'.
+        let Some((_, rest)) = stat.rsplit_once(") ") else {
+            continue;
+        };
+        let mut fields = rest.split(' ');
+        let state = fields.next().and_then(|f| f.chars().next());
+        let ppid = fields.next().and_then(|f| f.parse::<u32>().ok());
+        if let (Some(state), Some(ppid)) = (state, ppid) {
+            all.push(ProcStat { pid, state, ppid });
+        }
+    }
+    all
+}
+
 /// A child process that the guard stops when dropped.
 struct Proc {
     name: &'static str,
@@ -653,6 +694,54 @@ impl Bounds {
     }
 }
 
+/// The link under the pointer as `LinkHover()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkHover {
+    /// Empty when the view shows no link.
+    pub(crate) target: String,
+    /// Row, first column, last column (both inclusive).
+    pub(crate) spans: Vec<(u16, u16, u16)>,
+    pub(crate) tooltip: String,
+}
+
+/// The link menu as `LinkMenu()` reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LinkMenu {
+    pub(crate) open: bool,
+    /// The target that the items act on (empty while closed).
+    pub(crate) target: String,
+    pub(crate) items: Vec<LinkMenuItem>,
+}
+
+/// One item of [`LinkMenu`].
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LinkMenuItem {
+    pub(crate) label: String,
+    pub(crate) enabled: bool,
+    /// The bounds of its label in the window surface.
+    pub(crate) bounds: Bounds,
+}
+
+impl LinkMenu {
+    /// The labels and whether each item is enabled.
+    pub(crate) fn summary(&self) -> Vec<(&str, bool)> {
+        self.items
+            .iter()
+            .map(|i| (i.label.as_str(), i.enabled))
+            .collect()
+    }
+
+    /// The middle of the item with `label`.
+    pub(crate) fn item(&self, label: &str) -> (f64, f64) {
+        self.items
+            .iter()
+            .find(|i| i.label == label)
+            .unwrap_or_else(|| panic!("no menu item {label:?} in {self:?}"))
+            .bounds
+            .at(0.5, 0.5)
+    }
+}
+
 /// The cells of a terminal view in window surface coordinates
 /// ([`Sat::cells`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1020,35 +1109,50 @@ impl Sat {
     /// `/proc/PID/stat`, `Z` for a zombie), from a scan of `/proc`.
     pub(crate) fn child_processes(&self) -> Vec<(u32, char)> {
         let parent = self.process.pid();
-        let Ok(entries) = std::fs::read_dir("/proc") else {
-            return Vec::new();
-        };
-        let mut children = Vec::new();
-        for entry in entries.flatten() {
-            let Some(pid) = entry
-                .file_name()
-                .to_str()
-                .and_then(|n| n.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-                continue;
-            };
-            // `pid (comm) state ppid ...`; comm may contain spaces and ')'.
-            let Some((_, rest)) = stat.rsplit_once(") ") else {
-                continue;
-            };
-            let mut fields = rest.split(' ');
-            let state = fields.next().and_then(|f| f.chars().next());
-            let ppid = fields.next().and_then(|f| f.parse::<u32>().ok());
-            if let (Some(state), Some(ppid)) = (state, ppid)
-                && ppid == parent
-            {
-                children.push((pid, state));
-            }
-        }
-        children
+        processes()
+            .into_iter()
+            .filter(|p| p.ppid == parent)
+            .map(|p| (p.pid, p.state))
+            .collect()
+    }
+
+    /// The openers that sat started and that still run: the processes
+    /// other than sat with sat's own environment (this test's `HOME`, no
+    /// `TERM`). GIO starts the default handler with a double fork, so it is
+    /// not a child of sat; a process that sat forked and that has not yet
+    /// called `exec` counts too. The shells and their programs have `TERM`,
+    /// and the harness starts Xvfb and the bus without `HOME`.
+    pub(crate) fn opener_processes(&self) -> Vec<u32> {
+        let sat = self.process.pid();
+        let home = format!("HOME={}", self.home().display());
+        processes()
+            .into_iter()
+            .filter(|p| p.pid != sat && p.state != 'Z')
+            .filter(|p| {
+                let Ok(environ) = std::fs::read(format!("/proc/{}/environ", p.pid)) else {
+                    return false;
+                };
+                let mut vars = environ.split(|b| *b == 0);
+                let (mut ours, mut term) = (false, false);
+                for var in &mut vars {
+                    ours |= var == home.as_bytes();
+                    term |= var.starts_with(b"TERM=");
+                }
+                ours && !term
+            })
+            .map(|p| p.pid)
+            .collect()
+    }
+
+    /// Waits until no opener process of sat is alive
+    /// ([`Sat::opener_processes`]): an opener that sat started has written
+    /// its record ([`Sat::opened`]) by then.
+    pub(crate) fn wait_no_openers(&self) {
+        self.wait_for(
+            "no opener process of sat",
+            Sat::opener_processes,
+            Vec::is_empty,
+        );
     }
 
     /// The test's `HOME`.
@@ -1273,6 +1377,81 @@ impl Sat {
             .get::<(String,)>()
             .expect("PointerShape replies (s)")
             .0
+    }
+
+    /// Waits until the pointer shape over the view of shell `id` is `want`.
+    /// One frame after an XTEST event, GDK may not have delivered it yet
+    /// (it holds motion events until a frame's flush phase): read state
+    /// that input changes with a wait.
+    pub(crate) fn wait_pointer_shape(&self, id: u64, want: &str) {
+        self.wait_for(
+            &format!("the pointer shape {want}"),
+            |sat| sat.pointer_shape(id),
+            |shape| shape == want,
+        );
+    }
+
+    /// `LinkHover(id)`: the link that the view of shell `id` shows under
+    /// the pointer (an empty target when none).
+    pub(crate) fn link_hover(&self, id: u64) -> LinkHover {
+        let reply = self
+            .call("LinkHover", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("LinkHover({id}): {e}\nlog:\n{}", self.log()));
+        let (target, spans, tooltip) = reply
+            .get::<(String, Vec<(u16, u16, u16)>, String)>()
+            .expect("LinkHover replies (sa(qqq)s)");
+        LinkHover {
+            target,
+            spans,
+            tooltip,
+        }
+    }
+
+    /// Waits until the view of shell `id` shows a link with `target` under
+    /// the pointer (an empty `target`: no link), and returns it.
+    pub(crate) fn wait_link_hover(&self, id: u64, target: &str) -> LinkHover {
+        self.wait_for(
+            &format!("the hovered link {target:?}"),
+            |sat| sat.link_hover(id),
+            |hover| hover.target == target,
+        )
+    }
+
+    /// `LinkMenu(id)`: the link menu of the view of shell `id`.
+    pub(crate) fn link_menu(&self, id: u64) -> LinkMenu {
+        let reply = self
+            .call("LinkMenu", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("LinkMenu({id}): {e}\nlog:\n{}", self.log()));
+        let (open, target, items) = reply
+            .get::<(bool, String, Vec<(String, bool, f64, f64, f64, f64)>)>()
+            .expect("LinkMenu replies (bsa(sbdddd))");
+        LinkMenu {
+            open,
+            target,
+            items: items
+                .into_iter()
+                .map(|(label, enabled, x, y, width, height)| LinkMenuItem {
+                    label,
+                    enabled,
+                    bounds: Bounds {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                })
+                .collect(),
+        }
+    }
+
+    /// Waits until the link menu of shell `id` is open (`open`) or closed,
+    /// with its items laid out when open, and returns it.
+    pub(crate) fn wait_link_menu(&self, id: u64, open: bool) -> LinkMenu {
+        self.wait_for(
+            &format!("the link menu open: {open}"),
+            |sat| sat.link_menu(id),
+            |menu| menu.open == open && menu.items.iter().all(|i| i.bounds.width > 0.0),
+        )
     }
 
     /// `WaitFrames(count)`: returns after `count` frames of the window.

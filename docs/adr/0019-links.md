@@ -1,7 +1,7 @@
 # ADR 0019: Links
 
-Date: 2026-12-10. Status: accepted (the `sat-term` part; addendum for the
-GUI part 3a, opening links; the GUI part 3b, hover and menu, follows).
+Date: 2026-12-10. Status: accepted (the `sat-term` part; addenda for the
+GUI part 3a, opening links, and the GUI part 3b, hover and menu).
 
 ## Context
 
@@ -265,3 +265,132 @@ one, so no fixed pause is needed.
   support) leaves the busy pointer of the desktop until its timeout, as
   for applications that GIO starts without `StartupNotify`. On Wayland
   there is no such sequence.
+
+## Addendum: GUI (M5 feature 3b, 2026-12-10)
+
+Works items 4, 5 and 6 in the GTK view: the link under the pointer is
+shown while Ctrl is held, and a right click on a link opens a menu with
+"Open Link" and "Copy Link". Code: `crates/sat/src/view/link.rs`, with
+the routing in `view/route.rs` and the underline in `render/mod.rs`.
+
+**Link modifiers** (`route::link_mods_held`). Ctrl is held and, while a
+program has the mouse, Shift too: the same keys as a link click there.
+Without a program that has the mouse, Ctrl with or without Shift counts;
+Alt and Super do not matter. The view tracks Ctrl as M4 tracks Shift
+(ADR 0018, addendum "GUI (M4 feature 2b)"): a press or release of
+`Control_L` or `Control_R` sets or clears it, other key events and every
+button and motion event take it from the event's modifier state. A key
+release that goes to another widget is not seen, so the view clears Ctrl
+when it loses the keyboard focus; the next pointer event says whether it
+is still held.
+
+**Hover** (works item 5). While the link modifiers are held and the
+pointer is over the view (an `EventControllerMotion` gives enter and
+leave), the view keeps the link under the pointer (`Hover`: the
+`sat_term::Link` and the tooltip text):
+
+- the renderer draws an underline under every span of the link, at the
+  font's underline position and thickness (`CellMetrics`), in the
+  terminal's foreground color. It is an overlay after the cached row
+  nodes, before the cursor, not part of them: the row cache rebuilds only
+  dirty rows, and showing or hiding the underline rebuilds none. The
+  spans come from an earlier hit test and are clipped to the grid;
+- the pointer shape is `pointer` (a hand); otherwise the M4 shapes;
+- a GTK tooltip shows `display_target(target)`, at most 500 characters,
+  then "…". The view answers `query-tooltip` with a label that wraps at
+  80 characters, also inside a word (`WordChar`), with Pango's
+  `insert-hyphens` off: a line break must not add a `-` that the target
+  does not have. GTK keeps the tooltip on the screen. The tooltip's tip
+  area is the rectangle around the link's cells, so GTK places the
+  tooltip next to the link, not over it, and hides it when the pointer
+  leaves the link (without it, GTK kept the tooltip at its first place,
+  over the next link). The label sets an empty input region on the
+  tooltip's surface when it is realized (as GTK does for drag icons): the
+  tooltip lies over the grid, and on X11 an override-redirect window
+  that takes input takes the pointer from the view, so the view got a
+  leave event, missed motions under the tooltip, and a link click could
+  miss its drag. The view has a tooltip only while it shows a link. GTK
+  hides tooltips at a key press after the handlers ran, so the view asks
+  GTK to query the tooltip again from an idle callback after the event
+  (`trigger_tooltip_query`): otherwise a Ctrl press without pointer motion
+  shows no tooltip.
+
+When the hit test runs (`Terminal::link_at`): never while the modifiers
+are not held (pointer events then cost one check of the modifiers). While
+they are held: when they become held, when the pointer enters another
+cell (the cell of the last hit test is kept), and once per frame after the
+screen changed. The terminal's redraw callback (output, scrolling, a
+selection change) and a resize schedule one tick callback, which runs the
+hit test before the frame is drawn. The hover ends when the modifiers are
+released, the pointer leaves the view, the view loses the keyboard focus,
+or the view is unmapped (another shell is shown).
+
+**Menu** (works items 4 and 6, owner decision). `pointer_target` gives a
+right press on a link the target `LinkMenu` where sat gets the button (no
+program has the mouse, or Shift is held), the press is not the focus
+click, and no other button is down. Ctrl does not matter. The hit test
+runs only for such a press. The legacy controller stops its press and
+release: the selection does not change, the program gets no report, and
+GTK's click gesture does not see it. The press opens a
+`gtk::PopoverMenu` from a `gio::Menu` (no arrow, at the pointer, below
+it, aligned to its start: GTK's own context menu style, with
+libadwaita's look). It is a child of the view: the view presents it at
+each allocation and unparents it in `dispose`. Its items run the actions
+`link.open` and `link.copy` of an action group on the view. They act on
+the target that the press found, kept until the next menu, also when
+output changes the screen while the menu is open:
+
+- "Open Link" calls `opener::open`. The action is disabled (the item
+  insensitive) when `check_open` refuses the target.
+- "Copy Link" puts the raw target, not its escaped display form, into
+  the CLIPBOARD (`clipboard::set_text`), for every link, refused ones
+  included. Pasting it goes through the paste encoder, which removes
+  control characters (ADR 0011).
+
+GTK closes the menu on Escape, on a click outside and when an item is
+activated; the view then takes the keyboard focus back. GTK also closes
+it when the view is hidden (another shell comes to the front), and it
+does not come back with the view (a GUI test checks it). Events in the
+popover do not reach the view's controllers (GTK's default propagation
+limit is the same `GtkNative`), so keys in the menu never go to the
+program.
+
+Consequences, as the owner decided (works item 4):
+
+- No program has the mouse: a right click on a link opens the menu; a
+  right click elsewhere does nothing, as before.
+- A program has the mouse: a right click goes to the program, with no
+  hit test. Shift+right click on a link opens the menu, and the program
+  gets nothing of that click (no press, motion or release report).
+- A right press while another button is down does not open the menu.
+
+**Link click follow-ups.** A press of any other button while the left
+button of a link click is down cancels the link click: its release opens
+nothing. GDK merges the motion events of one frame into the last one and
+keeps the earlier positions in its history (`gdk_event_get_history`);
+each of them counts for the drag too, so a drag away and back within one
+frame opens nothing (seen under load in the GUI tests).
+
+**Automation** (ADR 0009): `LinkHover(t id) -> (s, a(qqq), s)` and
+`LinkMenu(t id) -> (b, s, a(sbdddd))`, read only. Tests activate the
+menu items with real clicks at the bounds that `LinkMenu` gives.
+
+**Tests** (docs/testing.md, "Link tests"). Unit tests: `route.rs`
+(modifiers, pointer shape, the menu target), `link.rs` (tooltip text),
+`render/mod.rs` (span clipping). GUI tests in `crates/sat/tests/links.rs`
+with XTEST; a helper lists the override-redirect windows of the display
+with their input shape (SHAPE extension), so the tests see GTK's tooltip
+on the screen and that it takes no input (`x11rb` gets its `shape`
+feature, tests only, no new crate). The check that nothing
+opened also waits until no opener process of sat runs
+(`Sat::opener_processes`: processes with sat's environment, the test's
+`HOME` without `TERM`; GIO starts the default handler with a double fork,
+so it is not a child of sat).
+
+**Limits.**
+
+- While the view does not have the keyboard focus, Ctrl does not reach
+  it; the hover follows at the next pointer motion (as Shift for the
+  pointer shape).
+- The tooltip appears after GTK's tooltip delay. Whether it appears on
+  GNOME Wayland as on X11 is part of the owner check.

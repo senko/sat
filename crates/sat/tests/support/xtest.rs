@@ -16,7 +16,12 @@
 //! (a drop line, the order after a drop, the scroll position) is waited
 //! for with [`Sat::wait_for`]. No fixed pauses.
 //!
+//! [`Xtest::popups`] lists GTK's popup windows (tooltips, menus) with
+//! their input shape (SHAPE extension), so tests see whether a tooltip is
+//! on the screen and whether it takes pointer input.
+//!
 //! XTEST: <https://www.x.org/releases/current/doc/xextproto/xtest.html>;
+//! SHAPE: <https://www.x.org/releases/current/doc/xextproto/shape.html>;
 //! EWMH `_NET_WM_PID`:
 //! <https://specifications.freedesktop.org/wm-spec/latest/>.
 
@@ -25,6 +30,7 @@ use std::{cell::OnceCell, os::unix::net::UnixStream};
 use x11rb::{
     connection::Connection as _,
     protocol::{
+        shape::{self, ConnectionExt as _},
         xproto::{self, ConnectionExt as _},
         xtest::ConnectionExt as _,
     },
@@ -73,6 +79,17 @@ pub(crate) mod keysym {
     pub(crate) const A: u32 = 0x61;
     pub(crate) const X: u32 = 0x78;
     pub(crate) const Y: u32 = 0x79;
+}
+
+/// A popup window of sat ([`Xtest::popups`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Popup {
+    /// Its rectangle on the screen: x, y, width, height.
+    pub(crate) screen: (i16, i16, u16, u16),
+    /// The rectangles of its input shape (SHAPE extension): 0 when the
+    /// window takes no pointer input, so that the pointer events go to the
+    /// window under it.
+    pub(crate) input_rects: usize,
 }
 
 /// The number of pointer motions of a drag from its start to its end.
@@ -297,6 +314,52 @@ impl<'a> Xtest<'a> {
             let t = f64::from(i) / f64::from(DRAG_STEPS);
             self.move_to((from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t));
         }
+    }
+
+    /// The screen position of the origin of sat's window surface: subtract
+    /// it from a screen position to get the coordinates of
+    /// [`Xtest::move_to`].
+    pub(crate) fn origin(&self) -> (i32, i32) {
+        self.origin
+    }
+
+    /// The mapped override-redirect windows on the display: GTK's popups
+    /// (a tooltip, a menu).
+    pub(crate) fn popups(&self) -> Vec<Popup> {
+        let children = self
+            .conn
+            .query_tree(self.root)
+            .expect("tree request")
+            .reply()
+            .expect("the window tree")
+            .children;
+        children
+            .into_iter()
+            .filter(|&window| {
+                self.conn
+                    .get_window_attributes(window)
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                    .is_some_and(|a| {
+                        a.override_redirect && a.map_state == xproto::MapState::VIEWABLE
+                    })
+            })
+            .filter_map(|window| {
+                let g = self.conn.get_geometry(window).ok()?.reply().ok()?;
+                let input = self
+                    .conn
+                    .shape_get_rectangles(window, shape::SK::INPUT)
+                    .ok()?
+                    .reply()
+                    .ok()?
+                    .rectangles
+                    .len();
+                Some(Popup {
+                    screen: (g.x, g.y, g.width, g.height),
+                    input_rects: input,
+                })
+            })
+            .collect()
     }
 
     /// The keycode that produces `keysym` in the server's keyboard map.

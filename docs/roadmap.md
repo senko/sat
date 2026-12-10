@@ -499,7 +499,7 @@ ground rules ("Decisions for M5").
 3. Links in `sat` (hard), in two parts. 3a (done), open (works items 2,
    3, 6): Ctrl+click and Shift+Ctrl+click, the opener (default application
    or the `link-command` key) behind the open check, the test harness
-   for openers. 3b, show and copy (works items 4, 5): the hover
+   for openers. 3b (done), show and copy (works items 4, 5): the hover
    underline, hand pointer and tooltip while Ctrl is held, the
    right-click menu with "Open Link" and "Copy Link". GUI tests for each
    works item.

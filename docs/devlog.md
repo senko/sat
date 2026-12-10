@@ -3,6 +3,43 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 feature 3b, show and copy links
+
+- Hover (works item 5; new `crates/sat/src/view/link.rs`, ADR 0019
+  addendum): while Ctrl is held (Ctrl+Shift while a program has the
+  mouse), the link under the pointer is underlined (an overlay after the
+  cached rows), the pointer is a hand, and a tooltip shows
+  `display_target` (cut after 500 characters). Ctrl is tracked from key
+  and pointer events as Shift is in M4; focus loss, leaving the view and
+  unmap end the hover. Hit tests only while the modifiers are held: on
+  the press of the modifiers, a new cell, and at most once per frame
+  after output.
+- Right-click menu (works items 4 and 6): a new target
+  `PointerTarget::LinkMenu`. A right press on a link where sat gets the
+  button opens a `gtk::PopoverMenu` with "Open Link" (insensitive when
+  `check_open` refuses) and "Copy Link" (the raw target into the
+  CLIPBOARD), for the target of the press. Shift+right-click while a
+  program has the mouse; the program gets nothing of it.
+- Follow-ups of the 3a review: a second button cancels a held link
+  click; the "nothing opened" checks wait until no opener runs.
+- GTK problems that the GUI tests found, and their fixes: GTK hides
+  tooltips after a key press (the query now runs from an idle callback);
+  char wrapping added hyphens to the target (Pango `insert-hyphens` off);
+  the tooltip window took pointer input on X11 (empty input region); the
+  tooltip stayed when the link changed (tip area = the link's cells);
+  GDK merged motions in a frame, so a fast drag away and back was missed
+  under load (link clicks read the motion history).
+- Automation (ADR 0009): `LinkHover` and `LinkMenu` (with the item
+  bounds, so tests click the items with real input). 14 new GUI tests in
+  `links.rs`; one 3a test changed (it right-clicked a link, which now
+  opens the menu).
+- Review: nothing that must change. Its finding that an open menu could
+  come back after a shell switch does not happen: a new GUI test shows
+  that GTK closes the menu when the view is hidden.
+- For the maintenance pass: `mouse.rs` can use `Sat::wait_pointer_shape`;
+  older tests that read state right after an XTEST event.
+- Owner checks at the end of M5: the tooltip on GNOME Wayland.
+
 ## 2026-12-10: M5 feature 3a, Ctrl+click opens links
 
 - The plan splits feature 3 in two, as M4 did: 3a opens links (works

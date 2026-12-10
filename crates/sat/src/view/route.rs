@@ -1,8 +1,9 @@
 //! Who gets a mouse button: the program (mouse reports) or sat (selection,
-//! middle-click paste, opening a link). No widgets and no event loop here
-//! (only GDK constants and modifier types); [`super::pointer`] has the event
-//! handling (ADR 0018, addendum "GUI"; ADR 0019, addendum "GUI (M5 feature
-//! 3a)").
+//! middle-click paste, opening a link, the link menu). No widgets and no
+//! event loop here (only GDK constants and modifier types);
+//! [`super::pointer`] and [`super::link`] have the event handling (ADR
+//! 0018, addendum "GUI"; ADR 0019, addenda "GUI (M5 feature 3a)" and "GUI
+//! (M5 feature 3b)").
 //!
 //! [`pointer_target`] is the one place that decides, at each press. The
 //! decision holds until the release of the button ([`Held`]), so that the
@@ -10,7 +11,8 @@
 //! program's modes change in between. [`FocusClick`] tells whether a press
 //! is the click that brought the keyboard focus to the view (ADR 0018,
 //! addendum "GUI (M4 feature 2b)"). [`LinkClick`] decides at the release
-//! whether a Ctrl+click on a link opens it.
+//! whether a Ctrl+click on a link opens it. [`link_mods_held`] tells
+//! whether the modifiers that show links are held.
 
 use std::time::{Duration, Instant};
 
@@ -33,6 +35,10 @@ pub(super) enum PointerTarget {
     /// program nor the selection sees the press, the motion or the
     /// release; the release may open the link ([`LinkClick`]).
     Link,
+    /// sat: a right press on a link. The press opens the link menu; neither
+    /// the program nor the selection sees the press, the motion or the
+    /// release.
+    LinkMenu,
 }
 
 /// What the decision at a press depends on.
@@ -50,12 +56,15 @@ pub(super) struct PressContext {
     /// The press is the click that brings the keyboard focus to the view
     /// ([`FocusClick::press`]).
     pub(super) focus_click: bool,
+    /// Another button is down at this press.
+    pub(super) other_button_down: bool,
 }
 
 /// Chooses who gets a button that went down. `on_link` is the hit test:
-/// true when a link is under the pointer. It runs only for a left press
-/// with Ctrl that sat gets and that is not the focus click, so that other
-/// presses cost no hit test.
+/// true when a link is under the pointer. It runs only where sat gets the
+/// button and the press is not the focus click, for a left press with
+/// Ctrl (a link click) or a right press while no other button is down (the
+/// link menu), so that other presses cost no hit test.
 pub(super) fn pointer_target(
     context: PressContext,
     on_link: impl FnOnce() -> bool,
@@ -68,15 +77,22 @@ pub(super) fn pointer_target(
         (true, true) => PointerTarget::Focus,
         (false, _) => PointerTarget::Selection,
     };
-    let link_click = target == PointerTarget::Selection
-        && context.button == MouseButton::Left
-        && context.mods.contains(Mods::CTRL)
-        && !context.focus_click;
-    if link_click && on_link() {
-        PointerTarget::Link
-    } else {
-        target
+    if target != PointerTarget::Selection || context.focus_click {
+        return target;
     }
+    let on_a_link = match context.button {
+        MouseButton::Left if context.mods.contains(Mods::CTRL) => PointerTarget::Link,
+        MouseButton::Right if !context.other_button_down => PointerTarget::LinkMenu,
+        _ => return target,
+    };
+    if on_link() { on_a_link } else { target }
+}
+
+/// True when the modifiers `mods` show links (M5 works item 5): Ctrl, and
+/// while the program has the mouse also Shift (the keys of a link click
+/// there). Without a program that has the mouse, Shift does not matter.
+pub(super) fn link_mods_held(program_has_mouse: bool, mods: Mods) -> bool {
+    mods.contains(Mods::CTRL) && (!program_has_mouse || mods.contains(Mods::SHIFT))
 }
 
 /// A Ctrl+click on a link, from the press to the release (ADR 0019,
@@ -134,11 +150,13 @@ fn beyond(start: (f64, f64), point: (f64, f64), threshold: f64) -> bool {
     !(near(start.0, point.0) && near(start.1, point.1))
 }
 
-/// The pointer shape over the view (CSS cursor names, works item 5): an
-/// arrow while a press would go to the program, an I-beam while it would
-/// select.
-pub(super) fn pointer_shape(program_has_mouse: bool, shift: bool) -> &'static str {
-    if program_has_mouse && !shift {
+/// The pointer shape over the view (CSS cursor names; M4 and M5 works item
+/// 5): a hand over a link that is shown (`on_link`), else an arrow while a
+/// press would go to the program, an I-beam while it would select.
+pub(super) fn pointer_shape(program_has_mouse: bool, shift: bool, on_link: bool) -> &'static str {
+    if on_link {
+        "pointer"
+    } else if program_has_mouse && !shift {
         "default"
     } else {
         "text"
@@ -366,6 +384,7 @@ mod tests {
             mods: if shift { Mods::SHIFT } else { Mods::empty() },
             button: MouseButton::Left,
             focus_click: false,
+            other_button_down: false,
         }
     }
 
@@ -411,10 +430,72 @@ mod tests {
 
     #[test]
     fn the_pointer_is_an_arrow_only_while_a_press_would_be_reported() {
-        assert_eq!(pointer_shape(true, false), "default");
-        assert_eq!(pointer_shape(true, true), "text");
-        assert_eq!(pointer_shape(false, false), "text");
-        assert_eq!(pointer_shape(false, true), "text");
+        assert_eq!(pointer_shape(true, false, false), "default");
+        assert_eq!(pointer_shape(true, true, false), "text");
+        assert_eq!(pointer_shape(false, false, false), "text");
+        assert_eq!(pointer_shape(false, true, false), "text");
+    }
+
+    #[test]
+    fn the_pointer_is_a_hand_over_a_shown_link() {
+        for (has_mouse, shift) in [(false, false), (false, true), (true, false), (true, true)] {
+            assert_eq!(pointer_shape(has_mouse, shift, true), "pointer");
+        }
+    }
+
+    #[test]
+    fn links_show_with_ctrl_and_with_shift_too_while_the_program_has_the_mouse() {
+        let ctrl = Mods::CTRL;
+        let both = Mods::CTRL | Mods::SHIFT;
+        assert!(link_mods_held(false, ctrl));
+        assert!(link_mods_held(false, both));
+        assert!(link_mods_held(false, ctrl | Mods::ALT));
+        assert!(!link_mods_held(true, ctrl));
+        assert!(link_mods_held(true, both));
+        for mods in [Mods::empty(), Mods::SHIFT, Mods::ALT, Mods::SUPER] {
+            assert!(!link_mods_held(false, mods), "{mods:?}");
+            assert!(!link_mods_held(true, mods), "{mods:?}");
+        }
+    }
+
+    #[test]
+    fn a_right_press_on_a_link_opens_the_menu_where_sat_gets_the_button() {
+        let right = |program_has_mouse, mods| PressContext {
+            program_has_mouse,
+            mods,
+            button: MouseButton::Right,
+            ..context(false, false)
+        };
+        // No Ctrl needed; Ctrl does not hurt.
+        for mods in [Mods::empty(), Mods::CTRL, Mods::SHIFT] {
+            assert_eq!(
+                target_on_link(right(false, mods)),
+                (PointerTarget::LinkMenu, true),
+                "{mods:?}"
+            );
+            assert_eq!(target(right(false, mods)), PointerTarget::Selection);
+        }
+        // The program has the mouse: its own right click, no hit test;
+        // Shift bypasses.
+        assert_eq!(
+            target_on_link(right(true, Mods::empty())),
+            (PointerTarget::Report, false)
+        );
+        assert_eq!(
+            target_on_link(right(true, Mods::SHIFT)),
+            (PointerTarget::LinkMenu, true)
+        );
+        // Not with another button down, and not for the focus click.
+        let busy = PressContext {
+            other_button_down: true,
+            ..right(false, Mods::empty())
+        };
+        assert_eq!(target_on_link(busy), (PointerTarget::Selection, false));
+        let focus = PressContext {
+            focus_click: true,
+            ..right(false, Mods::empty())
+        };
+        assert_eq!(target_on_link(focus), (PointerTarget::Selection, false));
     }
 
     #[test]
@@ -499,19 +580,19 @@ mod tests {
     }
 
     #[test]
-    fn no_hit_test_without_ctrl_for_other_buttons_or_the_focus_click() {
+    fn no_hit_test_without_ctrl_for_the_middle_button_or_the_focus_click() {
         assert_eq!(
             target_on_link(context(false, false)),
             (PointerTarget::Selection, false)
         );
         let ctrl = with_ctrl(false, false);
-        for button in [MouseButton::Middle, MouseButton::Right] {
-            assert_eq!(
-                target_on_link(PressContext { button, ..ctrl }),
-                (PointerTarget::Selection, false),
-                "{button:?}"
-            );
-        }
+        assert_eq!(
+            target_on_link(PressContext {
+                button: MouseButton::Middle,
+                ..ctrl
+            }),
+            (PointerTarget::Selection, false),
+        );
         // The focus click does what it did before links.
         let focus = PressContext {
             focus_click: true,

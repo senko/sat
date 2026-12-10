@@ -138,6 +138,18 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="id" type="t"/>
       <arg direction="out" name="name" type="s"/>
     </method>
+    <method name="LinkHover">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="target" type="s"/>
+      <arg direction="out" name="spans" type="a(qqq)"/>
+      <arg direction="out" name="tooltip" type="s"/>
+    </method>
+    <method name="LinkMenu">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="open" type="b"/>
+      <arg direction="out" name="target" type="s"/>
+      <arg direction="out" name="items" type="a(sbdddd)"/>
+    </method>
     <method name="WindowSize">
       <arg direction="out" name="width" type="i"/>
       <arg direction="out" name="height" type="i"/>
@@ -364,6 +376,7 @@ fn handle_call(
         "MouseClick" | "MouseDrag" | "SelectionText" => {
             pointer_call(target, method, params, invocation);
         }
+        "LinkHover" | "LinkMenu" => link_call(target, method, params, invocation),
         "ClipboardText" | "SetClipboardText" => {
             clipboard_call(target, method, params, invocation);
         }
@@ -649,6 +662,61 @@ fn pointer_call(
         }),
         _ => unknown_method(invocation),
     }
+}
+
+/// `LinkHover(id)` and `LinkMenu(id)`: read-only state of the links of a
+/// view (ADR 0019, addendum "GUI (M5 feature 3b)").
+///
+/// `LinkHover` gives the link that the view shows under the pointer while
+/// the link modifiers are held: its target, its spans (row, first column,
+/// last column) and the tooltip text; an empty target, no spans and an
+/// empty tooltip when it shows none. `LinkMenu` tells whether the link
+/// menu is open, the target that it acts on, and each item: label,
+/// enabled, and the bounds of its label in the window's surface (as
+/// `WidgetBounds`, for a click with real input); closed: `false`, an empty
+/// target, no items.
+fn link_call(
+    target: &Target,
+    method: &str,
+    params: &glib::Variant,
+    invocation: gio::DBusMethodInvocation,
+) {
+    with_args(params, invocation, |(id,): (u64,), invocation| {
+        with_view(target, id, invocation, |view, invocation| {
+            let reply = match method {
+                "LinkHover" => {
+                    let (link, tooltip) = view.hovered_link().unzip();
+                    let spans: Vec<(u16, u16, u16)> = link
+                        .as_ref()
+                        .map(|l| {
+                            l.spans
+                                .iter()
+                                .map(|s| (s.row, s.first_col, s.last_col))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let target = link.map(|l| l.target).unwrap_or_default();
+                    (target, spans, tooltip.unwrap_or_default()).to_variant()
+                }
+                "LinkMenu" => {
+                    let (open, (target, items)) = match view.link_menu_state() {
+                        Some(state) => (true, state),
+                        None => (false, (String::new(), Vec::new())),
+                    };
+                    let items: Vec<(String, bool, f64, f64, f64, f64)> = items
+                        .into_iter()
+                        .map(|i| {
+                            let (x, y, w, h) = i.bounds;
+                            (i.label, i.enabled, x, y, w, h)
+                        })
+                        .collect();
+                    (open, target, items).to_variant()
+                }
+                _ => return unknown_method(invocation),
+            };
+            invocation.return_value(Some(&reply));
+        });
+    });
 }
 
 /// `ClipboardText(which)` and `SetClipboardText(which, text)`; `which` is

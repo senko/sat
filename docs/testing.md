@@ -239,10 +239,22 @@ byte, into a new file in `opened/` (a temporary file, then a rename):
 `Sat::opened` reads the records in order, `Sat::wait_opened(count)` and
 `Sat::wait_opened_with(target)` wait for them, and `Sat::wait_log` waits
 for a log line. To show that an action opened nothing, act, then open a
-link with another target that must open, wait for its record, and check
-that it is the only record: sat handles input in order, so no fixed pause
-is needed. The test directory name has plain characters only, because
-the paths go into the desktop file and the config without quoting.
+link with another target that must open, wait for its record, wait until
+no opener runs (`Sat::wait_no_openers`), and check that its record is the
+only one: sat handles input in order, so no fixed pause is needed, and an
+opener that started wrongly has written its record by then.
+`Sat::opener_processes` finds the openers by their environment (the
+test's `HOME` without `TERM`: sat's own environment), because GIO starts
+the default handler with a double fork, so it is not a child of sat. The
+test directory name has plain characters only, because the paths go into
+the desktop file and the config without quoting.
+
+State that real input changes (the pointer shape, the shown link) is read
+with a wait (`Sat::wait_pointer_shape`, `Sat::wait_link_hover`): one frame
+after an XTEST event, GDK may not have delivered it yet (it holds motion
+events until a frame's flush phase). A state that must not appear is
+shown by a transition from a state that did appear (for example Ctrl and
+Shift show a link, and the release of Shift alone hides it).
 
 ## Resize tests
 
@@ -384,6 +396,10 @@ The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
   constants: `LEFT`, `MIDDLE`, `RIGHT`, `WHEEL_UP`, `WHEEL_DOWN`,
   `WHEEL_LEFT`, `WHEEL_RIGHT`, `BACK` (8), `FORWARD` (9); keysyms include
   `SHIFT_L`, `CONTROL_L` and `ALT_L`.
+- `popups()` lists the mapped override-redirect windows (GTK's tooltips
+  and menus) with their screen rectangle and the number of rectangles of
+  their input shape (SHAPE extension; 0: the window takes no pointer
+  input). `origin()` is the screen position of sat's window surface.
 - Terminal cells: `Sat::cells(id)` reads the bounds of the view
   (`view-ID`) and its cell size once; `Cells::center(col, row)` and
   `Cells::point(col, row, fx, fy)` give window coordinates (also outside
@@ -478,8 +494,8 @@ after `:q!` the pointer is an I-beam. It prints a message and passes when
 
 ## Link tests
 
-`crates/sat/tests/links.rs` (M5 works items 2, 3 and 6; ADR 0019,
-addendum "GUI (M5 feature 3a)") clicks links with real pointer and key
+`crates/sat/tests/links.rs` (M5 works items 2 to 6; ADR 0019,
+addenda "GUI (M5 feature 3a)" and "3b") clicks links with real pointer and key
 events (XTest) and checks the opener records (see "GUI tests"). A check
 that clicks open nothing ends with a Ctrl+click on a sentinel link with
 its own target, whose record must be the only one. Cases: Ctrl+click on a
@@ -497,6 +513,34 @@ Ctrl+click with the Ctrl bit, and Shift+Ctrl+click (also a drag) gives it
 no report; refused targets (`ssh://x`, `file://otherhost/x`, a target
 with U+202E, shown escaped in the log) start nothing, a `file://localhost`
 target opens; an `http` link without a handler starts nothing and logs.
+
+Feature 3b (works items 4, 5 and 6; ADR 0019, addendum "GUI (M5 feature
+3b)") uses the automation methods `LinkHover` and `LinkMenu`
+(`Sat::link_hover`, `Sat::wait_link_hover`, `Sat::link_menu`,
+`Sat::wait_link_menu`) and `Xtest::popups` (GTK's popup windows with
+their input shape). Cases: Ctrl pressed with the pointer resting on a
+link (no motion) gives the spans, the hand pointer and a tooltip on the
+screen (an escaped U+200B in its text), the release clears them; Shift
+too; motion off the link, to another link, out of the view and back; a
+program with the mouse (`cat -vT`, mode 1000): Ctrl alone gives no link,
+Ctrl+Shift does, and the keys send nothing; output that inserts and
+deletes a line above a resting pointer, and another link at its place;
+a screenshot shows underline pixels only in the link's cells, and none
+after the release; a target of 2,000 bytes gives a tooltip of 501
+characters that wraps and stays on the screen; the tooltip takes no
+pointer input and the link under it shows; a right click on a link
+opens the menu with both items, "Copy Link" fills the CLIPBOARD with the
+target of the press (output changed the screen meanwhile), "Open Link"
+opens it through the fake handler, Escape and a click outside close it,
+and the focus goes back to the view each time; a right click elsewhere
+shows no menu and keeps the selection; with a program that has the
+mouse, a right click is reported and Shift+right click opens the menu
+with nothing reported (Escape stays in the menu); a refused target
+(`ssh://` with U+200B) has an insensitive "Open Link" and copies the raw
+target; a second button during a link click cancels it; a hostile OSC 8
+stream (`osc8-garbage.bin` in a loop) under a moving pointer with Ctrl,
+and right clicks, keep the shown links inside the limits; bad arguments
+of `LinkHover` and `LinkMenu`.
 
 ## Scroll tests
 
