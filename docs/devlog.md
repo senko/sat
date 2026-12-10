@@ -3,6 +3,43 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 exit test, measurements
+
+Measured on e27d27e, release, Xvfb, cairo. Another project on the
+machine raised the load at times; the runs below started at a 1-minute
+load of 1.3 to 1.4. A run that another process disturbed (it started at
+342% CPU during the run) was dropped and repeated; it was within the
+limits too (corpus 2.32 s, gaps at most 50 ms).
+
+| Case (limit: 3.0 s, gap 150 ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| 100 MB corpus | 1.20 s, 50 ms | 1.12 s, 34 ms | 1.14 s, 32 ms |
+| Corpus, Ctrl held over a link | 1.16 s, 34 ms | 1.17 s, 33 ms | 1.09 s, 33 ms |
+| 100 MB OSC 8 stream | 1.27 s, 19 ms | 1.30 s, 22 ms | 1.25 s, 18 ms |
+
+- Hidden flood: visible view longest gap 17.9 to 18.5 ms, 35 to 36
+  frames; hidden view 0 frames.
+- Ctrl+C to the next output: 0.59 to 0.86 ms.
+- So works item 7 holds: links do not slow down the output, also while
+  Ctrl is held over a link, and an OSC 8 flood is as fast as plain text.
+  The M1 and M2 limits hold (works item 9).
+- 1,000 random 1 MiB streams without a panic (74.7 s; the load rose to
+  24 during this run; M4: 46.7 s at low load).
+- GUI runs: `links.rs` 3 times (31 tests) and `mouse.rs` once (31 tests),
+  all pass, at a load of about 22.
+- The drag-and-drop test leaves the known-flaky list: it passed in all
+  full runs of M5 (docs/testing.md).
+- The measurer agent (Haiku) handed back twice without measuring while
+  it waited for the load; the orchestrator ran the measurements.
+
+Not tested automatically (owner checks): works item 8 (Claude Code:
+Ctrl+click through Claude Code, Shift+Ctrl+click with sat's opener,
+Shift+right-click to copy); on GNOME Wayland, whether the browser window
+comes to the front with both openers, and whether the tooltip shows as on
+X11.
+
+M5 is ready for the owner checks.
+
 ## 2026-12-10: M5 maintenance pass
 
 Two read-only reviewers (sat-term and sat-core; sat), one implementer, a

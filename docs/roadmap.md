@@ -468,7 +468,7 @@ ground rules ("Decisions for M4").
 10. The M1 to M3 works lists still hold, including the throughput and
     hidden-flood limits.
 
-## M5: T5, clickable links (next)
+## M5: T5, clickable links (done, waiting for the owner checks)
 
 ### Survey (done, 2026-12-09)
 
@@ -503,9 +503,9 @@ ground rules ("Decisions for M5").
    underline, hand pointer and tooltip while Ctrl is held, the
    right-click menu with "Open Link" and "Copy Link". GUI tests for each
    works item.
-4. Exit test (tests done; the quiet-machine measurements are open),
-   maintenance pass (done). Results in the devlog (2026-12-10, "M5 exit
-   test, tests" and "M5 maintenance pass").
+4. (done) Exit test, maintenance pass. Results in the devlog
+   (2026-12-10, "M5 exit test, tests", "M5 maintenance pass" and "M5
+   exit test, measurements").
 
 ### Works list (confirmed by the owner, 2026-12-10)
 

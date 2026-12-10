@@ -753,25 +753,22 @@ A test that fails: run it alone up to 3 times. If it passes and it is in
 the list below, the run counts as green. Any other failure is a real
 failure until shown otherwise.
 
-Known flaky tests:
+Known flaky tests: none.
 
-- `dnd.rs` `a_shell_moves_within_its_project_with_a_real_drag` (added
-  2026-12-09, M4 feature 2b). Timed out three times in full runs and never
-  alone: in the review of M2 feature 4, in an implementer's full run of
-  M4 feature 1 (no GTK change) and in the full run of M4 feature 2b
-  (passed alone 3 times after it). The third output was kept:
-  `the drag state: still DragState { dragged: "shell-4", hover: "", ... }
-  after 30s`. The drag had started, but the drop target never saw a
-  motion. Likely cause: under load the test's last XTEST motions arrive
-  while GTK is still setting up the drag on X11, and no motion follows.
-  Fixed in the M4 maintenance pass: `drag_over` moves the pointer by one
-  pixel along the row while the hover is missing. The test stays on the
-  list until it has passed in the full runs of the next milestone.
+Removed from the list: `dnd.rs`
+`a_shell_moves_within_its_project_with_a_real_drag` (on the list from
+2026-12-09 to 2026-12-10). It timed out three times in full runs, never
+alone: the drag had started, but the drop target never saw a motion
+(under load the last XTEST motions arrived while GTK was still setting
+up the drag on X11). Fixed in the M4 maintenance pass (`drag_over` moves
+the pointer by one pixel while the hover is missing); it passed in all
+full runs of M5, several under high load.
 
 Watched (not on the list): one run in ten of `cargo test -p sat --test
 mouse` failed in the M4 exit test, in an implementer's worktree; the
 output was not kept and the test is unknown. Not reproduced in 30 later
-runs. If a mouse test fails, keep the whole output.
+runs, nor in the full runs and the repeated mouse run of M5. If a mouse
+test fails, keep the whole output.
 
 Do not run GUI tests as a background job of a non-interactive shell
 (`cargo test ... &` in a script): such a job starts with SIGINT and
