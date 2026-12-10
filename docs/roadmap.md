@@ -468,13 +468,91 @@ ground rules ("Decisions for M4").
 10. The M1 to M3 works lists still hold, including the throughput and
     hidden-flood limits.
 
+## M5: T5, clickable links (next)
+
+### Survey (done, 2026-12-09)
+
+Record: [m5-survey.md](m5-survey.md); the owner's choices are in the
+ground rules ("Decisions for M5").
+
+- libghostty-vt stores OSC 8 links per cell; sat reads the URI of a cell
+  safely. It does not check URIs and has no getter for the link `id`.
+- URLs in plain text: sat finds them itself, on the logical line under
+  the pointer (the `regex` crate is already in the binary).
+- Opening: `gtk::UriLauncher` (the GNOME default application); a command
+  from the config file runs without a shell, the URL as one argument.
+- Other terminals: Ctrl+click to open, Shift for the terminal while a
+  program has the mouse, a right-click menu to copy (GNOME Terminal).
+
+### Plan (ordered)
+
+1. Links in `sat-term` (no GTK): find the link at a cell. An OSC 8 link
+   covers all neighbouring cells with the same URI, also on the next and
+   previous rows. A plain-text URL is matched on the logical line (soft
+   wraps joined). Check URIs (scheme, host of `file://`, length, control
+   characters). Tests with real bytes; OSC 8 cases in the hostile-input
+   set.
+2. Links in `sat` (hard): Ctrl+click and Shift+Ctrl+click, the
+   right-click menu, the hover underline, hand pointer and tooltip while
+   Ctrl is held, the opener (default application or the `link-command`
+   key), copying to the clipboard. GUI tests for each works item.
+3. Exit test, maintenance pass.
+
+### Works list (confirmed by the owner, 2026-12-10)
+
+1. Links that sat recognizes:
+   - OSC 8 hyperlinks: all cells with the same target that touch, also
+     across rows;
+   - URLs in the text that start with `http://`, `https://`, `mailto:`
+     or `file:`, on the logical line (a URL that the terminal wrapped
+     onto the next row is one link). A URL ends at a space, a quote,
+     `<`, `>` or a backtick. A `.`, `,`, `:`, `;`, `!` or `?` at its end
+     is not part of it. A closing `)` or `]` at its end belongs to it
+     only if the URL also contains the opening one. Ports and IPv6 hosts
+     in brackets work (`http://[::1]:8000/`).
+2. Ctrl+click on a link opens it when the button is released, if press
+   and release are on the same link and the pointer did not drag.
+   Ctrl+click elsewhere works as today. While a program has the mouse,
+   Ctrl+click goes to the program (owner decision); Shift+Ctrl+click opens
+   the link, and the program gets nothing of that click.
+3. Opener: by default the GNOME default application for the link. The
+   config key `link-command` replaces it, for example `link-command =
+   firefox --private-window %s`. sat splits the command like a shell
+   would, without running a shell; `%s` becomes the link as one argument;
+   without `%s` the link is added at the end. A command that cannot be
+   parsed gives a config warning; a command that cannot start gives a log
+   warning.
+4. Right-click on a link shows a menu with "Open Link" and "Copy Link"
+   (owner decision). "Copy Link" puts the link target in the clipboard.
+   Right-click elsewhere does nothing, as today. While a program has the
+   mouse, right-click goes to the program and Shift+right-click shows the
+   menu.
+5. While Ctrl is held (Ctrl+Shift while a program has the mouse), the
+   link under the pointer is underlined (all its cells), the pointer is a
+   hand, and a tooltip shows the target, with control and invisible
+   characters shown escaped (owner decision). This follows Ctrl presses
+   and releases also without pointer motion.
+6. Safety (owner decision): sat opens only `http`, `https`, `mailto` and
+   `file` links, and `file` only on this machine (no host, `localhost` or
+   the local host name). Other links are not opened (a log message says
+   why), but "Copy Link" works for them. Targets with control characters
+   or longer than 2,083 bytes are not links.
+7. Hostile input: floods of OSC 8 sequences, unterminated links, very
+   long or invalid targets cause no panic and do not slow down the output
+   (links are looked up only on hover and click); the hostile-input set
+   passes.
+8. Claude Code: Ctrl+click opens a link through Claude Code;
+   Shift+Ctrl+click opens it with sat's opener; Shift+right-click copies
+   it. **Owner check.**
+9. The M1 to M4 works lists still hold, including the throughput and
+   hidden-flood limits.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others
   (product requirement 10; the owner decides which).
 - `theme = <name>` that reads Ghostty's theme files
   (`/usr/share/ghostty/themes`).
-- Links: OSC 8 hyperlinks and Ctrl+click on URLs.
 - Reload the config file without a restart.
 - Config: color names and `#rgb`; cursor blinking; a notice in the UI for
   config errors (now only in the log); check `font-family` against the

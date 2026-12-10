@@ -3,6 +3,24 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-09: M5 survey, plan and works list
+
+- The owner chose T5, clickable links: the GNOME default application by
+  default, a command with `%s` from the config file instead
+  (`firefox --private-window %s`), and a way to copy a link (targets.md).
+- Two read-only research agents (libghostty-vt and sat's code; other
+  terminals, the OSC 8 specification, Claude Code). Record:
+  [m5-survey.md](m5-survey.md). libghostty-vt stores OSC 8 links per cell
+  but does not check them; plain-text URLs are sat's job. Ghostty can copy
+  a link only with an unbound key action while the link is hovered (since
+  1.1.0); GNOME Terminal has a right-click "Copy Link".
+- The owner chose: a right-click menu with "Open Link" and "Copy Link";
+  Ctrl+click goes to a program that has the mouse (Shift for sat); only
+  web, mail and local-file links are opened; the underline shows only
+  while Ctrl is held (ground rules, "Decisions for M5").
+- Plan and works list in the roadmap. The owner confirmed the works list
+  on 2026-12-10, without changes. Next: feature 1, links in `sat-term`.
+
 ## 2026-12-09: M4 accepted
 
 - The owner did the M4 owner checks on the desktop in a second, separate

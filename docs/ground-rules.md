@@ -188,3 +188,21 @@ repository. Read them before you start work. The product requirements
     prompt, sat switches mouse reporting off.
 - The M4 works list is confirmed (docs/roadmap.md).
 - M4 is accepted (T4 done, 2026-12-09).
+
+## Decisions for M5 (2026-12-09)
+
+- T5, clickable links (targets.md). The default opener is the GNOME
+  default application; a command in the config file with `%s` for the
+  link (the owner's example: `firefox --private-window %s`) replaces it.
+  The owner also wants to copy a link instead of opening it, to open it
+  in a specific browser window or profile by hand.
+- After the survey ([m5-survey.md](m5-survey.md)), the owner chose:
+  - Copy: a right-click menu on a link with "Open Link" and "Copy Link".
+  - While a program has the mouse, Ctrl+click goes to the program (as
+    other terminals; Claude Code opens links itself); Shift+Ctrl+click
+    and Shift+right-click are sat's.
+  - sat opens web, mail and local-file links only; other schemes and
+    `file://` links to other hosts can be copied, not opened.
+  - Links are underlined, with a hand pointer and the target as a
+    tooltip, only while Ctrl is held.
+- (2026-12-10) The M5 works list is confirmed (docs/roadmap.md).
