@@ -1,0 +1,46 @@
+# sat config file: every key, with its default.
+#
+# Copy this file to ~/.config/sat/config. As it is, it changes nothing:
+# every key line is a comment. To change a value, remove the "#" at the
+# start of its line and edit the value. sat reads the file once, at
+# start. The syntax and every key are described in docs/config.md.
+#
+# Lines with a key and no space after the "#" are key lines. For keys
+# whose default comes from GNOME or from the terminal library, the key
+# line is an example, not the default.
+
+# Font family name. A Pango family list ("A, B") also works.
+# Default: the family of GNOME's monospace font
+# (org.gnome.desktop.interface monospace-font-name); "Monospace" without
+# GNOME. Example:
+#font-family = JetBrains Mono
+
+# Font size of new terminals in points, 1 to 200, fractions allowed.
+# Ctrl+= and Ctrl+- change one terminal; Ctrl+0 returns to this size.
+# Default: the size of GNOME's monospace font; 11 without GNOME. Example:
+#font-size = 12
+
+# Default background and text colors: #rrggbb or rrggbb.
+#background = #282c34
+#foreground = #ffffff
+
+# Palette entries: N=#rrggbb, one line per entry, N from 0 to 255. Entries
+# 0 to 15 are the ANSI colors (0 to 7 normal, 8 to 15 bright).
+# Default: the palette of libghostty-vt: for 0 to 15 a Tomorrow Night
+# set (1 red #cc6666, 9 bright red #d54e53), for 16 to 255 the xterm
+# color cube and gray ramp. Example (pink for red and bright red):
+#palette = 1=#f38ba8
+#palette = 9=#f38ba8
+
+# Cursor shape: block, bar or underline. A program can still set another
+# shape.
+#cursor-style = block
+
+# Lines of scrollback per terminal, 0 to 1000000. 0 turns scrollback off.
+#scrollback-lines = 10000
+
+# The program that opens links (Ctrl+click, "Open Link"). %s is the link;
+# without %s, sat adds the link at the end. sat runs the program directly,
+# without a shell. Default: GNOME's default application for the link.
+# Example:
+#link-command = firefox --private-window %s

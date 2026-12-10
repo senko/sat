@@ -576,11 +576,13 @@ The target is small; this section is the record.
 
 ### Plan (ordered)
 
-1. Example config file (`sat-core` tests and docs): `docs/config.example`,
-   with a test that keeps it in step with the code.
+1. (done) Example config file: `docs/config.example`, with a test that
+   keeps it in step with the code. The test is in the `sat` crate (the
+   defaults are in `sat-term`), so features 1 and 2 do not run in
+   parallel.
 2. Copy notification (`sat`): an `AdwToastOverlay` over the terminal
    pane, an automation method that reads the shown notification, GUI
-   tests. Features 1 and 2 change separate crates and run in parallel.
+   tests.
 3. New project opens its edit dialog (`sat`): GUI tests through the real
    button.
 4. Exit test, maintenance pass on the M6 changes (the whole codebase was

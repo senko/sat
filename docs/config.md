@@ -7,6 +7,9 @@ sat reads one config file at startup. There is no settings window.
 - A missing file is not an error: all defaults apply.
 - sat reads the file once, at start. Changes apply the next time you start
   sat. Running terminals keep their settings.
+- [config.example](config.example) lists every key with its default. Copy
+  it to `~/.config/sat/config` and remove the `#` of the lines that you
+  want to change. (A test keeps it in step with sat's defaults.)
 
 ## Syntax
 
@@ -41,7 +44,7 @@ key = "value in quotes"
 | `font-size` | The start size of every terminal and what Ctrl+0 returns to (Ctrl+= and Ctrl+- change one terminal until it closes; not saved). Points: a number from 1 to 200, fractions allowed (`10.5`; Rust's number syntax, so `12.`, `+12` and `1.2e1` work too). | The size of GNOME's monospace font; 11 without GNOME. |
 | `background` | Color `#rrggbb` or `rrggbb` (hex digits, either case). | `#282c34` |
 | `foreground` | Color, as `background`. | `#ffffff` |
-| `palette` | `N=#rrggbb`: sets entry N (0 to 255) of the 256-color palette. Entries 0 to 15 are the ANSI colors. | The palette of libghostty-vt (the xterm colors). |
+| `palette` | `N=#rrggbb`: sets entry N (0 to 255) of the 256-color palette. Entries 0 to 15 are the ANSI colors. | The palette of libghostty-vt: for 0 to 15 a Tomorrow Night set (for example 1 = `#cc6666`), for 16 to 255 the xterm color cube and gray ramp. |
 | `cursor-style` | `block`, `bar` or `underline`. | `block` |
 | `scrollback-lines` | Lines of scrollback: a whole number from 0 to 1000000. 0 turns scrollback off. | 10000 |
 | `link-command` | A program and its arguments that opens a link, for example `firefox --private-window %s`. `%s` is the link. | GNOME's default application for the link. |
@@ -135,7 +138,7 @@ cursor-style = bar
 scrollback-lines = 50000
 link-command = firefox --private-window %s
 
-# Make "red" and "bright red" softer.
+# Pink for "red" and "bright red".
 palette = 1=#f38ba8
 palette = 9=#f38ba8
 ```

@@ -80,6 +80,8 @@ pub(crate) fn get() -> &'static Settings {
 
 #[cfg(test)]
 mod tests {
+    use sat_term::frame::{DEFAULT_BACKGROUND, DEFAULT_FOREGROUND};
+
     use super::*;
 
     #[test]
@@ -111,5 +113,58 @@ mod tests {
             command.args("https://a.example/"),
             ["firefox", "--private-window", "https://a.example/"]
         );
+    }
+
+    /// The example config file (docs/config.example).
+    const EXAMPLE: &str = include_str!("../../../docs/config.example");
+
+    /// The key lines of the example without their `#`: the lines that
+    /// start with `#` and a lowercase letter.
+    fn example_key_lines() -> String {
+        EXAMPLE
+            .lines()
+            .filter_map(|line| line.strip_prefix('#'))
+            .filter(|rest| rest.starts_with(|c: char| c.is_ascii_lowercase()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_example_config_changes_nothing_as_it_is() {
+        assert_eq!(
+            config::parse(EXAMPLE.as_bytes()),
+            (Config::default(), vec![])
+        );
+    }
+
+    #[test]
+    fn the_example_config_shows_every_key_and_the_defaults() {
+        let (config, d) = config::parse(example_key_lines().as_bytes());
+        assert_eq!(d, [], "every key line works without its #");
+        let s = Settings::from_config(&config);
+        let defaults = ScreenOptions::default();
+        // No `..`: a new key does not compile until it is handled here and
+        // added to the example.
+        let Config {
+            font_family,
+            font_size,
+            background,
+            foreground,
+            palette,
+            cursor_style,
+            scrollback_lines,
+            link_command,
+        } = config;
+        // Keys whose default is a value: the key line shows the default.
+        assert!(background.is_some() && foreground.is_some());
+        assert_eq!(s.screen.background, Some(DEFAULT_BACKGROUND));
+        assert_eq!(s.screen.foreground, Some(DEFAULT_FOREGROUND));
+        assert!(cursor_style.is_some());
+        assert_eq!(s.screen.cursor_shape, defaults.cursor_shape);
+        assert_eq!(scrollback_lines, Some(defaults.scrollback_lines));
+        // Keys whose default comes from GNOME, libghostty-vt or GIO: the
+        // key line is an example.
+        assert!(font_family.is_some() && font_size.is_some());
+        assert!(!palette.is_empty() && link_command.is_some());
     }
 }

@@ -3,6 +3,32 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M6 feature 1, example config file
+
+- `docs/config.example`: every key with a short explanation and its
+  default. Every key line is a comment (`#key = value`, no space after
+  the `#`), so a copy of the file as `~/.config/sat/config` changes
+  nothing until a `#` is removed. For `font-family`, `font-size`,
+  `palette` and `link-command` the default comes from GNOME, libghostty-vt
+  or GIO; their key lines are examples, and the comment says so.
+- Two unit tests in `crates/sat/src/settings.rs` (the defaults are in
+  `sat-term`, so the test cannot be in `sat-core`): the file as it is
+  parses to the empty config; its key lines without the `#` parse without
+  a warning and give sat's defaults for `background`, `foreground`,
+  `cursor-style` and `scrollback-lines`. The test destructures `Config`
+  without `..`, so a new key does not compile until the test and the
+  example handle it.
+- docs/config.md links to the file.
+- Review: one docs bug, also in docs/config.md since M1: the default
+  palette is not the xterm colors. libghostty-vt's entries 0 to 15 are a
+  Tomorrow Night set (1 is `#cc6666`); only 16 to 255 follow xterm. Fixed
+  in both files. The reviewer's mutations of the example (a missing key,
+  a wrong default, a bad value, a key line with a space after `#`) all
+  make the test fail.
+- The orchestrator wrote this feature (small change). Features 1 and 2
+  run one after the other, not in parallel as planned, because the test
+  is in the `sat` crate.
+
 ## 2026-12-10: M6 plan and works list
 
 - The owner asked for three small improvements (T6, targets.md): a new
