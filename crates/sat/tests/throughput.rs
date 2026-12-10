@@ -18,6 +18,12 @@
 //! M2 works item 14: a hidden shell `cat`s the corpus while the visible
 //! shell prints a line every 10 ms; the visible view must have no gap
 //! between draws over [`MAX_GAP`], and the hidden view must not draw.
+//!
+//! M5 works item 7 (links must not slow the output down), two more cases
+//! with the limits of the first: the corpus with Ctrl held and the pointer
+//! resting on the grid, so that the hover hit test runs for the changing
+//! screen, and a stream in which every word is a different OSC 8 link
+//! ([`osc8_file`]).
 
 mod support;
 
@@ -26,7 +32,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use support::{SHELL, Sat, corpus};
+use support::{
+    SHELL, Sat, corpus,
+    xtest::{Xtest, keysym},
+};
 
 /// The grid of the test.
 const GRID: (u32, u32) = (200, 60);
@@ -205,4 +214,110 @@ fn a_hidden_flood_keeps_the_visible_shell_smooth() {
         "longest gap between draws of the visible view {gap:?} (limit {MAX_GAP:?})"
     );
     assert_eq!(hidden_frames, 0, "the hidden view drew");
+}
+
+/// The version of the OSC 8 stream; a change of the generator changes it.
+const OSC8_VERSION: u32 = 1;
+
+/// The size of the OSC 8 stream: the corpus size, so that the limits are
+/// the same. With about 70 bytes of escape sequences around each word it
+/// holds about 1.4 million different links.
+const OSC8_SIZE: u64 = corpus::SIZE as u64;
+
+/// The words in a line of the OSC 8 stream (about 100 columns).
+const WORDS_PER_LINE: u64 = 12;
+
+/// Writes the OSC 8 stream: lines of [`WORDS_PER_LINE`] words, each word a
+/// link with its own target (`https://example.com/<n>/<m>`), until at
+/// least `size` bytes are written. Returns the file in `dir`; a file that
+/// is long enough is reused. libghostty-vt stores at most about 2,000
+/// different links per page and drops the rest (ADR 0019), so the case
+/// measures the parsing of the sequences and full link tables, not 1.4
+/// million stored links.
+fn osc8_file(dir: &Path, size: u64) -> PathBuf {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    std::fs::create_dir_all(dir).expect("create the corpus directory");
+    let path = dir.join(format!("osc8-v{OSC8_VERSION}-{size}.txt"));
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() >= size) {
+        return path;
+    }
+    let partial = path.with_extension("partial");
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&partial).expect("create"));
+    let (mut written, mut n) = (0_u64, 0_u64);
+    let mut line = String::new();
+    while written < size {
+        line.clear();
+        for _ in 0..WORDS_PER_LINE {
+            n += 1;
+            let m = n.wrapping_mul(7919) % 100_003;
+            let _ = write!(
+                line,
+                "\x1b]8;;https://example.com/{n}/{m}\x1b\\word{m}\x1b]8;;\x1b\\ "
+            );
+        }
+        line.push('\n');
+        out.write_all(line.as_bytes()).expect("write the stream");
+        written += line.len() as u64;
+    }
+    out.flush().expect("flush the stream");
+    drop(out);
+    std::fs::rename(&partial, &path).expect("move the stream into place");
+    path
+}
+
+/// `cat`s `file` in the view of `sat` and checks the limits [`MAX_TOTAL`]
+/// and [`MAX_GAP`]; `what` names the case in the output.
+fn cat_and_check(sat: &Sat, file: &Path, what: &str) {
+    sat.frame_stats(SHELL, true);
+    sat.send_text(
+        SHELL,
+        &format!(
+            "TIMEFORMAT='elapsed=%R'; time cat {}; echo finished-$((1+1))\n",
+            file.display()
+        ),
+    );
+    sat.expect_text(SHELL, "finished-2", CORPUS_WAIT);
+    let (frames, gap) = sat.frame_stats(SHELL, false);
+    let screen = sat.screen_text(SHELL);
+    let total = parse_elapsed(&screen)
+        .unwrap_or_else(|| panic!("no elapsed line on the screen:\n{screen}"));
+    println!("{what}: total {total:.3} s, {frames} frames, longest gap {gap:?}");
+    assert!(
+        total <= MAX_TOTAL.as_secs_f64(),
+        "cat took {total:.3} s (limit {MAX_TOTAL:?})"
+    );
+    assert!(
+        gap <= MAX_GAP,
+        "longest gap between draws {gap:?} (limit {MAX_GAP:?})"
+    );
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth() {
+    let file = corpus_file();
+    let sat = start("hover");
+    // A link under the pointer and Ctrl held: the view shows it (so the
+    // hover works). The flood scrolls it away, and the hit test runs on
+    // the changing screen.
+    let url = "https://example.com/hover";
+    sat.show(&format!("\x1b[31;101H{url}\x1b[H"));
+    let x = Xtest::connect(&sat);
+    x.move_to(sat.cells(SHELL).center(105, 30));
+    x.with_keys(&[keysym::CONTROL_L], || {
+        sat.wait_link_hover(SHELL, url);
+        cat_and_check(&sat, &file, "throughput with Ctrl held");
+    });
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn cat_of_an_osc8_stream_is_fast_and_smooth() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/corpus");
+    let file = osc8_file(&dir, OSC8_SIZE)
+        .canonicalize()
+        .expect("canonicalize the stream path");
+    let sat = start("osc8");
+    cat_and_check(&sat, &file, "throughput of an OSC 8 stream");
 }

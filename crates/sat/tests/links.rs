@@ -390,6 +390,98 @@ fn a_scheme_without_a_handler_starts_nothing() {
     open_sentinel(&sat, &x, &[keysym::CONTROL_L]);
 }
 
+// M5 exit test: gaps in the works items 1, 3 and 6.
+
+#[test]
+fn a_link_command_that_cannot_start_logs_the_program_and_sat_goes_on() {
+    let missing = "/nonexistent/sat-no-such-opener";
+    let config = format!("{TEST_CONFIG}link-command = {missing} %s\n");
+    let sat = Sat::start_with_config("l-missing", &[], &config);
+    sat.show(&[at(2, "hello world"), url_at(5)].concat());
+    let x = Xtest::connect(&sat);
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 5));
+    sat.wait_log(&["cannot start the link command", missing]);
+    // Nothing opened, and sat still handles input: the same click logs a
+    // second time, a selection works, and the shell takes text.
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 5));
+    sat.wait_for("two warnings", Sat::log, |log| {
+        log.matches("cannot start the link command").count() == 2
+    });
+    // No fallback to the default handler either.
+    sat.wait_no_openers();
+    assert_eq!(summary(&sat.opened()), []);
+    sat.mouse_drag(SHELL, (COL, 2), (COL + 4, 2));
+    assert_eq!(sat.selection_text(SHELL), "hello");
+    sat.send_text(SHELL, "echo alive-$((1+1))\n");
+    sat.expect_text(SHELL, "alive-2", WAIT);
+}
+
+#[test]
+fn a_link_command_that_cannot_be_parsed_warns_and_the_default_opener_runs() {
+    // An unclosed quote, on the line after the two of TEST_CONFIG.
+    let config = format!("{TEST_CONFIG}link-command = '{RECORDER} %s\n");
+    let line = TEST_CONFIG.lines().count() + 1;
+    let sat = Sat::start_with_config("l-badcommand", &[], &config);
+    sat.wait_log(&[&format!("line {line}"), "link-command"]);
+    sat.show(&url_at(5));
+    let x = Xtest::connect(&sat);
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 5));
+    expect_only_handler(&sat, URL);
+}
+
+#[test]
+fn a_link_command_without_a_placeholder_gets_the_link_last() {
+    let sat = start_with_command("l-noplace", "--new-window -x");
+    sat.show(&url_at(5));
+    let x = Xtest::connect(&sat);
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 5));
+    let opened = sat.wait_opened_with(URL);
+    assert_eq!(
+        summary(&opened),
+        [(BY_COMMAND, vec!["--new-window", "-x", URL])]
+    );
+}
+
+#[test]
+fn a_url_that_the_terminal_wrapped_opens_as_a_whole() {
+    let sat = Sat::start_at_prompt("l-wrapped");
+    let url = "https://example.com/soft/wrapped/path?q=1";
+    let (cols, _) = sat.grid_size(SHELL);
+    // The URL starts at the 1-based column `cols - 8` of row 6: its first
+    // 9 characters fill the end of that row, and the terminal wraps the
+    // rest onto row 7.
+    let start = u32::from(cols) - 8;
+    sat.show(&format!("\x1b[6;{}Hsee {url}\x1b[H", start - 4));
+    let x = Xtest::connect(&sat);
+    let cells = sat.cells(SHELL);
+    // The click: 0-based column 6 of 0-based row 6 (row 7), in the part
+    // of the URL that was wrapped.
+    ctrl_click(&x, cells.center(6, 6));
+    expect_only_handler(&sat, url);
+}
+
+#[test]
+fn mailto_links_in_the_text_open() {
+    let sat = Sat::start_at_prompt("l-mailto");
+    let mail = "mailto:someone@example.com";
+    sat.show(&at(2, &format!("write {mail}, please")));
+    let x = Xtest::connect(&sat);
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 2));
+    expect_only_handler(&sat, mail);
+}
+
+#[test]
+fn local_file_links_in_the_text_open() {
+    // `file:` has no fake handler: the command records it.
+    let sat = start_with_command("l-file", "%s");
+    let file = format!("file://{}", sat.dir().join("note.txt").display());
+    sat.show(&at(2, &format!("open {file} now")));
+    let x = Xtest::connect(&sat);
+    ctrl_click(&x, cell(&sat.cells(SHELL), 10, 2));
+    let opened = sat.wait_opened_with(&file);
+    assert_eq!(summary(&opened), [(BY_COMMAND, vec![file.as_str()])]);
+}
+
 // Feature 3b: the link under the pointer while Ctrl is held, and the link
 // menu.
 

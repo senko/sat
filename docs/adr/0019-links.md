@@ -146,6 +146,18 @@ spans inside the grid, the pointer cell inside the spans.
   `disable_mouse_reporting` does for mouse modes (ADR 0018). Not done in M5.
 - The GUI part (hover, Ctrl+click, tooltip, opening, copy) is an addendum
   to this ADR.
+- (M5 exit test) libghostty-vt 1.0.2 keeps OSC 8 links in a table per
+  page (a block of rows), and the table of one page holds about 2,000
+  different links. A link that a program starts on a full page is not
+  stored: its text shows, but it is no link. A clear of the screen
+  (`ESC [ 2 J`) stays on the page; links work again once the output has
+  moved on to the next page (between 100 and 300 more rows at 80
+  columns), or after `ESC [ 3 J` or a reset. No panic, no slowdown. A
+  realistic case is `ls --hyperlink` in a directory with thousands of
+  files. Tests: `links_work_after_a_flood_of_other_links` (ignored; run
+  it after an engine upgrade) and
+  `links_come_back_on_the_next_page_after_a_flood_of_links`
+  (`crates/sat-term/tests/terminal.rs`).
 
 ## Addendum: GUI (M5 feature 3a, 2026-12-10)
 

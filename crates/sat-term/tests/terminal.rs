@@ -366,6 +366,115 @@ fn hostile_generated_streams() {
     }
 }
 
+/// M5 exit test (works item 7): generated OSC 8 streams (an unterminated
+/// target of 1 MiB, a closed target of 1 MiB, one just over the limit, a
+/// flood of 100,000 different links, a flood of link starts without text)
+/// leave a working terminal and only valid links, at once and fast.
+#[test]
+fn hostile_generated_osc8_streams() {
+    const MIB: usize = 1 << 20;
+    let mut unterminated = b"\x1b]8;;https://a.org/".to_vec();
+    unterminated.resize(MIB, b'a');
+    let mut long = b"\x1b]8;;https://a.org/".to_vec();
+    long.resize(MIB, b'b');
+    long.extend_from_slice(b"\x1b\\text\x1b]8;;\x1b\\");
+    let mut over = b"\x1b]8;;https://a.org/".to_vec();
+    over.resize(2084, b'c');
+    over.extend_from_slice(b"\x1b\\text\x1b]8;;\x1b\\");
+    let mut flood = Vec::new();
+    for n in 0..100_000 {
+        flood.extend_from_slice(
+            format!("\x1b]8;;https://a.org/{n}\x1b\\w{n}\x1b]8;;\x1b\\ ").as_bytes(),
+        );
+    }
+    let mut starts = Vec::new();
+    for n in 0..100_000 {
+        starts.extend_from_slice(format!("\x1b]8;;https://a.org/{n}\x1b\\").as_bytes());
+    }
+    // The streams with many distinct links fill the link table of the
+    // terminal's pages: later links may be lost (see the ignored test
+    // below), so they only have to leave valid links.
+    for (name, stream, good_link) in [
+        ("unterminated target", unterminated, true),
+        ("target of 1 MiB", long, true),
+        ("target over the limit", over, true),
+        ("flood of links", flood, false),
+        ("flood of link starts", starts, false),
+    ] {
+        let start = std::time::Instant::now();
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        for piece in stream.chunks(4093) {
+            screen.feed(piece);
+        }
+        // Closes a link that is still open.
+        screen.feed(
+            b"\x1b]8;;\x1b\\\x1b[2J\x1b[Hbefore \x1b]8;;https://ok.org/\x1b\\ok\x1b]8;;\x1b\\",
+        );
+        let found = check_links(&screen, name);
+        assert!(
+            !good_link || found >= 2,
+            "{name}: the good link is not found"
+        );
+        screen.scroll_to_top();
+        check_links(&screen, name);
+        // A reset gives the links back, and the terminal works.
+        screen.feed(
+            b"\x1bc\x1b[2J\x1b[Hhttps://plain.org/ \x1b]8;;https://ok.org/\x1b\\ok\x1b]8;;\x1b\\",
+        );
+        assert!(
+            check_links(&screen, name) >= 20,
+            "{name}: no links after a reset"
+        );
+        screen.feed(b"\x1bc\r\nafter");
+        let text = screen.plain_text().expect(name);
+        assert!(text.contains("after"), "{name}: {text:?}");
+        assert!(
+            start.elapsed() < Duration::from_secs(20),
+            "{name}: {:?}",
+            start.elapsed()
+        );
+    }
+}
+
+/// 3,000 different OSC 8 links in a few hundred rows.
+fn feed_a_page_full_of_links(screen: &mut Screen) {
+    for k in 0..3000 {
+        screen.feed(format!("\x1b]8;;https://a.org/{k}\x1b\\w{k}\x1b]8;;\x1b\\ ").as_bytes());
+    }
+}
+
+/// Found by the M5 exit test, a limit of libghostty-vt 1.0.2: the link
+/// table of one page (a block of rows) holds about 2,000 different links.
+/// After 3,000 different links in a few hundred rows (1,000 are fine), a
+/// new OSC 8 link on the same page is shown as text but is not a link,
+/// also after a clear of the screen (`ESC [ 2 J`), which stays on the
+/// page. ADR 0019, backlog. Run it after an engine upgrade.
+#[test]
+#[ignore = "libghostty-vt 1.0.2 limit: about 2,000 different links per page (ADR 0019)"]
+fn links_work_after_a_flood_of_other_links() {
+    let mut screen = Screen::new(80, 24).expect("screen");
+    screen.resize(80, 24, 10, 20).expect("resize");
+    feed_a_page_full_of_links(&mut screen);
+    screen.feed(b"\x1b[2J\x1b[Hbefore \x1b]8;;https://ok.org/\x1b\\ok\x1b]8;;\x1b\\");
+    assert!(check_links(&screen, "after the flood") >= 2);
+}
+
+/// The limit above is per page: once the output has moved on to the next
+/// page, links work again.
+#[test]
+fn links_come_back_on_the_next_page_after_a_flood_of_links() {
+    let mut screen = Screen::new(80, 24).expect("screen");
+    screen.resize(80, 24, 10, 20).expect("resize");
+    feed_a_page_full_of_links(&mut screen);
+    // More rows than a page holds at 80 columns.
+    for _ in 0..1000 {
+        screen.feed(b"plain line\r\n");
+    }
+    screen.feed(b"before \x1b]8;;https://ok.org/\x1b\\ok\x1b]8;;\x1b\\");
+    assert!(check_links(&screen, "on the next page") >= 2);
+}
+
 /// xorshift64*: a small, seeded generator, so that a failure repeats.
 struct Rng(u64);
 

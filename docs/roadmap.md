@@ -606,6 +606,10 @@ ground rules ("Decisions for M5").
 - Links: a program that dies inside an OSC 8 link leaves the link open,
   so the prompt and the typed text become part of it. End the link at
   the next prompt (OSC 133), as the mouse switch-off does (ADR 0018).
+- Links: libghostty-vt 1.0.2 stores at most about 2,000 different OSC 8
+  links per page; further links on that page are text only until the
+  output moves on to the next page (ADR 0019). Check after an engine
+  upgrade; report it upstream if it stays.
 - Links: an opened program (browser, `link-command`) inherits sat's
   process group and `SIGPIPE` ignored, so the Ctrl+C of a terminal that
   started sat reaches it (not an issue when GNOME starts sat; ADR 0019).

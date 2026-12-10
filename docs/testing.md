@@ -514,6 +514,15 @@ no report; refused targets (`ssh://x`, `file://otherhost/x`, a target
 with U+202E, shown escaped in the log) start nothing, a `file://localhost`
 target opens; an `http` link without a handler starts nothing and logs.
 
+Exit-test cases: a `link-command` with a program that does not exist
+logs a warning with the program name, and sat goes on (a second click
+warns again, selection and shell input work); an unparsable
+`link-command` (unclosed quote) gives a config warning with the line
+number, and the default opener runs; a `link-command` without `%s` gets
+the link as the last argument; a URL that the terminal wrapped opens
+whole from its second row; a `mailto:` link opens through the handler
+and a local `file:` link through the command.
+
 Feature 3b (works items 4, 5 and 6; ADR 0019, addendum "GUI (M5 feature
 3b)") uses the automation methods `LinkHover` and `LinkMenu`
 (`Sat::link_hover`, `Sat::wait_link_hover`, `Sat::link_menu`,
@@ -704,7 +713,19 @@ second shell, hides it, and `cat`s the corpus in it while the visible
 shell prints a line every 10 ms: the visible view must have no gap
 between draws over 150 ms, and the hidden view must not draw. Works item 12 makes the Ctrl+C limit an
 owner check on the desktop; this case is an extra check under Xvfb. The
-test prints its numbers. It uses the cairo renderer;
+test prints its numbers. Two cases for M5 works item 7 use the limits of
+the first: `cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth`
+holds Ctrl (XTEST) with the pointer resting on the grid, so that the hover
+hit test runs for the changing screen (it first shows a link under the
+pointer to prove that the hover is active), and
+`cat_of_an_osc8_stream_is_fast_and_smooth` `cat`s a 100 MB stream in which
+every word starts a different OSC 8 link (about 1.4 million links;
+generated into `tmp/corpus/osc8-v1-<size>.txt` and reused). libghostty-vt
+stores at most about 2,000 different links per page and drops the rest
+(ADR 0019), so this case measures the parsing of the sequences and full
+link tables, not 1.4 million stored links. Run one with a name
+filter after `--test-threads=1`, for example `ctrl_held` or `osc8`. The
+test uses the cairo renderer;
 `SAT_TEST_GSK_RENDERER=ngl` selects GTK's GL renderer (ADR 0008
 addendum).
 

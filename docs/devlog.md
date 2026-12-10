@@ -3,6 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 exit test, tests
+
+- Coverage map of the M5 works list (one implementer): items 1 to 7 and
+  9 have tests; item 8 (Claude Code) is an owner check. Gaps, now tested
+  in `crates/sat/tests/links.rs`: a `link-command` whose program does not
+  exist (a log warning with the program name, sat goes on, no fallback);
+  a `link-command` that cannot be parsed (a config warning with the line
+  number, the default opener runs); a `link-command` without `%s` (the
+  link is the last argument); a soft-wrapped URL opened from its second
+  row; `mailto:` and local `file:` links in the text.
+- `crates/sat-term/tests/terminal.rs`: generated hostile OSC 8 streams
+  (an unterminated and a closed 1 MiB target, a target over the limit,
+  100,000 links, 100,000 link starts): no panic, valid links, a working
+  terminal and reset.
+- Found: libghostty-vt 1.0.2 stores at most about 2,000 different OSC 8
+  links per page (a block of rows). After that, links on the same page
+  are text only, also after `ESC [ 2 J`; they work again once the output
+  has moved on to the next page (between 100 and 300 more rows at 80
+  columns), or after `ESC [ 3 J` or a reset. No panic, no slowdown. ADR
+  0019, backlog; an ignored test for the next engine upgrade and a test
+  that links come back on the next page.
+- Works item 7, output speed: two new throughput cases
+  (`crates/sat/tests/throughput.rs`): the 100 MB corpus with Ctrl held
+  and the pointer resting on a link, and a 100 MB stream in which every
+  word starts a different OSC 8 link. One run each on a busy machine:
+  1.22 s, longest gap 34 ms; 1.25 s, longest gap 21 ms (limits 3.0 s and
+  150 ms). The measurements on a quiet machine (3 runs of all throughput
+  cases, random streams, repeated GUI runs) are not done yet: another
+  project kept the machine busy (load 5 to 23).
+- Review of the tests: no defect; the missing-program test now also
+  waits until no opener runs; clearer comments; the OSC 8 case says that
+  the engine stores only part of the links.
+- The full checks of all M5 commits passed, the drag-and-drop test of
+  the known-flaky list included.
+
 ## 2026-12-10: M5 feature 3b, show and copy links
 
 - Hover (works item 5; new `crates/sat/src/view/link.rs`, ADR 0019
