@@ -496,10 +496,13 @@ ground rules ("Decisions for M5").
    a shell would, without a shell, with line-numbered config warnings;
    `%s` per argument, the link appended without `%s`. Hostile config
    cases. Features 1 and 2 change separate crates and run in parallel.
-3. Links in `sat` (hard): Ctrl+click and Shift+Ctrl+click, the
-   right-click menu, the hover underline, hand pointer and tooltip while
-   Ctrl is held, the opener (default application or the `link-command`
-   key), copying to the clipboard. GUI tests for each works item.
+3. Links in `sat` (hard), in two parts. 3a (done), open (works items 2,
+   3, 6): Ctrl+click and Shift+Ctrl+click, the opener (default application
+   or the `link-command` key) behind the open check, the test harness
+   for openers. 3b, show and copy (works items 4, 5): the hover
+   underline, hand pointer and tooltip while Ctrl is held, the
+   right-click menu with "Open Link" and "Copy Link". GUI tests for each
+   works item.
 4. Exit test, maintenance pass.
 
 ### Works list (confirmed by the owner, 2026-12-10)
@@ -603,6 +606,9 @@ ground rules ("Decisions for M5").
 - Links: a program that dies inside an OSC 8 link leaves the link open,
   so the prompt and the typed text become part of it. End the link at
   the next prompt (OSC 133), as the mouse switch-off does (ADR 0018).
+- Links: an opened program (browser, `link-command`) inherits sat's
+  process group and `SIGPIPE` ignored, so the Ctrl+C of a terminal that
+  started sat reaches it (not an issue when GNOME starts sat; ADR 0019).
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
 - State file: two sat instances write the same `state.json.tmp` (fixed

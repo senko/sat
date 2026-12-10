@@ -3,6 +3,39 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 feature 3a, Ctrl+click opens links
+
+- The plan splits feature 3 in two, as M4 did: 3a opens links (works
+  items 2, 3, 6), 3b shows and copies them (items 4, 5).
+- Routing (ADR 0019 addendum, ADR 0018 addendum): a new target
+  `PointerTarget::Link` for a left press with Ctrl on a link where sat
+  gets the button and that is not the focus click. The hit test runs only
+  then. The press starts no selection and reaches neither GTK's gestures
+  nor the program. At the release the link opens when the pointer did
+  not move beyond GTK's drag threshold and the same link is still under
+  it. A program with the mouse keeps Ctrl+click (owner decision);
+  Shift+Ctrl+click opens and the program gets nothing.
+- Opener (`crates/sat/src/opener.rs`): `check_open` first (a refusal is
+  a log warning); then `gtk::UriLauncher` (GNOME's default application)
+  or the `link-command` program through `gio::SubprocessLauncher`: no
+  shell, no inherited fds, reaped by GIO, sat's own environment, an
+  activation token from GDK in `XDG_ACTIVATION_TOKEN` and
+  `DESKTOP_STARTUP_ID`.
+- Test harness: every GUI test now gets `XDG_DATA_DIRS` mirrors of the
+  system data directories without `applications`, so GIO can never start
+  an application of the machine in a test. Fake openers (a default
+  handler for `https` and `mailto`, a `link-command` script) record each
+  start. 11 GUI tests in `crates/sat/tests/links.rs`, one per case.
+- Review: nothing that must change. Two remarks went into ADR 0019 (the
+  press decision holds until the release; the X11 busy pointer after a
+  `link-command` start). Two go to 3b: a second button pressed during a
+  link click cancels it, and the "nothing opened" check also waits until
+  no opener process runs.
+- Owner check at the end of M5: whether the browser window comes to the
+  front on GNOME Wayland, with both openers.
+- Backlog: an opened program inherits sat's process group and `SIGPIPE`
+  ignored.
+
 ## 2026-12-10: M5 feature 1, links in `sat-term`
 
 - New module `crates/sat-term/src/link.rs` (ADR 0019), no GTK:

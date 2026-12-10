@@ -170,7 +170,8 @@ use (`WAIT`, `SHELL`, `CLEAR`, `remote`, `layout`, `wait_gone`,
 `expect_cwd`, `Sat::start_at_prompt`, `Sat::start_with_shells`,
 `Sat::show`, `Sat::start_cat`, `Sat::run_marked`, `Sat::wait_for`,
 `Sat::wait_frames`, `Sat::widget_bounds`, `settle`, `expect_tput`,
-`golden::pixel`, and real input with `xtest::Xtest`) live in the support
+`golden::pixel`, the opener records `Sat::opened` and `Sat::wait_log`,
+and real input with `xtest::Xtest`) live in the support
 module, which allows dead code once for all test binaries; add new shared
 helpers there, not in one test file. The sat-term tests share
 `crates/sat-term/tests/common/mod.rs` (integration tests) and
@@ -211,6 +212,37 @@ runtime directory): the policy of the standard session bus, but no
 service directories, so it starts no service on demand (no document
 portal, gvfs or accessibility bus; the devlog of M2 feature 2 has the
 history).
+
+No GUI test can start an application of the system (M5). The harness
+sets `XDG_DATA_DIRS` to mirrors of `/usr/local/share` and `/usr/share` in
+the test's directory: one symbolic link per entry, except
+`applications`. GTK still finds the schemas, icons, themes and MIME data,
+but GIO's application database holds only the fake handlers in the
+private `XDG_DATA_HOME/applications`. The configuration directories
+(`/etc/xdg`) stay; a default there that names a desktop file which GIO
+cannot find starts nothing.
+
+Opener records (`support::Opened`): the harness installs two recording
+openers, shell scripts in the test's `bin/` directory that write a label,
+`XDG_ACTIVATION_TOKEN`, `TERM` and each argument, each followed by a NUL
+byte, into a new file in `opened/` (a temporary file, then a rename):
+
+- the fake default handler (label `handler`): a desktop file with
+  `Exec=<script> %u` for `x-scheme-handler/https` and `mailto`
+  (`HANDLED_SCHEMES`), the default in `XDG_CONFIG_HOME/mimeapps.list`.
+  Other schemes (`http` too) have no handler in the tests;
+- the `link-command` program (label `command`): a config text for the
+  `start_with_config` family names it with the token `RECORDER`, which the
+  harness replaces with the script's absolute path (for example
+  `link-command = @recorder@ --new %s`).
+
+`Sat::opened` reads the records in order, `Sat::wait_opened(count)` and
+`Sat::wait_opened_with(target)` wait for them, and `Sat::wait_log` waits
+for a log line. To show that an action opened nothing, act, then open a
+link with another target that must open, wait for its record, and check
+that it is the only record: sat handles input in order, so no fixed pause
+is needed. The test directory name has plain characters only, because
+the paths go into the desktop file and the config without quoting.
 
 ## Resize tests
 
@@ -347,7 +379,8 @@ The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
   `focus_window` and `focus_other_window` set the X input focus (the test
   display has no window manager); `activate_with_press(button)` sets it
   to sat's window and sends the press with no wait in between, as mutter
-  does for a click on an inactive window. Button
+  does for a click on an inactive window. `focus_sidebar` clicks the row
+  of project 1, which takes the keyboard focus from the view. Button
   constants: `LEFT`, `MIDDLE`, `RIGHT`, `WHEEL_UP`, `WHEEL_DOWN`,
   `WHEEL_LEFT`, `WHEEL_RIGHT`, `BACK` (8), `FORWARD` (9); keysyms include
   `SHIFT_L`, `CONTROL_L` and `ALT_L`.
@@ -442,6 +475,28 @@ mouse of another shell alone.
 dragged cells, the wheel scrolls three lines per notch both ways, and
 after `:q!` the pointer is an I-beam. It prints a message and passes when
 `/usr/bin/vim` is missing.
+
+## Link tests
+
+`crates/sat/tests/links.rs` (M5 works items 2, 3 and 6; ADR 0019,
+addendum "GUI (M5 feature 3a)") clicks links with real pointer and key
+events (XTest) and checks the opener records (see "GUI tests"). A check
+that clicks open nothing ends with a Ctrl+click on a sentinel link with
+its own target, whose record must be the only one. Cases: Ctrl+click on a
+plain URL opens it with the fake default handler and keeps the selection
+elsewhere; with `link-command` the program gets the exact argument vector
+(`%s` in two words; an OSC 8 target with spaces, quotes, `;` and `$( )`
+stays one argument), sat's environment (no `TERM`), an activation token,
+and no zombie remains; an OSC 8 link opens its target, not its text; a
+release outside the link, a drag along the link, and a drag away and
+back open nothing and select nothing; plain clicks on a link select as
+before; Ctrl+drag and Ctrl+click without a link, and Ctrl with the middle
+and right buttons, work as before; the focus click from the sidebar opens
+nothing; a program with the mouse (`cat -vT`, modes 1000 and 1003) gets
+Ctrl+click with the Ctrl bit, and Shift+Ctrl+click (also a drag) gives it
+no report; refused targets (`ssh://x`, `file://otherhost/x`, a target
+with U+202E, shown escaped in the log) start nothing, a `file://localhost`
+target opens; an `http` link without a handler starts nothing and logs.
 
 ## Scroll tests
 

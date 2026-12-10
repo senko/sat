@@ -49,7 +49,7 @@ use std::{
 use gtk::glib::{self, IOCondition, Priority, SourceId};
 use sat_core::model::ShellId;
 use sat_term::{
-    ClipboardTarget, Event, KeyEvent, MouseEvent, Pointer, Screen, ScrollPosition, Session,
+    ClipboardTarget, Event, KeyEvent, Link, MouseEvent, Pointer, Screen, ScrollPosition, Session,
     SessionOptions,
     activity::{Activity, State as ActivityState},
 };
@@ -442,6 +442,14 @@ impl Terminal {
         let result = self.shared.state.borrow_mut().session.send_mouse(event);
         update_write_watch(&self.shared);
         result
+    }
+
+    /// The link under `p` (device pixels from the top left of the grid;
+    /// not clamped), `None` when there is none or the state is in use
+    /// (ADR 0019).
+    pub(crate) fn link_at(&self, p: Pointer) -> Option<Link> {
+        let state = self.shared.state.try_borrow().ok()?;
+        state.session.screen().link_at(p)
     }
 
     /// Clears the selection (when it exists) and redraws.

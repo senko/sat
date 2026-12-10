@@ -624,15 +624,6 @@ fn a_reported_press_after_a_shift_selection_clears_it() {
     assert_eq!(sat.selection_text(SHELL), "");
 }
 
-/// Clicks a project row of the sidebar, which takes the keyboard focus
-/// from the terminal view.
-fn focus_sidebar(sat: &Sat, x: &Xtest<'_>) {
-    x.click(sat.widget_bounds("project-1").at(0.33, 0.5));
-    sat.wait_for("the focus on project 1", Sat::focused_widget, |f| {
-        f == "project-1"
-    });
-}
-
 #[test]
 fn a_focus_click_from_the_sidebar_only_focuses() {
     let sat = start("m-focus-sidebar", "1002;1006");
@@ -641,13 +632,13 @@ fn a_focus_click_from_the_sidebar_only_focuses() {
     sat.set_clipboard_text("primary", "pasted");
     sat.show(HELLO);
     // A drag: not reported, and no selection.
-    focus_sidebar(&sat, &x);
+    x.focus_sidebar();
     drag_over_hello(&x, &cells, &[]);
     assert_eq!(sat.visible_shell(), (SHELL, true));
     assert_eq!(sat.selection_text(SHELL), "");
     // The middle and the right button: not reported, no paste.
     for button in [xtest::MIDDLE, xtest::RIGHT] {
-        focus_sidebar(&sat, &x);
+        x.focus_sidebar();
         x.move_to(cells.center(8, 2));
         x.click_button(button);
         assert_eq!(sat.visible_shell(), (SHELL, true));
@@ -709,7 +700,7 @@ fn a_focus_click_without_a_program_that_has_the_mouse_selects() {
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.show(HELLO);
-    focus_sidebar(&sat, &x);
+    x.focus_sidebar();
     drag_over_hello(&x, &cells, &[]);
     assert_eq!(sat.visible_shell(), (SHELL, true));
     assert_eq!(sat.selection_text(SHELL), "hello");

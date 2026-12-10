@@ -1,7 +1,7 @@
 # ADR 0018: Mouse reporting
 
 Date: 2026-12-09. Status: accepted (the `sat-term` part; addenda for
-the GUI: feature 2a and feature 2b).
+the GUI: feature 2a and feature 2b; M5 feature 3a: Ctrl at the press).
 
 ## Context
 
@@ -315,3 +315,14 @@ again. The test is skipped with a message when `/usr/bin/vim` is
 missing. htop is not automated (owner check).
 
 **Automation.** `PointerShape(t id) -> s` (ADR 0009).
+
+## Addendum: Ctrl at the press (M5 feature 3a, 2026-12-10)
+
+Ctrl now matters at a press. Where sat gets the left button (no program
+has the mouse, or Shift is held) and the press is not the focus click,
+Ctrl+press on a link gets the new target `Link` instead of `Selection`
+(ADR 0019, addendum "GUI (M5 feature 3a)"): the legacy controller stops
+its press and release, and the release may open the link. While a
+program has the mouse, Ctrl+click still goes to the program with the
+Ctrl bit, with no hit test; Shift+Ctrl+click on a link opens it and the
+program gets no report of it. Everything else in this ADR is unchanged.

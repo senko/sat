@@ -1,19 +1,21 @@
 //! Who gets a mouse button: the program (mouse reports) or sat (selection,
-//! middle-click paste). No widgets and no event loop here (only GDK
-//! constants and modifier types); [`super::pointer`] has the event handling
-//! (ADR 0018, addendum "GUI").
+//! middle-click paste, opening a link). No widgets and no event loop here
+//! (only GDK constants and modifier types); [`super::pointer`] has the event
+//! handling (ADR 0018, addendum "GUI"; ADR 0019, addendum "GUI (M5 feature
+//! 3a)").
 //!
 //! [`pointer_target`] is the one place that decides, at each press. The
 //! decision holds until the release of the button ([`Held`]), so that the
 //! drag and the release go to the same side even when Shift or the
 //! program's modes change in between. [`FocusClick`] tells whether a press
 //! is the click that brought the keyboard focus to the view (ADR 0018,
-//! addendum "GUI (M4 feature 2b)").
+//! addendum "GUI (M4 feature 2b)"). [`LinkClick`] decides at the release
+//! whether a Ctrl+click on a link opens it.
 
 use std::time::{Duration, Instant};
 
 use gtk::gdk;
-use sat_term::MouseButton;
+use sat_term::{Mods, MouseButton};
 
 /// Who gets the events of a button from its press to its release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +29,10 @@ pub(super) enum PointerTarget {
     /// the program has the mouse. The press only focuses the view; its
     /// motion and its release go nowhere (works item 4).
     Focus,
+    /// sat: a Ctrl+click with the left button on a link. Neither the
+    /// program nor the selection sees the press, the motion or the
+    /// release; the release may open the link ([`LinkClick`]).
+    Link,
 }
 
 /// What the decision at a press depends on.
@@ -36,23 +42,96 @@ pub(super) struct PressContext {
     /// ([`crate::terminal::Terminal::program_has_mouse`]: a tracking mode
     /// is on, the view shows the bottom, the cell size is known).
     pub(super) program_has_mouse: bool,
-    /// Shift is held: sat keeps its own mouse.
-    pub(super) shift: bool,
+    /// The modifiers of the press. With Shift, sat keeps its own mouse; with
+    /// Ctrl, a left press on a link opens it.
+    pub(super) mods: Mods,
+    /// The button that went down.
+    pub(super) button: MouseButton,
     /// The press is the click that brings the keyboard focus to the view
     /// ([`FocusClick::press`]).
     pub(super) focus_click: bool,
 }
 
-/// Chooses who gets a button that went down.
-pub(super) fn pointer_target(context: PressContext) -> PointerTarget {
-    match (
-        context.program_has_mouse && !context.shift,
+/// Chooses who gets a button that went down. `on_link` is the hit test:
+/// true when a link is under the pointer. It runs only for a left press
+/// with Ctrl that sat gets and that is not the focus click, so that other
+/// presses cost no hit test.
+pub(super) fn pointer_target(
+    context: PressContext,
+    on_link: impl FnOnce() -> bool,
+) -> PointerTarget {
+    let target = match (
+        context.program_has_mouse && !context.mods.contains(Mods::SHIFT),
         context.focus_click,
     ) {
         (true, false) => PointerTarget::Report,
         (true, true) => PointerTarget::Focus,
         (false, _) => PointerTarget::Selection,
+    };
+    let link_click = target == PointerTarget::Selection
+        && context.button == MouseButton::Left
+        && context.mods.contains(Mods::CTRL)
+        && !context.focus_click;
+    if link_click && on_link() {
+        PointerTarget::Link
+    } else {
+        target
     }
+}
+
+/// A Ctrl+click on a link, from the press to the release (ADR 0019,
+/// addendum "GUI (M5 feature 3a)"). The release opens the link when the
+/// pointer did not drag and the link under the release position has the
+/// same target (output may have moved the link in between).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct LinkClick {
+    /// The target of the link at the press.
+    target: String,
+    /// The press position (view coordinates).
+    start: (f64, f64),
+    /// The pointer went further than the drag threshold from `start`.
+    dragged: bool,
+}
+
+impl LinkClick {
+    /// A press at `start` on a link to `target`.
+    pub(super) fn new(target: String, start: (f64, f64)) -> Self {
+        Self {
+            target,
+            start,
+            dragged: false,
+        }
+    }
+
+    /// The pointer moved to `point` with the button down. `threshold` is
+    /// GTK's drag threshold in view coordinates.
+    pub(super) fn moved(&mut self, point: (f64, f64), threshold: f64) {
+        self.dragged |= beyond(self.start, point, threshold);
+    }
+
+    /// The button went up at `point`. Returns the target to open, or
+    /// `None`. `link_at` is the hit test at `point` (the target there); it
+    /// runs only when the pointer did not drag.
+    pub(super) fn release(
+        mut self,
+        point: (f64, f64),
+        threshold: f64,
+        link_at: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        self.moved(point, threshold);
+        if self.dragged {
+            return None;
+        }
+        link_at().filter(|now| *now == self.target)
+    }
+}
+
+/// True when `point` is further than `threshold` from `start` on either
+/// axis (GTK's rule for the start of a drag, `gtk_drag_check_threshold`).
+/// A position that is not a finite number counts as a drag.
+fn beyond(start: (f64, f64), point: (f64, f64), threshold: f64) -> bool {
+    let near = |a: f64, b: f64| (a - b).abs() <= threshold;
+    !(near(start.0, point.0) && near(start.1, point.1))
 }
 
 /// The pointer shape over the view (CSS cursor names, works item 5): an
@@ -284,15 +363,41 @@ mod tests {
     fn context(program_has_mouse: bool, shift: bool) -> PressContext {
         PressContext {
             program_has_mouse,
-            shift,
+            mods: if shift { Mods::SHIFT } else { Mods::empty() },
+            button: MouseButton::Left,
             focus_click: false,
         }
+    }
+
+    /// [`context`] with Ctrl held.
+    fn with_ctrl(program_has_mouse: bool, shift: bool) -> PressContext {
+        let c = context(program_has_mouse, shift);
+        PressContext {
+            mods: c.mods | Mods::CTRL,
+            ..c
+        }
+    }
+
+    /// [`pointer_target`] without a link under the pointer.
+    fn target(context: PressContext) -> PointerTarget {
+        pointer_target(context, || false)
+    }
+
+    /// [`pointer_target`] with a link under the pointer; also tells
+    /// whether the hit test ran.
+    fn target_on_link(context: PressContext) -> (PointerTarget, bool) {
+        let mut tested = false;
+        let target = pointer_target(context, || {
+            tested = true;
+            true
+        });
+        (target, tested)
     }
 
     #[test]
     fn a_focus_click_goes_nowhere_while_the_program_has_the_mouse() {
         let focus = |program_has_mouse, shift| {
-            pointer_target(PressContext {
+            target(PressContext {
                 focus_click: true,
                 ..context(program_has_mouse, shift)
             })
@@ -366,19 +471,109 @@ mod tests {
 
     #[test]
     fn the_program_gets_the_button_without_shift() {
-        assert_eq!(pointer_target(context(true, false)), PointerTarget::Report);
+        assert_eq!(target(context(true, false)), PointerTarget::Report);
+        assert_eq!(target(context(true, true)), PointerTarget::Selection);
+        assert_eq!(target(context(false, false)), PointerTarget::Selection);
+        assert_eq!(target(context(false, true)), PointerTarget::Selection);
+    }
+
+    #[test]
+    fn ctrl_and_the_left_button_on_a_link_go_to_the_link_where_sat_gets_the_button() {
+        // No program has the mouse (Shift or not), or Shift bypasses it.
+        for (has_mouse, shift) in [(false, false), (false, true), (true, true)] {
+            assert_eq!(
+                target_on_link(with_ctrl(has_mouse, shift)),
+                (PointerTarget::Link, true),
+                "{has_mouse} {shift}"
+            );
+            assert_eq!(
+                target(with_ctrl(has_mouse, shift)),
+                PointerTarget::Selection
+            );
+        }
+        // The program has the mouse: Ctrl+click is its own, no hit test.
         assert_eq!(
-            pointer_target(context(true, true)),
-            PointerTarget::Selection
+            target_on_link(with_ctrl(true, false)),
+            (PointerTarget::Report, false)
+        );
+    }
+
+    #[test]
+    fn no_hit_test_without_ctrl_for_other_buttons_or_the_focus_click() {
+        assert_eq!(
+            target_on_link(context(false, false)),
+            (PointerTarget::Selection, false)
+        );
+        let ctrl = with_ctrl(false, false);
+        for button in [MouseButton::Middle, MouseButton::Right] {
+            assert_eq!(
+                target_on_link(PressContext { button, ..ctrl }),
+                (PointerTarget::Selection, false),
+                "{button:?}"
+            );
+        }
+        // The focus click does what it did before links.
+        let focus = PressContext {
+            focus_click: true,
+            ..ctrl
+        };
+        assert_eq!(target_on_link(focus), (PointerTarget::Selection, false));
+        assert_eq!(
+            target_on_link(PressContext {
+                program_has_mouse: true,
+                ..focus
+            }),
+            (PointerTarget::Focus, false)
         );
         assert_eq!(
-            pointer_target(context(false, false)),
-            PointerTarget::Selection
+            target_on_link(PressContext {
+                program_has_mouse: true,
+                mods: Mods::CTRL | Mods::SHIFT,
+                ..focus
+            }),
+            (PointerTarget::Selection, false)
         );
-        assert_eq!(
-            pointer_target(context(false, true)),
-            PointerTarget::Selection
-        );
+    }
+
+    #[test]
+    fn a_link_click_opens_at_a_release_on_the_same_link_without_a_drag() {
+        let a = || Some("https://a.example/".to_owned());
+        let click = LinkClick::new("https://a.example/".to_owned(), (10.0, 10.0));
+        assert_eq!(click.clone().release((12.0, 9.0), 8.0, a), a());
+        // The threshold itself is not a drag (as in GTK).
+        assert_eq!(click.clone().release((18.0, 2.0), 8.0, a), a());
+        // Another link, or none, at the release.
+        let b = || Some("https://b.example/".to_owned());
+        assert_eq!(click.clone().release((10.0, 10.0), 8.0, b), None);
+        assert_eq!(click.clone().release((10.0, 10.0), 8.0, || None), None);
+        // Released too far away: no hit test.
+        let mut tested = false;
+        let far = click.release((18.5, 10.0), 8.0, || {
+            tested = true;
+            a()
+        });
+        assert_eq!((far, tested), (None, false));
+    }
+
+    #[test]
+    fn a_drag_and_back_opens_nothing() {
+        let a = || Some("https://a.example/".to_owned());
+        let mut click = LinkClick::new("https://a.example/".to_owned(), (10.0, 10.0));
+        click.moved((11.0, 10.0), 8.0);
+        assert!(!click.dragged);
+        click.moved((10.0, 40.0), 8.0);
+        click.moved((10.0, 10.0), 8.0);
+        assert_eq!(click.release((10.0, 10.0), 8.0, a), None);
+    }
+
+    #[test]
+    fn positions_that_are_not_numbers_count_as_a_drag() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(beyond((0.0, 0.0), (bad, 0.0), 8.0), "{bad}");
+            assert!(beyond((0.0, 0.0), (0.0, bad), 8.0), "{bad}");
+            assert!(beyond((bad, 0.0), (0.0, 0.0), 8.0), "{bad}");
+        }
+        assert!(!beyond((0.0, 0.0), (0.0, 0.0), 0.0));
     }
 
     #[test]

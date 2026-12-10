@@ -168,7 +168,13 @@ impl Drop for ShortRuntimeDir {
 fn fresh_dir(name: &str) -> PathBuf {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let short: String = name.chars().take(8).collect();
+    // Plain characters only: the path goes into a desktop file and a
+    // config value without quoting (`install_openers`).
+    let short: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(8)
+        .collect();
     let dir =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("g{}-{n}-{short}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -394,6 +400,7 @@ fn sat_command(
         .env("XDG_DATA_HOME", home.join(".data"))
         .env("XDG_CACHE_HOME", home.join(".cache"))
         .env("XDG_STATE_HOME", home.join(".state"))
+        .env("XDG_DATA_DIRS", data_dirs(dir))
         .env("XDG_RUNTIME_DIR", runtime_dir(dir))
         .env("SHELL", "/bin/bash")
         .env("PATH", "/usr/bin:/bin")
@@ -408,6 +415,179 @@ fn sat_command(
 /// The config file that the tests write by default: an explicit font, so
 /// that the goldens do not depend on GNOME's default font (docs/config.md).
 pub(crate) const TEST_CONFIG: &str = "font-family = DejaVu Sans Mono\nfont-size = 11\n";
+
+/// The system data directories (the default `XDG_DATA_DIRS`) that
+/// [`mirror_data_dirs`] copies for sat.
+const SYSTEM_DATA_DIRS: [&str; 2] = ["/usr/local/share", "/usr/share"];
+
+/// The mirror of [`SYSTEM_DATA_DIRS`] number `i` in the test's directory.
+fn data_dir(dir: &Path, i: usize) -> PathBuf {
+    dir.join("xdg").join(i.to_string())
+}
+
+/// `XDG_DATA_DIRS` for sat: the mirrors of [`mirror_data_dirs`].
+fn data_dirs(dir: &Path) -> std::ffi::OsString {
+    let dirs = (0..SYSTEM_DATA_DIRS.len()).map(|i| data_dir(dir, i));
+    std::env::join_paths(dirs).expect("the test directory has no ':'")
+}
+
+/// Mirrors each of [`SYSTEM_DATA_DIRS`] in the test's directory with a
+/// symbolic link per entry, except `applications`. So GIO's application
+/// database in sat holds only the fake handlers of [`install_openers`] in
+/// the private `XDG_DATA_HOME`, and a GUI test can never start an
+/// application of the system, while GTK still finds the schemas, icons,
+/// themes and MIME data. A missing system directory gives an empty mirror.
+fn mirror_data_dirs(dir: &Path) {
+    for (i, system) in SYSTEM_DATA_DIRS.iter().enumerate() {
+        let mirror = data_dir(dir, i);
+        std::fs::create_dir_all(&mirror).expect("create a data directory mirror");
+        let Ok(entries) = std::fs::read_dir(system) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name == "applications" {
+                continue;
+            }
+            std::os::unix::fs::symlink(entry.path(), mirror.join(&name))
+                .expect("link a system data directory entry");
+        }
+    }
+}
+
+/// In a config text for the `start_with_config` family, this token
+/// becomes the absolute path of the recording `link-command` program (see
+/// [`Opened`]), for example `link-command = @recorder@ --new %s`.
+pub(crate) const RECORDER: &str = "@recorder@";
+
+/// The label of the records of the fake default handler.
+pub(crate) const BY_HANDLER: &str = "handler";
+
+/// The label of the records of the [`RECORDER`] command.
+pub(crate) const BY_COMMAND: &str = "command";
+
+/// The URI schemes that the fake default handler takes. Other schemes have
+/// no handler in the GUI tests (`http` among them).
+pub(crate) const HANDLED_SCHEMES: [&str; 2] = ["https", "mailto"];
+
+/// One start of a recording opener, as [`Sat::opened`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Opened {
+    /// [`BY_HANDLER`] or [`BY_COMMAND`].
+    pub(crate) by: String,
+    /// `XDG_ACTIVATION_TOKEN` in its environment (empty when not set).
+    pub(crate) token: String,
+    /// `TERM` in its environment (empty when not set).
+    pub(crate) term: String,
+    /// Its arguments, without the program.
+    pub(crate) args: Vec<String>,
+}
+
+/// The directory in which the recording openers write their records.
+fn opened_dir(dir: &Path) -> PathBuf {
+    dir.join("opened")
+}
+
+/// The recording opener with `label`: a shell script that writes the
+/// label, `XDG_ACTIVATION_TOKEN`, `TERM` and each argument, each followed
+/// by a NUL byte, into a new file in [`opened_dir`] (a temporary file,
+/// then a rename, so that a reader never sees half a record). The names
+/// sort in the order of the starts.
+fn recorder_script(dir: &Path, label: &str) -> String {
+    let out = opened_dir(dir);
+    let out = out.display();
+    format!(
+        "#!/bin/sh\n\
+         # A recording opener of sat's GUI tests (tests/support/mod.rs).\n\
+         tmp='{out}/.'$$\n\
+         {{\n\
+         printf '%s\\0' '{label}' \"${{XDG_ACTIVATION_TOKEN-}}\" \"${{TERM-}}\"\n\
+         for a in \"$@\"; do printf '%s\\0' \"$a\"; done\n\
+         }} > \"$tmp\"\n\
+         mv \"$tmp\" '{out}/'\"$(date +%s%N)-$$\"\n"
+    )
+}
+
+/// The path of the [`RECORDER`] command.
+fn recorder_path(dir: &Path) -> PathBuf {
+    dir.join("bin").join(BY_COMMAND)
+}
+
+/// Installs the recording openers before sat starts: the [`RECORDER`]
+/// command, and a fake default handler for [`HANDLED_SCHEMES`] (a desktop
+/// file in the private `XDG_DATA_HOME/applications` and the defaults in
+/// `XDG_CONFIG_HOME/mimeapps.list`) that runs the same script with the
+/// label [`BY_HANDLER`].
+/// <https://specifications.freedesktop.org/desktop-entry-spec/latest/>,
+/// <https://specifications.freedesktop.org/mime-apps-spec/latest/>.
+fn install_openers(dir: &Path, home: &Path) {
+    // The paths go into a desktop file's `Exec` key and a config value
+    // without quoting.
+    let plain = |p: &Path| {
+        p.to_str().is_some_and(|s| {
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b))
+        })
+    };
+    assert!(
+        plain(dir),
+        "the test directory needs a plain path: {}",
+        dir.display()
+    );
+    std::fs::create_dir_all(opened_dir(dir)).expect("create the record directory");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).expect("create the script directory");
+    for label in [BY_COMMAND, BY_HANDLER] {
+        let script = bin.join(label);
+        std::fs::write(&script, recorder_script(dir, label)).expect("write a recording opener");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
+            .expect("make a recording opener executable");
+    }
+    let types: String = HANDLED_SCHEMES
+        .iter()
+        .map(|s| ["x-scheme-handler/", s, ";"].concat())
+        .collect();
+    let desktop = format!(
+        "[Desktop Entry]\nType=Application\nName=sat test handler\n\
+         Exec={} %u\nMimeType={types}\nNoDisplay=true\nStartupNotify=true\n",
+        bin.join(BY_HANDLER).display()
+    );
+    let applications = home.join(".data/applications");
+    std::fs::create_dir_all(&applications).expect("create the applications directory");
+    std::fs::write(applications.join("sat-test-handler.desktop"), desktop)
+        .expect("write the fake handler");
+    let defaults: String = HANDLED_SCHEMES
+        .iter()
+        .map(|s| ["x-scheme-handler/", s, "=sat-test-handler.desktop\n"].concat())
+        .collect();
+    let config = home.join(".config");
+    std::fs::create_dir_all(&config).expect("create XDG_CONFIG_HOME");
+    std::fs::write(
+        config.join("mimeapps.list"),
+        format!("[Default Applications]\n{defaults}"),
+    )
+    .expect("write mimeapps.list");
+}
+
+/// Parses one record of a recording opener (see [`recorder_script`]).
+fn parse_record(bytes: &[u8]) -> Opened {
+    let text = String::from_utf8(bytes.to_vec()).expect("a record is UTF-8");
+    let mut fields: Vec<String> = text
+        .strip_suffix('\0')
+        .unwrap_or_else(|| panic!("a record ends with NUL: {text:?}"))
+        .split('\0')
+        .map(str::to_owned)
+        .collect();
+    assert!(fields.len() >= 3, "a short record: {text:?}");
+    let args = fields.split_off(3);
+    let [by, token, term] = <[String; 3]>::try_from(fields).expect("three fields");
+    Opened {
+        by,
+        token,
+        term,
+        args,
+    }
+}
 
 /// A file that the harness writes before sat starts: a path relative to
 /// the test's `HOME`, and the bytes.
@@ -654,8 +834,12 @@ impl Sat {
         for d in &dirs {
             std::fs::create_dir_all(d).expect("create an XDG directory");
         }
+        mirror_data_dirs(&dir);
+        install_openers(&dir, &home);
         let config_dir = home.join(".config/sat");
         std::fs::create_dir_all(&config_dir).expect("create the config directory");
+        let recorder = recorder_path(&dir);
+        let config = config.replace(RECORDER, recorder.to_str().expect("a UTF-8 path"));
         std::fs::write(config_dir.join("config"), config).expect("write the config file");
         for (relative, bytes) in files {
             let path = home.join(relative);
@@ -718,6 +902,68 @@ impl Sat {
     /// The contents of sat's log (stderr), for failure messages.
     pub(crate) fn log(&self) -> String {
         std::fs::read_to_string(self.dir.join("sat.log")).unwrap_or_default()
+    }
+
+    /// Waits until sat's log has a line that contains all of `parts`, and
+    /// returns the line.
+    pub(crate) fn wait_log(&self, parts: &[&str]) -> String {
+        let line = |log: &String| {
+            log.lines()
+                .find(|l| parts.iter().all(|p| l.contains(p)))
+                .map(str::to_owned)
+        };
+        let log = self.wait_for(&format!("a log line with {parts:?}"), Sat::log, |log| {
+            line(log).is_some()
+        });
+        line(&log).expect("the line")
+    }
+
+    /// The starts of the recording openers so far, in order: the
+    /// [`RECORDER`] command and the fake default handler.
+    pub(crate) fn opened(&self) -> Vec<Opened> {
+        let Ok(entries) = std::fs::read_dir(opened_dir(&self.dir)) else {
+            return Vec::new();
+        };
+        let mut names: Vec<_> = entries
+            .flatten()
+            .map(|e| e.file_name())
+            .filter(|n| !n.to_string_lossy().starts_with('.'))
+            .collect();
+        names.sort();
+        names
+            .iter()
+            .map(|n| {
+                let bytes = std::fs::read(opened_dir(&self.dir).join(n)).expect("read a record");
+                parse_record(&bytes)
+            })
+            .collect()
+    }
+
+    /// Waits until the recording openers have started `count` times, and
+    /// returns the records.
+    pub(crate) fn wait_opened(&self, count: usize) -> Vec<Opened> {
+        self.wait_for(
+            &format!("{count} starts of an opener"),
+            Sat::opened,
+            |opened| opened.len() >= count,
+        )
+    }
+
+    /// Waits until a recording opener has started with `target` as its
+    /// last argument, and returns all records. To show that an action
+    /// opened nothing: act, then open a link with another target that must
+    /// open, wait for it here, and check that its record is the only one.
+    /// sat handles the input in order, so no fixed pause is needed.
+    pub(crate) fn wait_opened_with(&self, target: &str) -> Vec<Opened> {
+        self.wait_for(
+            &format!("a start of an opener for {target}"),
+            Sat::opened,
+            |opened| {
+                opened
+                    .iter()
+                    .any(|o| o.args.last().is_some_and(|a| a == target))
+            },
+        )
     }
 
     /// Waits until the sat process exits.

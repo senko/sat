@@ -1,7 +1,7 @@
 # ADR 0019: Links
 
-Date: 2026-12-10. Status: accepted (the `sat-term` part; an addendum for the
-GUI part, M5 feature 3, follows).
+Date: 2026-12-10. Status: accepted (the `sat-term` part; addendum for the
+GUI part 3a, opening links; the GUI part 3b, hover and menu, follows).
 
 ## Context
 
@@ -146,3 +146,122 @@ spans inside the grid, the pointer cell inside the spans.
   `disable_mouse_reporting` does for mouse modes (ADR 0018). Not done in M5.
 - The GUI part (hover, Ctrl+click, tooltip, opening, copy) is an addendum
   to this ADR.
+
+## Addendum: GUI (M5 feature 3a, 2026-12-10)
+
+Works items 2, 3 and 6 in the GTK view: Ctrl+click opens a link. The
+hover underline, the hand pointer, the tooltip, the right-click menu and
+copying are feature 3b; the pointer shape stays as M4 has it.
+
+**Routing** (`crates/sat/src/view/route.rs`, `view/pointer.rs`). A new
+target `PointerTarget::Link`. `pointer_target` takes the modifiers and the
+button of the press and a hit-test closure. A press gets `Link` when all
+hold: sat gets the button (no program has the mouse, or Shift is held:
+the M4 target would be `Selection`), the button is the left one, Ctrl is
+held, the press is not the focus click, and the hit test finds a link.
+The hit test (`Terminal::link_at`, which calls `Screen::link_at` at the
+press position in device pixels) runs only when the other conditions
+hold, so plain clicks and output cost no hit test. `Held` keeps `Link`
+until the release. The legacy controller stops the press and the
+release of a `Link` button, so GTK's gestures do not see them: the press
+starts no selection, does not clear the selection and does not move the
+focus. A `Link` button gives no motion reports: motion reports name only
+`Report` buttons, and motion without a button goes out only while no
+button is held. Consequences, as the owner decided (works item 2):
+
+- No program has the mouse: Ctrl+click on a link opens it; Ctrl+click
+  elsewhere selects as before.
+- A program has the mouse: Ctrl+click goes to the program with the Ctrl
+  bit, as in M4, with no hit test. Shift+Ctrl+click on a link opens it,
+  and the program gets nothing of that click (no press, motion or
+  release report). Shift+Ctrl+click elsewhere selects (Shift bypass).
+- The focus click with Ctrl on a link does what it did in M4 (only focus
+  with a program that has the mouse; focus and selection without one).
+- The middle and the right button with Ctrl are unchanged.
+
+**Release** (`route::LinkClick`). The press stores the target and the
+press position. Each motion marks a drag when the pointer is further
+than GTK's drag threshold (`gtk-dnd-drag-threshold`, logical pixels) from
+the press on either axis; this is GTK's own rule
+(`gtk_drag_check_threshold`), and a position that is not a finite number
+counts as a drag. At the release: nothing when the pointer dragged (also
+a drag away and back). Otherwise the link is resolved again at the
+release position, because output may have moved or replaced the link
+between press and release; it opens only when it has the same target.
+A release that GTK loses (the button masks say it is up, or the view is
+unmapped) opens nothing. The decision of the press holds until the
+release: a program that asks for the mouse between press and release
+gets nothing of the click, and the link still opens. As Ghostty, sat acts
+at the release, not at the press (`Surface.zig`, mouse release handling).
+
+**Opener** (`crates/sat/src/opener.rs`). `opener::open(widget, target)`:
+
+1. `check_open(target, local_host_name())`. A refused target starts
+   nothing; `warn!` logs `not opening the link <display_target>: <reason>`.
+2. Without `link-command`: `gtk::UriLauncher::launch` with the window as
+   the parent. Outside a sandbox and without the `OpenURI` portal, GTK
+   calls GIO's default handler with the display's launch context (startup
+   notification and activation token); with the portal, the portal
+   launches the application. An error (no handler, for example) goes to
+   the log with `warn!` and the escaped target.
+3. With `link-command`: the argument vector of `LinkCommand::args`
+   (program first, `%s` per word, never split again), started by
+   `gio::SubprocessLauncher::spawn` without a shell. Flags
+   `STDOUT_SILENCE | STDERR_SILENCE`; stdin is `/dev/null` (GSubprocess's
+   default); file descriptors other than 0 to 2 are closed (no
+   `INHERIT_FDS`); `PATH` is searched; GSubprocess reaps the child when it
+   exits (a GUI test checks that no zombie stays). The child gets sat's
+   own process environment, not the environment of the shells
+   (`sat_term::env`, which adds `TERM` and removes other terminals'
+   variables): the opener is a desktop application, not a program in the
+   terminal. A start failure goes to the log with the program name.
+
+`std::process::Command` was not chosen: it needs its own reaping (a child
+watch per start) and does not take the activation token from GDK.
+`gio::AppInfo::create_from_commandline` with `launch_uris` was not
+chosen: GIO would expand desktop-entry field codes (`%u`, `%f`), not
+`%s`, so the command line would need another quoting layer.
+
+**Activation token** (Wayland focus of the browser window). For the
+`link-command` program, sat asks the display's launch context
+(`gdk::Display::app_launch_context`) for a startup notification ID, with
+an in-memory `AppInfo` for the program
+(`gio::AppInfo::create_from_commandline`, which starts nothing; the X11
+backend takes the name from it). On Wayland GDK requests an
+xdg-activation token for the latest input serial of sat's window; on X11
+it is a startup notification ID. sat sets it in `XDG_ACTIVATION_TOKEN`
+and `DESKTOP_STARTUP_ID` of the child (as GIO does for the applications
+that it starts) and calls `launch_failed` when the start fails. No unsafe
+code is needed. The GUI tests (X11) check that the program gets a token;
+whether the browser window comes to the front on GNOME Wayland is an
+owner check, for both openers.
+
+**Test harness** (docs/testing.md, "GUI tests" and "Link tests"). The
+harness sets `XDG_DATA_DIRS` to mirrors of the system data directories
+without `applications`, so GIO in a GUI test knows only the fake handlers
+in the private `XDG_DATA_HOME/applications` and can never start an
+application of the system; GTK still finds schemas, icons, themes and
+MIME data through the mirrors. Two recording scripts write their label,
+`XDG_ACTIVATION_TOKEN`, `TERM` and arguments, NUL-separated, into one new
+file per start: the fake default handler for `https` and `mailto`, and
+the `link-command` program (the token `@recorder@` in a test's config).
+`http` has no handler in the tests; a test shows that an `http` link
+starts nothing. A check that clicks open nothing ends with a Ctrl+click
+on a sentinel link with its own target, whose record must be the only
+one, so no fixed pause is needed.
+
+**Limits.**
+
+- The child inherits sat's signal dispositions; Rust sets `SIGPIPE` to
+  ignored, so the opener starts with `SIGPIPE` ignored (GIO's own launches
+  from a Rust program do the same). Browsers ignore it themselves.
+- The child is in sat's process group and session: a sat started from a
+  terminal passes that terminal's Ctrl+C to the opened browser. Not an
+  issue when sat starts from GNOME.
+- Whether `gtk::UriLauncher` uses the portal on the owner's desktop
+  depends on GTK; both ways give GNOME's default application.
+- On X11 the startup notification ID starts a startup sequence. A
+  `link-command` program that does not end it (no startup notification
+  support) leaves the busy pointer of the desktop until its timeout, as
+  for applications that GIO starts without `StartupNotify`. On Wayland
+  there is no such sequence.

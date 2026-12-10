@@ -12,6 +12,7 @@ mod clipboard;
 mod font;
 mod input;
 mod live;
+mod opener;
 mod render;
 mod settings;
 mod sidebar;

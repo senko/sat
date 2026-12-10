@@ -191,6 +191,16 @@ impl<'a> Xtest<'a> {
         self.fake(xproto::BUTTON_PRESS_EVENT, button, 0, 0);
     }
 
+    /// Clicks the row of project 1 in the sidebar, which takes the keyboard
+    /// focus from the terminal view, and waits until it has the focus.
+    pub(crate) fn focus_sidebar(&self) {
+        self.click(self.sat.widget_bounds("project-1").at(0.33, 0.5));
+        self.sat
+            .wait_for("the focus on project 1", Sat::focused_widget, |f| {
+                f == "project-1"
+            });
+    }
+
     /// Moves the pointer to `(x, y)` in window surface coordinates.
     pub(crate) fn move_to(&self, (x, y): (f64, f64)) {
         let screen = |origin: i32, v: f64| {

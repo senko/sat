@@ -43,8 +43,8 @@
 //! fits the grid.
 //!
 //! Pointer input (mouse reports, the focus click, the pointer shape,
-//! selection, copy and paste, middle-click paste): see [`pointer`] and
-//! [`route`].
+//! selection, copy and paste, middle-click paste, Ctrl+click on a link):
+//! see [`pointer`] and [`route`].
 //!
 //! Lifetime: the view owns its [`Terminal`] (the only strong reference),
 //! so the terminal and its PTY go when the view goes. Nothing that the
@@ -175,6 +175,9 @@ mod imp {
         /// The mouse buttons that are down, with the side that got each
         /// at its press (ADR 0018, addendum "GUI").
         pub(super) held: Cell<super::route::Held>,
+        /// The Ctrl+click on a link whose left button is down (ADR 0019,
+        /// addendum "GUI (M5 feature 3a)").
+        pub(super) link_click: RefCell<Option<super::route::LinkClick>>,
         /// Pairs the activations of the window with the presses that
         /// caused them (the focus click).
         pub(super) focus_click: Cell<super::route::FocusClick>,

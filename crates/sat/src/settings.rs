@@ -5,7 +5,7 @@
 
 use std::sync::OnceLock;
 
-use sat_core::config::{self, Config, CursorStyle};
+use sat_core::config::{self, Config, CursorStyle, LinkCommand};
 use sat_term::{ScreenOptions, frame::CursorShape, frame::Rgb};
 
 /// What the config file decides. Unset values are `None` or the default
@@ -18,6 +18,9 @@ pub(crate) struct Settings {
     pub(crate) font_size: Option<f32>,
     /// The settings of every new screen (scrollback, colors, cursor).
     pub(crate) screen: ScreenOptions,
+    /// `link-command`, if set: the program that opens links instead of
+    /// GNOME's default application ([`crate::opener`]).
+    pub(crate) link_command: Option<LinkCommand>,
 }
 
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
@@ -48,6 +51,7 @@ impl Settings {
             font_family: config.font_family.clone(),
             font_size: config.font_size,
             screen,
+            link_command: config.link_command.clone(),
         }
     }
 }
@@ -83,13 +87,15 @@ mod tests {
         let s = Settings::from_config(&Config::default());
         assert_eq!(s.screen, ScreenOptions::default());
         assert_eq!((s.font_family, s.font_size), (None, None));
+        assert_eq!(s.link_command, None);
     }
 
     #[test]
     fn config_values_reach_the_settings() {
         let (config, d) = config::parse(
             b"font-family = Mono\nfont-size = 9.5\nbackground = #010203\nforeground = 040506\n\
-              palette = 3=#0a0b0c\ncursor-style = underline\nscrollback-lines = 50",
+              palette = 3=#0a0b0c\ncursor-style = underline\nscrollback-lines = 50\n\
+              link-command = firefox --private-window %s",
         );
         assert_eq!(d, []);
         let s = Settings::from_config(&config);
@@ -100,5 +106,10 @@ mod tests {
         assert_eq!(s.screen.palette, [(3, Rgb::new(10, 11, 12))]);
         assert_eq!(s.screen.cursor_shape, CursorShape::Underline);
         assert_eq!(s.screen.scrollback_lines, 50);
+        let command = s.link_command.expect("the link command");
+        assert_eq!(
+            command.args("https://a.example/"),
+            ["firefox", "--private-window", "https://a.example/"]
+        );
     }
 }

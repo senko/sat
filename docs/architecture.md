@@ -280,6 +280,19 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   reporting off when its foreground observation sees the program end.
   `clipboard.rs`: the GDK clipboards (CLIPBOARD, PRIMARY). The renderer
   draws selected cells inverted.
+- Links ([ADR 0019](adr/0019-links.md), addendum "GUI (M5 feature 3a)"):
+  `pointer_target` gives a left press with Ctrl on a link the target
+  `Link`, where sat gets the button (no program has the mouse, or Shift
+  is held) and the press is not the focus click; only that press runs the
+  hit test (`Terminal::link_at`, which calls `sat_term::Screen::link_at`).
+  The legacy controller stops its press and release, so neither the
+  selection nor the program sees them. `route::LinkClick` decides at the
+  release: no drag beyond GTK's drag threshold, and the same target under
+  the release position. `opener.rs` opens the target: `check_open` first,
+  then `gtk::UriLauncher` (GNOME's default application) or the
+  `link-command` program through `gio::SubprocessLauncher` (no shell,
+  sat's own environment, an activation token from the display's launch
+  context).
 - Scrolling: an `EventControllerScroll` on the view, both axes.
   `scroll_target` is the one place that decides where a scroll goes: wheel
   reports when the program has the mouse (one per notch, one per cell
@@ -298,8 +311,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `settings.rs` ([ADR 0012](adr/0012-config-file.md), user reference
   [config.md](config.md)): sat reads `$XDG_CONFIG_HOME/sat/config` once in
   `main` (`settings::init`) and logs each diagnostic with `warn!`;
-  `settings::get()` gives the effective settings (font overrides and
-  `ScreenOptions`) to every terminal. No live reload. sat-core's `Rgb` and
+  `settings::get()` gives the effective settings (font overrides,
+  `ScreenOptions` and the `link-command`) to every terminal and to the
+  opener. No live reload. sat-core's `Rgb` and
   `CursorStyle` are converted here to sat-term's types: sat-core does not
   depend on sat-term, so both crates have their own.
 - `font.rs`: the terminal font: the GNOME monospace font, with

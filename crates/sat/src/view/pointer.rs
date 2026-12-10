@@ -1,7 +1,8 @@
 //! Pointer input of the terminal view: mouse reports to programs that ask
 //! for the mouse (ADR 0018, addenda "GUI" and "GUI (M4 feature 2b)"), the
 //! focus click, the pointer shape, selecting text with the left button,
-//! pasting with the middle button, and the clipboard commands (ADR 0011).
+//! opening links with Ctrl+click (ADR 0019), pasting with the middle
+//! button, and the clipboard commands (ADR 0011).
 //!
 //! Routing: at each press of the left, middle or right button,
 //! [`route::pointer_target`] decides who gets the button, and the view
@@ -22,6 +23,15 @@
 //!   not have the keyboard focus, or the press that activated the window.
 //!   The press only focuses the view; the controller stops it and its
 //!   release, and its motion is not reported.
+//! - sat's link opener, for a left press with Ctrl on a link where sat gets
+//!   the button (no program has the mouse, or Shift is held) and that is
+//!   not the focus click (ADR 0019, addendum "GUI (M5 feature 3a)"). Only
+//!   this case runs a hit test ([`TerminalView::link_at`]). The
+//!   controller stops the press and the release, so the selection does
+//!   not change and the program gets no report. The release opens the
+//!   link ([`crate::opener`]) when the pointer did not move beyond GTK's
+//!   drag threshold and the link under the release position has the same
+//!   target ([`route::LinkClick`]).
 //! - sat, otherwise. The gestures handle the button as before mouse
 //!   reporting: left press, drag and release go to the selection gesture of
 //!   libghostty-vt (`sat_term::Screen::selection_press` and friends): a
@@ -57,7 +67,7 @@ use sat_term::{Mods, MouseAction, MouseButton, MouseEvent, Pointer};
 
 use super::{
     Terminal, TerminalView,
-    route::{self, PointerTarget, PressContext},
+    route::{self, LinkClick, PointerTarget, PressContext},
 };
 use crate::{
     clipboard::{self, Kind},
@@ -169,7 +179,9 @@ impl TerminalView {
             self.button_released(button, point, mods)
         };
         match target {
-            Some(PointerTarget::Report | PointerTarget::Focus) => glib::Propagation::Stop,
+            Some(PointerTarget::Report | PointerTarget::Focus | PointerTarget::Link) => {
+                glib::Propagation::Stop
+            }
             Some(PointerTarget::Selection) | None => glib::Propagation::Proceed,
         }
     }
@@ -285,7 +297,8 @@ impl TerminalView {
 
     /// A button went down at `point` (view coordinates). Decides who gets
     /// it, keeps the decision until the release, and reports the press when
-    /// it goes to the program; the focus click only focuses the view. For
+    /// it goes to the program; the focus click only focuses the view; a
+    /// Ctrl+click on a link waits for the release. For
     /// [`PointerTarget::Selection`], the caller runs sat's action (the
     /// gestures do it for real events).
     fn button_pressed(
@@ -300,11 +313,24 @@ impl TerminalView {
         let Some(terminal) = self.terminal() else {
             return PointerTarget::Selection;
         };
-        let target = route::pointer_target(PressContext {
+        let mut link = None;
+        let context = PressContext {
             program_has_mouse: terminal.program_has_mouse(),
-            shift: mods.contains(Mods::SHIFT),
+            mods,
+            button,
             focus_click,
+        };
+        let target = route::pointer_target(context, || {
+            link = self.link_at(point);
+            link.is_some()
         });
+        // A left press also ends a link click that lost its release.
+        if button == MouseButton::Left {
+            imp.link_click.replace(
+                link.filter(|_| target == PointerTarget::Link)
+                    .map(|target| LinkClick::new(target.target, point)),
+            );
+        }
         let mut held = imp.held.get();
         // A press over a held button means its release was lost. The
         // release guard (`release_lost`) normally sends it before; log
@@ -323,14 +349,16 @@ impl TerminalView {
                 log::debug!("focus click with {button:?}: not reported");
                 self.grab_focus();
             }
+            PointerTarget::Link => log::debug!("Ctrl+click on a link"),
             PointerTarget::Selection => {}
         }
         target
     }
 
     /// A button went up at `point`. Reports the release when the press
-    /// went to the program; returns the side that got the press (`None`
-    /// when the press did not reach the view).
+    /// went to the program, opens the link of a link click; returns the
+    /// side that got the press (`None` when the press did not reach the
+    /// view).
     fn button_released(
         &self,
         button: MouseButton,
@@ -342,26 +370,61 @@ impl TerminalView {
         let mut held = imp.held.get();
         let target = held.release(button);
         imp.held.set(held);
-        if target == Some(PointerTarget::Report) {
-            self.report(
+        match target {
+            Some(PointerTarget::Report) => self.report(
                 MouseAction::Release,
                 Some(button),
                 point,
                 mods,
                 held.any_reported(),
-            );
+            ),
+            Some(PointerTarget::Link) => self.link_released(point),
+            _ => {}
         }
         target
+    }
+
+    /// The left button of a link click went up at `point`: opens the link
+    /// when the pointer did not drag and the same link is still there.
+    fn link_released(&self, point: (f64, f64)) {
+        let Some(click) = self.imp().link_click.take() else {
+            return;
+        };
+        let opened = click.release(point, self.drag_threshold(), || {
+            self.link_at(point).map(|link| link.target)
+        });
+        match opened {
+            Some(target) => crate::opener::open(self, &target),
+            None => log::debug!("link click ended without opening"),
+        }
+    }
+
+    /// The link under `point` (view coordinates), `None` when there is
+    /// none.
+    fn link_at(&self, point: (f64, f64)) -> Option<sat_term::Link> {
+        self.terminal()?
+            .link_at(self.device_point(point.0, point.1))
+    }
+
+    /// GTK's drag threshold in view coordinates (logical pixels).
+    fn drag_threshold(&self) -> f64 {
+        f64::from(self.settings().gtk_dnd_drag_threshold().max(0))
     }
 
     /// The pointer moved to `point`. Reports the motion while a reported
     /// button is down, or while no button is down and the program has the
     /// mouse (the encoder drops what the mode does not want and motion
-    /// within one cell). Nothing while only sat's buttons are down.
+    /// within one cell). Nothing while only sat's buttons are down. A
+    /// link click notes a drag.
     fn pointer_moved(&self, point: (f64, f64), mods: Mods) {
         let imp = self.imp();
         imp.pointer.set(Some(point));
         let held = imp.held.get();
+        if held.target(MouseButton::Left) == Some(PointerTarget::Link)
+            && let Some(click) = imp.link_click.borrow_mut().as_mut()
+        {
+            click.moved(point, self.drag_threshold());
+        }
         if let Some(button) = held.motion_button() {
             self.report(MouseAction::Motion, Some(button), point, mods, true);
         } else if !held.any() && self.terminal().is_some_and(Terminal::program_has_mouse) {
@@ -384,6 +447,10 @@ impl TerminalView {
         }
         imp.held.set(held);
         for (button, target) in lost {
+            if target == PointerTarget::Link {
+                log::debug!("lost release of a link click; nothing opens");
+                imp.link_click.replace(None);
+            }
             if target == PointerTarget::Report {
                 log::debug!("lost release of {button:?}; reported now");
                 self.report(
@@ -398,13 +465,15 @@ impl TerminalView {
     }
 
     /// Forgets the buttons that are down, and reports the release of those
-    /// that went to the program at the last pointer position. Runs when the
-    /// view is unmapped (another shell is shown), which ends GTK's grab.
+    /// that went to the program at the last pointer position. A link click
+    /// opens nothing. Runs when the view is unmapped (another shell is
+    /// shown), which ends GTK's grab.
     pub(super) fn cancel_buttons(&self) {
         let imp = self.imp();
         let mut held = imp.held.get();
         let reported = held.take_reported();
         imp.held.set(held);
+        imp.link_click.replace(None);
         let point = imp.pointer.get().unwrap_or_default();
         for button in reported {
             self.report(
