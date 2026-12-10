@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`). |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
@@ -126,6 +126,12 @@ without a display (ground rules, requirement 14).
   writes a report as one write, without scrolling and without clearing the
   selection ([ADR 0018](adr/0018-mouse-reporting.md)). The GUI decides
   which side gets a button (`view/route.rs`, `view/pointer.rs`).
+- `link`: `Screen::link_at(Pointer)` finds the OSC 8 hyperlink or the
+  plain-text URL under a pointer position and the cells to underline
+  (hand-written scanner; viewport only, bounded work). `check_open` is the
+  policy for opening a target (`http`, `https`, `mailto`, local `file`);
+  `display_target` makes a target visible for the tooltip
+  ([ADR 0019](adr/0019-links.md)).
 - I/O and threads ([ADR 0007](adr/0007-pty-sessions.md)): libghostty-vt
   handles are not `Send`, so each terminal lives on the GTK main thread.
   `sat-term` exposes the PTY descriptor and a bounded read; the `sat`

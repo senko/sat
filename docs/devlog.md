@@ -3,6 +3,39 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 feature 1, links in `sat-term`
+
+- New module `crates/sat-term/src/link.rs` (ADR 0019), no GTK:
+  - `Screen::link_at(pointer)`: the link under a pointer position, with
+    the cells to underline. An OSC 8 URI wins over the text of its cell.
+    It must be strict UTF-8, not empty, without control characters and
+    at most 2,083 bytes, otherwise the cell has no link. The extent comes
+    from comparing the URIs of neighbouring cells (libghostty-vt has no
+    getter for the OSC 8 `id`). Plain-text URLs (`http://`, `https://`,
+    `mailto:`, `file:`) come from a hand-written scanner on the logical
+    line, with the end rules of the works list.
+  - Only the viewport is read, in a window of rows around the pointer.
+    A candidate that touches a cut edge is no link, so a target is never
+    cut and the cost depends on neither the line length nor the
+    scrollback size. A URL partly outside the viewport is not a link
+    until it is whole in view (backlog).
+  - `check_open`: sat opens `http` and `https` with a host, `mailto`
+    with an address, and `file` on this machine only; other targets are
+    refused with a reason for the log. `display_target` escapes
+    invisible and bidi characters for the tooltip.
+- Tests: 21 unit tests; a new hostile file `osc8-garbage.bin`; a test
+  that replays every hostile file and hit-tests every cell with the
+  invariants.
+- Review: one bug. After a cut at the top of the viewport, a scheme
+  inside the visible tail of a longer URL was found as a link
+  (`https://a.org/?r=http://b.org/x` gave `http://b.org/x`). Fixed: no
+  URL starts inside the first run of URL characters after a cut. Also
+  from the review: `http:` and `https:` need `//` and a host, `mailto:`
+  an address; more invisible characters escaped, and a backslash shown
+  as `\\`.
+- Backlog: a URL partly outside the viewport; an unclosed OSC 8 link
+  that marks the prompt.
+
 ## 2026-12-10: M5 feature 2, the `link-command` key
 
 - The plan has four features now: the `link-command` key moved out of the

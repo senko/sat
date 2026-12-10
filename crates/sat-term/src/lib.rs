@@ -15,6 +15,7 @@ pub mod activity;
 pub mod env;
 pub mod frame;
 pub mod input;
+pub mod link;
 pub mod mouse;
 pub mod screen;
 pub mod selection;
@@ -26,6 +27,7 @@ mod testutil;
 
 pub use frame::Frame;
 pub use input::{Action, Key, KeyEvent, Mods};
+pub use link::{Link, LinkKind, Refused, Span, check_open, display_target, local_host_name};
 pub use mouse::{MouseAction, MouseButton, MouseEvent};
 pub use screen::{
     ClipboardTarget, DEFAULT_SCROLLBACK_LINES, Event, MAX_CLIPBOARD_BYTES, MAX_PASTE_BYTES,

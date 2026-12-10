@@ -486,7 +486,7 @@ ground rules ("Decisions for M5").
 
 ### Plan (ordered)
 
-1. Links in `sat-term` (no GTK): find the link at a cell. An OSC 8 link
+1. (done) Links in `sat-term` (no GTK): find the link at a cell. An OSC 8 link
    covers all neighbouring cells with the same URI, also on the next and
    previous rows. A plain-text URL is matched on the logical line (soft
    wraps joined). Check URIs (scheme, host of `file://`, length, control
@@ -597,6 +597,12 @@ ground rules ("Decisions for M5").
   mode. `Screen::mouse_tracking()` ORs the mode bits, so after 1000,
   1003, `?1003l` it says yes while the encoder sends nothing (a click is
   lost; ADR 0018). Real programs do not do this.
+- Links: a plain-text URL on a wrapped line that is partly outside the
+  viewport is not a link until the whole URL is in view (`sat-term` reads
+  only the viewport; ADR 0019).
+- Links: a program that dies inside an OSC 8 link leaves the link open,
+  so the prompt and the typed text become part of it. End the link at
+  the next prompt (OSC 133), as the mouse switch-off does (ADR 0018).
 - `TERM` on SSH: hosts without the `xterm-ghostty` terminfo entry
   (ADR 0007).
 - State file: two sat instances write the same `state.json.tmp` (fixed

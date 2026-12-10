@@ -142,7 +142,9 @@ holds malformed inputs; each feature that reads such input adds cases.
   of every kind at positions inside, outside, negative and not finite
   (`encode_mouse`), and the switch off of mouse reporting
   (`mouse-modes.bin` also has its own test with encodes in the middle of
-  the stream).
+  the stream). `hostile_files_leave_valid_links` replays each file (also
+  scrolled and at another size) and hit-tests every cell with `link_at`,
+  checking the link invariants of ADR 0019.
   `crates/sat-term/tests/activity.rs` feeds each file through a `Screen`
   into an `Activity` (fake clock) and checks that the record count stays
   at or under 256.

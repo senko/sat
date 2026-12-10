@@ -243,6 +243,95 @@ fn hostile_files_do_not_panic() {
     );
 }
 
+/// Hit-tests every viewport cell and checks what a returned link promises
+/// (ADR 0019): a valid target, spans inside the grid, the cell in the spans.
+fn check_links(screen: &Screen, what: &str) -> usize {
+    let (cols, rows) = (screen.cols(), screen.rows());
+    let mut found = 0;
+    for row in 0..rows {
+        for col in 0..cols {
+            let p = Pointer {
+                x: f64::from(col) * 10.0 + 5.0,
+                y: f64::from(row) * 20.0 + 10.0,
+            };
+            let Some(link) = screen.link_at(p) else {
+                continue;
+            };
+            found += 1;
+            let t = &link.target;
+            assert!(
+                !t.is_empty() && t.len() <= 2083,
+                "{what}: {} bytes",
+                t.len()
+            );
+            assert!(!t.chars().any(char::is_control), "{what}: {t:?}");
+            assert!(!link.spans.is_empty(), "{what}");
+            for s in &link.spans {
+                assert!(s.row < rows, "{what}: {s:?}");
+                assert!(
+                    s.first_col <= s.last_col && s.last_col < cols,
+                    "{what}: {s:?}"
+                );
+            }
+            assert!(
+                link.spans
+                    .iter()
+                    .any(|s| s.row == row && s.first_col <= col && col <= s.last_col),
+                "{what}: ({col}, {row}) is not in {:?}",
+                link.spans
+            );
+            // The shown form of the target has no hidden character.
+            let shown = sat_term::display_target(t);
+            assert!(!shown.chars().any(char::is_control), "{what}");
+        }
+    }
+    found
+}
+
+/// Replays each hostile file, in the middle (scrolled up) and at the end,
+/// and hit-tests every cell for links.
+#[test]
+fn hostile_files_leave_valid_links() {
+    let dir = fixtures().join("hostile/pty");
+    for entry in std::fs::read_dir(&dir).expect("hostile directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().is_none_or(|e| e != "bin") {
+            continue;
+        }
+        let what = path.display().to_string();
+        let bytes = std::fs::read(&path).expect("read");
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        for piece in bytes.chunks(4093) {
+            screen.feed(piece);
+        }
+        check_links(&screen, &what);
+        screen.scroll_to_top();
+        check_links(&screen, &what);
+        screen.scroll_rows(7);
+        check_links(&screen, &what);
+        // A narrow screen wraps differently.
+        screen.resize(13, 5, 10, 20).expect("resize");
+        screen.scroll_to_bottom();
+        check_links(&screen, &what);
+    }
+}
+
+#[test]
+fn osc8_garbage_leaves_the_good_links() {
+    let bytes = std::fs::read(fixtures().join("hostile/pty/osc8-garbage.bin")).expect("read");
+    let mut screen = Screen::new(80, 24).expect("screen");
+    screen.resize(80, 24, 10, 20).expect("resize");
+    screen.feed(&bytes);
+    // The stream ends with an unclosed link: its text is a link, the
+    // plain URL after it is the OSC 8 link too (the link is still open).
+    assert!(check_links(&screen, "osc8-garbage") > 0);
+    // After a reset, a plain URL is found again.
+    screen.feed(b"\x1bc\x1b[2J\x1b[Hhttps://ok.org/x");
+    let link = screen.link_at(Pointer { x: 5.0, y: 5.0 }).expect("link");
+    assert_eq!(link.target, "https://ok.org/x");
+}
+
 #[test]
 fn hostile_generated_streams() {
     const MIB: usize = 1 << 20;
