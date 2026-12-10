@@ -207,3 +207,18 @@ repository. Read them before you start work. The product requirements
     tooltip, only while Ctrl is held.
 - (2026-12-10) The M5 works list is confirmed (docs/roadmap.md).
 - M5 is accepted (T5 done, 2026-12-10).
+
+## Decisions for M6 (2026-12-10)
+
+- T6, small improvements (targets.md), as the owner asked:
+  - A new project opens its edit dialog at once. Its first shell opens
+    when the dialog closes, in the directory that the dialog saved;
+    Cancel keeps "New Project" in the home directory, Delete removes the
+    new project.
+  - After a copy to the clipboard, a notification at the bottom center
+    of the terminal pane says "N characters copied" for about 2 seconds.
+    It also shows for OSC 52 writes of programs, also from a hidden
+    shell, but not for the PRIMARY selection.
+  - An example config file, `docs/config.example`, lists every key and
+    its default; every key line is a comment.
+- The M6 works list is confirmed (docs/roadmap.md).

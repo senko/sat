@@ -556,6 +556,75 @@ ground rules ("Decisions for M5").
 9. The M1 to M4 works lists still hold, including the throughput and
    hidden-flood limits.
 
+## M6: T6, small improvements (in progress)
+
+### Survey (done, 2026-12-10)
+
+The target is small; this section is the record.
+
+- The "New Project" button adds "New Project" in the home directory and
+  opens its first shell at once (M2). The edit dialog (ADR 0016) already
+  puts the focus on the name, and Enter saves.
+- libadwaita 1.7 (Debian 13) has `AdwToastOverlay`: a short message at
+  the bottom center that goes away by itself, as in Ghostty. Its timeout
+  is in whole seconds.
+- sat writes the CLIPBOARD in three places: Ctrl+Shift+C, "Copy Link",
+  and OSC 52 writes of programs (for example Claude Code, neovim, tmux).
+  The end of a mouse selection writes the PRIMARY selection.
+- docs/config.md describes every key and has a short example. There is no
+  file with every key and its default.
+
+### Plan (ordered)
+
+1. Example config file (`sat-core` tests and docs): `docs/config.example`,
+   with a test that keeps it in step with the code.
+2. Copy notification (`sat`): an `AdwToastOverlay` over the terminal
+   pane, an automation method that reads the shown notification, GUI
+   tests. Features 1 and 2 change separate crates and run in parallel.
+3. New project opens its edit dialog (`sat`): GUI tests through the real
+   button.
+4. Exit test, maintenance pass on the M6 changes (the whole codebase was
+   reviewed at the end of M5, and nothing else changed since).
+
+### Works list (confirmed by the owner, 2026-12-10)
+
+1. New project:
+   - A click on "New Project" adds the project "New Project" (home
+     directory) to the sidebar and opens its edit dialog at once. The name
+     field has the focus and its text is selected, so typing replaces it.
+     Enter saves.
+   - The project's first shell opens when the dialog closes, in the
+     directory that the dialog saved. Save or Enter: the new name and
+     directory. Cancel or Escape: "New Project" in the home directory, as
+     before. Delete (after the usual confirmation) removes the new project,
+     and no shell opens.
+   - The first project at the first start of sat (no saved state) opens
+     no dialog, as before.
+2. Copy notification:
+   - After a copy to the clipboard, a notification at the bottom center
+     of the terminal pane says "N characters copied" ("1 character
+     copied") for about 2 seconds. N counts characters (Unicode code
+     points); a line break counts as one.
+   - It shows for Ctrl+Shift+C, "Copy Link", and a program that writes
+     the clipboard (OSC 52), also from a hidden shell. It does not show
+     for the PRIMARY selection, which every mouse selection sets.
+   - A new copy while a notification shows replaces it; notifications do
+     not queue.
+   - How it looks on GNOME Wayland: **owner check**.
+3. Example config file:
+   - `docs/config.example` lists every key with a short explanation and
+     its default. Every key line is a comment, so a copy of the file as
+     `~/.config/sat/config` changes nothing until you remove the `#` of a
+     line.
+   - The defaults that come from GNOME (font family and size) or from
+     libghostty-vt (the palette) are explained in a comment, not written as
+     values.
+   - A test fails when a key is missing from the file, when a default in
+     the file differs from sat's, or when a key line without its `#` gives
+     a config warning.
+   - docs/config.md links to the file.
+4. The M1 to M5 works lists still hold.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others

@@ -3,6 +3,20 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M6 plan and works list
+
+- The owner asked for three small improvements (T6, targets.md): a new
+  project opens its edit dialog at once; a short notification after a
+  copy says how many characters were copied (as in Ghostty); an example
+  config file with every key and its default.
+- Survey by reading the code (the record is in the roadmap): libadwaita
+  1.7 has `AdwToastOverlay` for the notification; sat writes the
+  CLIPBOARD in three places (Ctrl+Shift+C, "Copy Link", OSC 52).
+- Plan and works list in the roadmap. The owner confirmed the works list
+  on 2026-12-10, without changes (ground rules, "Decisions for M6").
+  Next: features 1 (example config) and 2 (copy notification), in
+  parallel.
+
 ## 2026-12-10: M5 accepted
 
 - The owner did the M5 owner checks on the GNOME Wayland desktop in a
