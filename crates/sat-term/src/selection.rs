@@ -54,24 +54,31 @@ struct Located {
 }
 
 impl Screen {
+    /// The unclamped column and row of `p` (whole numbers, as `f64`, may be
+    /// negative or past the grid) and the cell size in pixels. `None` for a
+    /// position that is not finite. The cell size is 1 x 1 before the first
+    /// resize.
+    pub(crate) fn pointer_cell(&self, p: Pointer) -> Option<(f64, f64, u32, u32)> {
+        if !p.x.is_finite() || !p.y.is_finite() {
+            return None;
+        }
+        let (cw, ch) = self.cell_px().unwrap_or((1, 1));
+        let col = (p.x / f64::from(cw)).floor();
+        let row = (p.y / f64::from(ch)).floor();
+        Some((col, row, cw, ch))
+    }
+
     /// Resolves `p` to a cell (clamped to the grid) and the geometry that
     /// the gesture needs. `None` for a position that is not finite or a grid
     /// that is empty.
     fn locate(&self, p: Pointer) -> Option<Located> {
-        if !p.x.is_finite() || !p.y.is_finite() {
-            return None;
-        }
+        let (col, row, cw, ch) = self.pointer_cell(p)?;
         let (cols, rows) = (self.cols(), self.rows());
         if cols == 0 || rows == 0 {
             return None;
         }
-        let (cw, ch) = self.cell_px().unwrap_or((1, 1));
-        let col = (p.x / f64::from(cw))
-            .floor()
-            .clamp(0.0, f64::from(cols - 1));
-        let row = (p.y / f64::from(ch))
-            .floor()
-            .clamp(0.0, f64::from(rows - 1));
+        let col = col.clamp(0.0, f64::from(cols - 1));
+        let row = row.clamp(0.0, f64::from(rows - 1));
         Some(Located {
             // The values are clamped to the grid: the casts are exact.
             cell: Coordinate {

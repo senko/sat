@@ -3,6 +3,27 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M5 maintenance pass
+
+Two read-only reviewers (sat-term and sat-core; sat), one implementer, a
+review of the diff (no behaviour change found). `just check` passes.
+
+- sat-term: one `Screen::pointer_cell` for the selection (clamps) and the
+  link hit test (rejects positions outside the grid); `owner_cell` for
+  spacer tails in `link.rs`; one `well_formed` check for OSC 8 targets
+  and `check_open`; two pieces of dead code removed.
+- sat: the view keeps Shift and Ctrl in one `Cell<SeenMods>` instead of
+  two flags; a local in `route.rs` renamed.
+- Tests: harness helpers instead of copies (`Sat::wait_pointer_shape`,
+  `Sat::wait_focus`, `Sat::start_cat_modes`, `Xtest::wait_popups`,
+  `corpus_dir`, `cat_and_check`); `MAX_TARGET_BYTES` instead of the
+  literal; a pointer-shape check right after an XTEST motion is a wait
+  now (it could fail under load).
+- Docs: architecture.md (the `sat` row up to M5, the hand pointer,
+  `LinkClick`, `LinkCommand`), testing.md (helper names, the recorder
+  token), comments.
+- The reviewers found no bug and no outdated ADR text.
+
 ## 2026-12-10: M5 exit test, tests
 
 - Coverage map of the M5 works list (one implementer): items 1 to 7 and

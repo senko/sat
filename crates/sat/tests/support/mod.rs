@@ -1367,6 +1367,15 @@ impl Sat {
             .0
     }
 
+    /// Waits until the widget named `widget` has the keyboard focus.
+    pub(crate) fn wait_focus(&self, widget: &str) {
+        self.wait_for(
+            &format!("the focus on {widget}"),
+            Self::focused_widget,
+            |f| f == widget,
+        );
+    }
+
     /// `PointerShape(id)`: the name of the pointer shape over the view of
     /// shell `id` (`default` for the arrow, `text` for the I-beam).
     pub(crate) fn pointer_shape(&self, id: u64) -> String {
@@ -2108,6 +2117,14 @@ impl Sat {
     pub(crate) fn start_at_prompt_with_env(name: &str, extra_env: &[(&str, &str)]) -> Self {
         // `start_with_env` waits for the prompt.
         Self::start_with_env(name, extra_env)
+    }
+
+    /// Starts sat with `cat -vT` in shell 1 after the program turned on the
+    /// DEC private modes `modes` (for example `1000;1006`).
+    pub(crate) fn start_cat_modes(name: &str, modes: &str) -> Self {
+        let sat = Self::start_at_prompt(name);
+        sat.exec_cat(&format!("printf '\\033[?{modes}h'; "));
+        sat
     }
 
     /// Clears the screen and shows `content` on it (`FeedOutput`).

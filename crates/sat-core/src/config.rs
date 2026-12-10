@@ -102,8 +102,8 @@ pub struct LinkCommand {
 
 impl LinkCommand {
     /// Splits and checks `value`. `None` for an unclosed quote, a trailing
-    /// backslash, no words, an empty program, `%s` in the first word, or more than
-    /// [`MAX_LINK_PLACEHOLDERS`] `%s` in total.
+    /// backslash, no words, an empty program, `%s` in the first word, or
+    /// more than [`MAX_LINK_PLACEHOLDERS`] `%s` in total.
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let words = split_words(value)?;

@@ -20,14 +20,6 @@ use support::{
     xtest::{self, Xtest, keysym},
 };
 
-/// Starts sat with `cat -vT` in shell 1 after the program turned on the
-/// DEC private modes `modes` (for example `1000;1006`).
-fn start(name: &str, modes: &str) -> Sat {
-    let sat = Sat::start_at_prompt(name);
-    sat.exec_cat(&format!("printf '\\033[?{modes}h'; "));
-    sat
-}
-
 /// Clears the screen of shell 1 (the program's output starts at the top
 /// left again).
 fn clear(sat: &Sat) {
@@ -93,7 +85,7 @@ fn parse_sgr(text: &str) -> Vec<(u32, u32, u32, char)> {
 
 #[test]
 fn buttons_are_reported_and_back_and_forward_are_not() {
-    let sat = start("m-buttons", "1000;1006");
+    let sat = Sat::start_cat_modes("m-buttons", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     x.move_to(cells.center(4, 2));
@@ -118,7 +110,7 @@ fn buttons_are_reported_and_back_and_forward_are_not() {
 
 #[test]
 fn the_x10_format_is_used_without_1006() {
-    let sat = start("m-x10", "1000");
+    let sat = Sat::start_cat_modes("m-x10", "1000");
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     // ESC [ M, then 32 + button (3: release), 32 + column, 32 + row.
@@ -128,7 +120,7 @@ fn the_x10_format_is_used_without_1006() {
 
 #[test]
 fn a_drag_is_reported_in_1002_with_each_new_cell() {
-    let sat = start("m-drag", "1002;1006");
+    let sat = Sat::start_cat_modes("m-drag", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     for (button, code) in [(xtest::LEFT, 0), (xtest::RIGHT, 2)] {
@@ -159,7 +151,7 @@ fn a_drag_is_reported_in_1002_with_each_new_cell() {
 
 #[test]
 fn motion_without_a_button_is_reported_in_1003() {
-    let sat = start("m-hover", "1003;1006");
+    let sat = Sat::start_cat_modes("m-hover", "1003;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let got = reports(&sat, || {
@@ -173,7 +165,7 @@ fn motion_without_a_button_is_reported_in_1003() {
 
 #[test]
 fn the_wheel_sends_one_step_per_notch_in_four_directions() {
-    let sat = start("m-wheel", "1000;1006");
+    let sat = Sat::start_cat_modes("m-wheel", "1000;1006");
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     let got = reports(&sat, || {
@@ -195,7 +187,7 @@ fn the_wheel_sends_one_step_per_notch_in_four_directions() {
 
 #[test]
 fn modifiers_are_reported() {
-    let sat = start("m-mods", "1000;1006");
+    let sat = Sat::start_cat_modes("m-mods", "1000;1006");
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     let got = reports(&sat, || {
@@ -219,7 +211,7 @@ fn modifiers_are_reported() {
 
 #[test]
 fn a_release_outside_the_view_or_the_window_is_reported() {
-    let sat = start("m-outside", "1000;1006");
+    let sat = Sat::start_cat_modes("m-outside", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let (cols, rows) = sat.grid_size(SHELL);
@@ -282,7 +274,7 @@ fn drag_back_over(x: &Xtest<'_>, cells: &Cells, row: u32, len: u32) {
 
 #[test]
 fn shift_keeps_the_selection_while_a_program_has_the_mouse() {
-    let sat = start("m-shift", "1002;1006");
+    let sat = Sat::start_cat_modes("m-shift", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let shift = [keysym::SHIFT_L];
@@ -335,7 +327,7 @@ fn shift_keeps_the_selection_while_a_program_has_the_mouse() {
 
 #[test]
 fn a_reported_middle_click_does_not_paste() {
-    let sat = start("m-middle", "1000;1006");
+    let sat = Sat::start_cat_modes("m-middle", "1000;1006");
     let x = Xtest::connect(&sat);
     sat.set_clipboard_text("primary", "pasted");
     x.move_to(sat.cells(SHELL).center(4, 2));
@@ -358,7 +350,7 @@ fn fill_scrollback(sat: &Sat) {
 
 #[test]
 fn the_wheel_goes_to_the_program_not_to_the_scrollback_or_arrow_keys() {
-    let sat = start("m-no-scroll", "1000;1006");
+    let sat = Sat::start_cat_modes("m-no-scroll", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     fill_scrollback(&sat);
@@ -379,7 +371,7 @@ fn the_wheel_goes_to_the_program_not_to_the_scrollback_or_arrow_keys() {
 
 #[test]
 fn a_reported_press_or_wheel_step_clears_the_selection() {
-    let sat = start("m-clear", "1000;1006");
+    let sat = Sat::start_cat_modes("m-clear", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let select = || {
@@ -402,7 +394,7 @@ fn a_reported_press_or_wheel_step_clears_the_selection() {
 
 #[test]
 fn a_scrolled_back_view_keeps_the_mouse() {
-    let sat = start("m-scrolled", "1000;1006");
+    let sat = Sat::start_cat_modes("m-scrolled", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     fill_scrollback(&sat);
@@ -432,7 +424,7 @@ fn a_scrolled_back_view_keeps_the_mouse() {
 #[test]
 fn without_tracking_the_mouse_is_sats() {
     // A program that turned tracking on and off again.
-    let sat = start("m-off", "1000;1006");
+    let sat = Sat::start_cat_modes("m-off", "1000;1006");
     sat.feed_output(SHELL, b"\x1b[?1000l");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
@@ -462,7 +454,7 @@ fn without_tracking_the_mouse_is_sats() {
 
 #[test]
 fn the_automation_methods_follow_the_same_routing() {
-    let sat = start("m-auto", "1002;1006");
+    let sat = Sat::start_cat_modes("m-auto", "1002;1006");
     let got = reports(&sat, || sat.mouse_click(SHELL, 4, 2, 3, 2));
     assert_eq!(
         got,
@@ -559,7 +551,7 @@ fn a_flood_of_mode_changes_breaks_nothing() {
 
 #[test]
 fn two_buttons_held_at_once_each_get_one_release() {
-    let sat = start("m-two", "1002;1006");
+    let sat = Sat::start_cat_modes("m-two", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let got = reports(&sat, || {
@@ -590,7 +582,7 @@ fn two_buttons_held_at_once_each_get_one_release() {
 
 #[test]
 fn tracking_off_between_press_and_release_leaves_nothing_stuck() {
-    let sat = start("m-off-between", "1002;1006");
+    let sat = Sat::start_cat_modes("m-off-between", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     x.move_to(cells.center(4, 2));
@@ -612,7 +604,7 @@ fn tracking_off_between_press_and_release_leaves_nothing_stuck() {
 
 #[test]
 fn a_reported_press_after_a_shift_selection_clears_it() {
-    let sat = start("m-shift-then-press", "1000;1006");
+    let sat = Sat::start_cat_modes("m-shift-then-press", "1000;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.show(HELLO);
@@ -626,7 +618,7 @@ fn a_reported_press_after_a_shift_selection_clears_it() {
 
 #[test]
 fn a_focus_click_from_the_sidebar_only_focuses() {
-    let sat = start("m-focus-sidebar", "1002;1006");
+    let sat = Sat::start_cat_modes("m-focus-sidebar", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.set_clipboard_text("primary", "pasted");
@@ -654,7 +646,7 @@ fn a_focus_click_from_the_sidebar_only_focuses() {
 
 #[test]
 fn a_focus_click_from_another_window_only_focuses() {
-    let sat = start("m-focus-window", "1002;1006");
+    let sat = Sat::start_cat_modes("m-focus-window", "1002;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     sat.set_clipboard_text("primary", "pasted");
@@ -695,7 +687,7 @@ fn a_focus_click_from_another_window_only_focuses() {
 
 #[test]
 fn a_focus_click_without_a_program_that_has_the_mouse_selects() {
-    let sat = start("m-focus-select", "1002;1006");
+    let sat = Sat::start_cat_modes("m-focus-select", "1002;1006");
     sat.feed_output(SHELL, b"\x1b[?1002l");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
@@ -712,16 +704,7 @@ const IBEAM: &str = "text";
 
 /// Waits until the pointer shape over the view of shell 1 is `want`.
 fn expect_shape(sat: &Sat, want: &str) {
-    expect_shape_in(sat, SHELL, want);
-}
-
-/// Waits until the pointer shape over the view of shell `id` is `want`.
-fn expect_shape_in(sat: &Sat, id: u64, want: &str) {
-    sat.wait_for(
-        "the pointer shape",
-        |sat| sat.pointer_shape(id),
-        |shape| shape == want,
-    );
+    sat.wait_pointer_shape(SHELL, want);
 }
 
 #[test]
@@ -746,7 +729,7 @@ fn the_pointer_is_an_arrow_while_the_program_has_the_mouse() {
     // A motion with Shift held.
     x.with_keys(&[keysym::SHIFT_L], || {
         x.move_to(cells.center(6, 2));
-        assert_eq!(sat.pointer_shape(SHELL), IBEAM);
+        sat.wait_pointer_shape(SHELL, IBEAM);
     });
     expect_shape(&sat, ARROW);
     // Scrolled back, the mouse is sat's; at the bottom, the program's.
@@ -839,7 +822,7 @@ fn touchpad_amounts_add_up_to_whole_steps() {
     // The automation method `Scroll` takes fractions of a step, as a
     // high-resolution wheel gives them, through the code of the scroll
     // controller (`ScrollAmount::Steps`).
-    let sat = start("m-fraction", "1000;1006");
+    let sat = Sat::start_cat_modes("m-fraction", "1000;1006");
     let x = Xtest::connect(&sat);
     x.move_to(sat.cells(SHELL).center(4, 2));
     // Two half steps: exactly one report.
@@ -876,7 +859,7 @@ fn touchpad_amounts_add_up_to_whole_steps() {
 
 #[test]
 fn the_pixel_formats_report_what_the_widget_supplies() {
-    let sat = start("m-pixels", "1000;1016");
+    let sat = Sat::start_cat_modes("m-pixels", "1000;1016");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let (cell_w, cell_h, _, _) = sat.view_geometry(SHELL);
@@ -1001,7 +984,7 @@ fn a_flood_in_one_shell_leaves_the_mouse_of_another_alone() {
          printf \"ready-%s\" $((40+2)); exec cat -vT'\n",
     );
     sat.expect_text(2, "ready-42", WAIT);
-    expect_shape_in(&sat, 2, ARROW);
+    sat.wait_pointer_shape(2, ARROW);
     // Shell 1 prints the hostile mode stream until `stop` exists.
     let file = fixtures().join("hostile/pty/mouse-modes.bin");
     let file = file.to_str().expect("a UTF-8 path");
@@ -1017,14 +1000,14 @@ fn a_flood_in_one_shell_leaves_the_mouse_of_another_alone() {
     let cells = sat.cells(2);
     x.move_to(cells.center(4, 2));
     for _ in 0..3 {
-        expect_shape_in(&sat, 2, ARROW);
+        sat.wait_pointer_shape(2, ARROW);
         let got = reports_in(&sat, 2, || x.click_button(xtest::LEFT));
         assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
     }
     std::fs::write(sat.home().join("stop"), b"").expect("write the stop file");
     sat.expect_text(SHELL, "flood-42", WAIT);
     // After it: the same.
-    expect_shape_in(&sat, 2, ARROW);
+    sat.wait_pointer_shape(2, ARROW);
     x.move_to(cells.center(6, 3));
     let got = reports_in(&sat, 2, || x.click_button(xtest::RIGHT));
     assert_eq!(got, [sgr(2, 7, 4, 'M'), sgr(2, 7, 4, 'm')].concat());

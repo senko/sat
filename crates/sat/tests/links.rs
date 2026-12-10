@@ -269,14 +269,6 @@ fn the_focus_click_on_a_link_opens_nothing() {
     open_sentinel(&sat, &x, &[keysym::CONTROL_L]);
 }
 
-/// Starts sat with `cat -vT` after a `printf` that turns on the DEC
-/// private modes `modes` (as `mouse.rs`).
-fn start_cat(name: &str, modes: &str) -> Sat {
-    let sat = Sat::start_at_prompt(name);
-    sat.exec_cat(&format!("printf '\\033[?{modes}h'; "));
-    sat
-}
-
 /// Types `marker` and waits until `cat` printed it: everything sent
 /// before it has been printed.
 fn sync(sat: &Sat, marker: &str) {
@@ -299,7 +291,7 @@ fn reports(sat: &Sat, act: impl FnOnce()) -> String {
 
 #[test]
 fn a_program_with_the_mouse_gets_ctrl_click() {
-    let sat = start_cat("l-program", "1000;1006");
+    let sat = Sat::start_cat_modes("l-program", "1000;1006");
     let x = Xtest::connect(&sat);
     let on_link = cell(&sat.cells(SHELL), 10, 5);
     x.move_to(on_link);
@@ -319,7 +311,7 @@ fn a_program_with_the_mouse_gets_ctrl_click() {
 fn shift_ctrl_click_opens_the_link_and_the_program_gets_nothing() {
     // Mode 1003 reports every motion to a new cell, with or without a
     // button.
-    let sat = start_cat("l-shift", "1003;1006");
+    let sat = Sat::start_cat_modes("l-shift", "1003;1006");
     let x = Xtest::connect(&sat);
     let cells = sat.cells(SHELL);
     let on_link = cell(&cells, 10, 5);
@@ -520,16 +512,6 @@ fn right_click_with(x: &Xtest<'_>, modifiers: &[u32], point: (f64, f64)) {
     x.with_keys(modifiers, || x.click_button(xtest::RIGHT));
 }
 
-/// Waits until `count` popup windows (a tooltip, a menu) are shown, and
-/// returns them.
-fn wait_popups(sat: &Sat, x: &Xtest<'_>, count: usize) -> Vec<Popup> {
-    sat.wait_for(
-        &format!("{count} popups"),
-        |_| x.popups(),
-        |p| p.len() == count,
-    )
-}
-
 /// Waits until the CLIPBOARD has `want`.
 fn wait_clipboard(sat: &Sat, want: &str) {
     sat.wait_for(
@@ -541,9 +523,7 @@ fn wait_clipboard(sat: &Sat, want: &str) {
 
 /// Waits until the terminal view has the keyboard focus again.
 fn wait_view_focus(sat: &Sat) {
-    sat.wait_for("the focus on the terminal", Sat::focused_widget, |f| {
-        f == "view-1"
-    });
+    sat.wait_focus("view-1");
 }
 
 #[test]
@@ -562,11 +542,11 @@ fn ctrl_over_a_resting_pointer_shows_the_link_and_its_release_hides_it() {
     assert_eq!(sat.wait_link_hover(SHELL, URL), url_hover(5));
     sat.wait_pointer_shape(SHELL, "pointer");
     // GTK shows the tooltip after its delay.
-    wait_popups(&sat, &x, 1);
+    x.wait_popups(1);
     x.key_up(keysym::CONTROL_L);
     assert_eq!(sat.wait_link_hover(SHELL, ""), no_hover());
     sat.wait_pointer_shape(SHELL, "text");
-    wait_popups(&sat, &x, 0);
+    x.wait_popups(0);
     // Shift as well: the link still shows (no program has the mouse).
     x.move_to(cell(&cells, 2, 7));
     x.with_keys(&[keysym::SHIFT_L, keysym::CONTROL_L], || {
@@ -595,7 +575,7 @@ fn the_tooltip_of_a_long_target_wraps_and_stays_on_the_screen() {
         let hover = sat.wait_link_hover(SHELL, &long);
         assert_eq!(hover.tooltip.chars().count(), 501);
         assert!(hover.tooltip.ends_with("aa…"), "{}", hover.tooltip);
-        let popups = wait_popups(&sat, &x, 1);
+        let popups = x.wait_popups(1);
         let &[
             Popup {
                 screen: (px, py, w, h),
@@ -614,7 +594,7 @@ fn the_tooltip_of_a_long_target_wraps_and_stays_on_the_screen() {
         // Wrapped: several lines, narrower than the screen.
         assert!(w < 1000 && h > 60, "{popups:?}");
     });
-    wait_popups(&sat, &x, 0);
+    x.wait_popups(0);
 }
 
 #[test]
@@ -648,7 +628,7 @@ fn the_shown_link_follows_the_pointer() {
 
 #[test]
 fn with_a_program_that_has_the_mouse_links_show_with_ctrl_and_shift() {
-    let sat = start_cat("l-hover-program", "1000;1006");
+    let sat = Sat::start_cat_modes("l-hover-program", "1000;1006");
     let x = Xtest::connect(&sat);
     x.move_to(cell(&sat.cells(SHELL), 10, 5));
     let got = reports(&sat, || {
@@ -842,7 +822,7 @@ fn right_click_elsewhere_shows_no_menu() {
 
 #[test]
 fn a_program_with_the_mouse_gets_right_click_and_shift_right_click_opens_the_menu() {
-    let sat = start_cat("l-menu-program", "1000;1006");
+    let sat = Sat::start_cat_modes("l-menu-program", "1000;1006");
     let x = Xtest::connect(&sat);
     x.move_to(cell(&sat.cells(SHELL), 10, 5));
     let got = reports(&sat, || x.click_button(xtest::RIGHT));
@@ -896,7 +876,7 @@ fn the_tooltip_does_not_take_the_pointer_from_the_view() {
     let x = Xtest::connect(&sat);
     x.move_to(cell(&sat.cells(SHELL), 10, 5));
     x.with_keys(&[keysym::CONTROL_L], || {
-        let popups = wait_popups(&sat, &x, 1);
+        let popups = x.wait_popups(1);
         let &[
             Popup {
                 screen: (px, py, w, _),
@@ -943,7 +923,10 @@ fn a_second_button_during_a_link_click_cancels_it() {
 /// tooltip of at most 501 characters.
 fn check_shown_link(sat: &Sat, hover: &LinkHover) {
     let (cols, rows) = sat.grid_size(SHELL);
-    assert!(hover.target.len() <= 2083, "{hover:?}");
+    assert!(
+        hover.target.len() <= sat_term::link::MAX_TARGET_BYTES,
+        "{hover:?}"
+    );
     assert!(!hover.target.chars().any(char::is_control), "{hover:?}");
     assert!(hover.tooltip.chars().count() <= 501, "{hover:?}");
     for &(row, first, last) in &hover.spans {
@@ -978,7 +961,10 @@ fn hostile_links_under_the_pointer_break_nothing() {
         right_click_with(&x, &[], cells.center(4 + i * 7, 2 + i));
         let menu = sat.link_menu(SHELL);
         if menu.open {
-            assert!(menu.target.len() <= 2083 && !menu.target.chars().any(char::is_control));
+            assert!(
+                menu.target.len() <= sat_term::link::MAX_TARGET_BYTES
+                    && !menu.target.chars().any(char::is_control)
+            );
             x.key(&[], keysym::ESCAPE);
             sat.wait_link_menu(SHELL, false);
         }

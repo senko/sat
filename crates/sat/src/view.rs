@@ -77,6 +77,17 @@ use sat_term::{Action, Key, KeyEvent, Mods, MouseAction, ScrollPosition};
 
 pub(crate) use route::ScrollAmount;
 
+/// The Shift and Ctrl state that a view has seen (no other modifier); a
+/// newtype because [`Mods`] has no `Default`, which the view's state needs.
+#[derive(Clone, Copy)]
+struct SeenMods(Mods);
+
+impl Default for SeenMods {
+    fn default() -> Self {
+        Self(Mods::empty())
+    }
+}
+
 /// Rows that one notch of a mouse wheel scrolls (the same count as the
 /// arrow keys that it sends in the alternate screen).
 const ROWS_PER_WHEEL_STEP: f64 = 3.0;
@@ -185,12 +196,11 @@ mod imp {
         pub(super) focus_click: Cell<super::route::FocusClick>,
         /// The handler of the window's `is-active` changes, while realized.
         pub(super) window_active: RefCell<Option<glib::SignalHandlerId>>,
-        /// Shift is held, as the last pointer or key event of the view
-        /// said (for the pointer shape and links).
-        pub(super) shift: Cell<bool>,
-        /// Ctrl is held, as the last pointer or key event of the view said
-        /// (for links); false after the view lost the keyboard focus.
-        pub(super) ctrl: Cell<bool>,
+        /// Shift and Ctrl (no other modifier) as the last pointer or key
+        /// event of the view said: Shift for the pointer shape, both for
+        /// links. Empty after the view lost the keyboard focus (Ctrl) and
+        /// until the first event.
+        pub(super) mods: Cell<super::SeenMods>,
         /// The pointer is over the view (between the enter and the leave
         /// of the pointer).
         pub(super) inside: Cell<bool>,
@@ -690,7 +700,7 @@ impl TerminalView {
             }
             // The release of Ctrl goes elsewhere now; the next pointer
             // event says whether it is still held.
-            imp.ctrl.set(false);
+            imp.mods.set(SeenMods(imp.mods.get().0 - Mods::CTRL));
             self.refresh_hover(false);
         }
         if let Some(terminal) = self.terminal()

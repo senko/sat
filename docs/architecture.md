@@ -28,7 +28,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`). |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -142,7 +142,9 @@ without a display (ground rules, requirement 14).
 No GTK, no environment reads except the path helpers. ADR 0012 (config),
 [ADR 0013](adr/0013-projects-model-and-saved-state.md) (model, state).
 
-- `config`: the config file parser, `Config`, diagnostics.
+- `config`: the config file parser, `Config`, diagnostics, and
+  `LinkCommand`, the parsed `link-command` value (program and arguments,
+  `%s` for the target; ADR 0012 addendum).
 - `model`: `Model` holds the projects in order, each with a stable `u64`
   ID (saved), a name, a start directory (`String`) and its shells in order
   (runtime `u64` IDs, not saved). A shell belongs to one project. Moves are
@@ -267,13 +269,17 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   click) gets a button; `Held`, which keeps that decision per button until
   the release; `FocusClick`, which tells the focus click (the view has no
   keyboard focus, the window is not active, or a window activation came
-  just before the press); and `pointer_shape` (arrow or I-beam).
+  just before the press); `pointer_shape` (arrow, I-beam, or the hand over
+  a shown link; Shift changes the arrow to the I-beam, and Ctrl shows a
+  link); `LinkClick`, which pairs the press and the release of a Ctrl+click
+  on a link; and `link_mods_held`, which tells whether the modifiers that
+  show links are held.
   `view/pointer.rs`: an `EventControllerLegacy` in the capture phase sees
   the raw button, motion and key events first; it sends reports with
   `Terminal::send_mouse`, stops the press and release of a reported button
   and of the focus click, so that sat's gestures (left-button selection
   with `GestureDrag`, middle-button paste of PRIMARY with `GestureClick`)
-  only see sat's buttons, and updates the pointer shape with Shift.
+  only see sat's buttons, and updates the pointer shape with Shift and Ctrl.
   `Terminal::program_has_mouse` (tracking on, view at the bottom, cell size
   known) is the input of these decisions; the terminal calls the view's
   `set_mouse_changed` callback when it changes, and switches mouse

@@ -168,7 +168,8 @@ holds malformed inputs; each feature that reads such input adds cases.
 `crates/sat/tests/support/mod.rs`. Helpers that several test binaries
 use (`WAIT`, `SHELL`, `CLEAR`, `remote`, `layout`, `wait_gone`,
 `expect_cwd`, `Sat::start_at_prompt`, `Sat::start_with_shells`,
-`Sat::show`, `Sat::start_cat`, `Sat::run_marked`, `Sat::wait_for`,
+`Sat::show`, `Sat::start_cat`, `Sat::start_cat_modes`, `Sat::run_marked`,
+`Sat::wait_for`, `Sat::wait_focus`,
 `Sat::wait_frames`, `Sat::widget_bounds`, `settle`, `expect_tput`,
 `golden::pixel`, the opener records `Sat::opened` and `Sat::wait_log`,
 and real input with `xtest::Xtest`) live in the support
@@ -232,9 +233,9 @@ byte, into a new file in `opened/` (a temporary file, then a rename):
   (`HANDLED_SCHEMES`), the default in `XDG_CONFIG_HOME/mimeapps.list`.
   Other schemes (`http` too) have no handler in the tests;
 - the `link-command` program (label `command`): a config text for the
-  `start_with_config` family names it with the token `RECORDER`, which the
-  harness replaces with the script's absolute path (for example
-  `link-command = @recorder@ --new %s`).
+  `start_with_config` family names it with the token `@recorder@`
+  (`support::RECORDER`), which the harness replaces with the script's
+  absolute path (for example `link-command = @recorder@ --new %s`).
 
 `Sat::opened` reads the records in order, `Sat::wait_opened(count)` and
 `Sat::wait_opened_with(target)` wait for them, and `Sat::wait_log` waits
@@ -467,8 +468,9 @@ and press (`activate_with_press`; a press on the inactive window, then
 `focus_window`), is not reported, does not select and does not paste, and
 the next click is reported; without tracking the focus click selects as
 before. The pointer shape (`Sat::pointer_shape`, automation method
-`PointerShape`) is an arrow with tracking on, an I-beam with it off,
-while Shift is down (key and motion), while scrolled back, and after a
+`PointerShape`; `Sat::wait_pointer_shape` waits for a shape after real
+input) is an arrow with tracking on, an I-beam with it off, while Shift
+is down (key and motion), while scrolled back, and after a
 reset; bad arguments of `PointerShape`. The switch-off: a foreground
 program (`sh -c "printf ...; read line"`: it waits, so that sat sees it
 run) turns tracking on and ends; at the prompt the pointer is an I-beam
@@ -526,8 +528,8 @@ and a local `file:` link through the command.
 Feature 3b (works items 4, 5 and 6; ADR 0019, addendum "GUI (M5 feature
 3b)") uses the automation methods `LinkHover` and `LinkMenu`
 (`Sat::link_hover`, `Sat::wait_link_hover`, `Sat::link_menu`,
-`Sat::wait_link_menu`) and `Xtest::popups` (GTK's popup windows with
-their input shape). Cases: Ctrl pressed with the pointer resting on a
+`Sat::wait_link_menu`) and `Xtest::popups` and `Xtest::wait_popups`
+(GTK's popup windows with their input shape). Cases: Ctrl pressed with the pointer resting on a
 link (no motion) gives the spans, the hand pointer and a tooltip on the
 screen (an escaped U+200B in its text), the release clears them; Shift
 too; motion off the link, to another link, out of the view and back; a
@@ -711,10 +713,11 @@ In a second case Ctrl+C during a flood must bring the shell's next output
 into the terminal within 0.5 s. A third case (M2 works item 14) opens a
 second shell, hides it, and `cat`s the corpus in it while the visible
 shell prints a line every 10 ms: the visible view must have no gap
-between draws over 150 ms, and the hidden view must not draw. Works item 12 makes the Ctrl+C limit an
-owner check on the desktop; this case is an extra check under Xvfb. The
-test prints its numbers. Two cases for M5 works item 7 use the limits of
-the first: `cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth`
+between draws over 150 ms, and the hidden view must not draw. Works item
+12 makes the Ctrl+C limit an owner check on the desktop; the second case
+is an extra check under Xvfb. The test prints its numbers. Two cases for
+M5 works item 7 use the limits of the first:
+`cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth`
 holds Ctrl (XTEST) with the pointer resting on the grid, so that the hover
 hit test runs for the changing screen (it first shows a link under the
 pointer to prove that the hover is active), and

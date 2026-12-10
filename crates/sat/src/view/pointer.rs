@@ -10,14 +10,14 @@
 //!
 //! - The program, when it turned a tracking mode on, Shift is not held, the
 //!   view shows the bottom, the cell size is known, and the press is not
-//!   the focus click. The press, the
-//!   motion while the button is down, and the release become reports
-//!   (`Terminal::send_mouse`); the press clears sat's selection. A legacy
-//!   event controller in the capture phase sees the raw button and motion
-//!   events before the gestures below, and stops the press and the release
-//!   of a reported button, so that the gestures never see them (no
-//!   selection, no paste). GTK's implicit grab sends the motion and the
-//!   release to the view also when the pointer is outside it.
+//!   the focus click. The press, the motion while the button is down, and
+//!   the release become reports (`Terminal::send_mouse`); the press clears
+//!   sat's selection. A legacy event controller in the capture phase sees
+//!   the raw button and motion events before the gestures below, and
+//!   stops the press and the release of a reported button, so that the
+//!   gestures never see them (no selection, no paste). GTK's implicit
+//!   grab sends the motion and the release to the view also when the
+//!   pointer is outside it.
 //! - Nobody, for the focus click ([`route::FocusClick`]) while the program
 //!   has the mouse and Shift is not held: a press on the view while it does
 //!   not have the keyboard focus, or the press that activated the window.
@@ -26,11 +26,11 @@
 //! - sat's link opener, for a left press with Ctrl on a link where sat gets
 //!   the button (no program has the mouse, or Shift is held) and that is
 //!   not the focus click (ADR 0019, addendum "GUI (M5 feature 3a)"), with
-//!   a hit test ([`TerminalView::link_at`]). The
-//!   controller stops the press and the release, so the selection does
-//!   not change and the program gets no report. The release opens the
-//!   link ([`crate::opener`]) when the pointer did not move beyond GTK's
-//!   drag threshold and the link under the release position has the same
+//!   a hit test ([`TerminalView::link_at`]). The controller stops the
+//!   press and the release, so the selection does not change and the
+//!   program gets no report. The release opens the link
+//!   ([`crate::opener`]) when the pointer did not move beyond GTK's drag
+//!   threshold and the link under the release position has the same
 //!   target ([`route::LinkClick`]). A press of another button before the
 //!   release cancels the link click.
 //! - sat's link menu, for a right press on a link where sat gets the button
@@ -222,28 +222,27 @@ impl TerminalView {
         // The state of a key event is the state before the key.
         let pressed = event.event_type() == gdk::EventType::KeyPress;
         let state = event.modifier_state();
-        let held = |keys: [gdk::Key; 2], mask: gdk::ModifierType| {
-            if keys.contains(&key.keyval()) {
+        let mut mods = Mods::empty();
+        for (keys, mask, flag) in [
+            (
+                [gdk::Key::Shift_L, gdk::Key::Shift_R],
+                gdk::ModifierType::SHIFT_MASK,
+                Mods::SHIFT,
+            ),
+            (
+                [gdk::Key::Control_L, gdk::Key::Control_R],
+                gdk::ModifierType::CONTROL_MASK,
+                Mods::CTRL,
+            ),
+        ] {
+            // The key itself is held when it was pressed.
+            let held = if keys.contains(&key.keyval()) {
                 pressed
             } else {
                 state.contains(mask)
-            }
-        };
-        let mut mods = Mods::empty();
-        mods.set(
-            Mods::SHIFT,
-            held(
-                [gdk::Key::Shift_L, gdk::Key::Shift_R],
-                gdk::ModifierType::SHIFT_MASK,
-            ),
-        );
-        mods.set(
-            Mods::CTRL,
-            held(
-                [gdk::Key::Control_L, gdk::Key::Control_R],
-                gdk::ModifierType::CONTROL_MASK,
-            ),
-        );
+            };
+            mods.set(flag, held);
+        }
         self.set_mods(mods);
     }
 
@@ -254,7 +253,8 @@ impl TerminalView {
         let imp = self.imp();
         let has_mouse = self.terminal().is_some_and(Terminal::program_has_mouse);
         let on_link = imp.hover.borrow().is_some();
-        let shape = route::pointer_shape(has_mouse, imp.shift.get(), on_link);
+        let shape =
+            route::pointer_shape(has_mouse, imp.mods.get().0.contains(Mods::SHIFT), on_link);
         if imp.shape.replace(shape) != shape {
             self.set_cursor_from_name(Some(shape));
         }

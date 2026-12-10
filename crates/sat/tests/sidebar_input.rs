@@ -37,10 +37,7 @@ fn arrow_keys_and_return_in_the_list_show_a_shell() {
     let x = Xtest::connect(&sat);
     // A click on a project row puts the keyboard focus on it (it cannot be
     // selected or activated: the shown shell stays).
-    x.click(sat.widget_bounds("project-1").at(0.33, 0.5));
-    sat.wait_for("the focus on project 1", Sat::focused_widget, |f| {
-        f == "project-1"
-    });
+    x.focus_sidebar();
     assert_eq!(sat.visible_shell(), (1, false));
     // Down selects the next row: its shell is shown, the focus stays in
     // the list.
@@ -63,18 +60,12 @@ fn tab_reaches_the_new_shell_button_and_space_presses_it() {
     let sat = start_with_shells("tab-plus");
     let x = Xtest::connect(&sat);
     x.click(sat.widget_bounds("project-2").at(0.33, 0.5));
-    sat.wait_for("the focus on project 2", Sat::focused_widget, |f| {
-        f == "project-2"
-    });
+    sat.wait_focus("project-2");
     // The edit button comes first (ADR 0016), then the "+" button.
     x.key(&[], keysym::TAB);
-    sat.wait_for("the focus on the edit button", Sat::focused_widget, |f| {
-        f == "edit-project-2"
-    });
+    sat.wait_focus("edit-project-2");
     x.key(&[], keysym::TAB);
-    sat.wait_for("the focus on the + button", Sat::focused_widget, |f| {
-        f == "new-shell-2"
-    });
+    sat.wait_focus("new-shell-2");
     x.key(&[], keysym::SPACE);
     sat.wait_for("a new shell in project 2", Sat::shells, |s| s.len() == 5);
     let projects = sat.projects();
@@ -88,10 +79,7 @@ fn a_window_key_works_with_the_focus_in_the_sidebar() {
     let x = Xtest::connect(&sat);
     // The focus on a project row: no terminal view gets the key, only the
     // window's key controller.
-    x.click(sat.widget_bounds("project-1").at(0.33, 0.5));
-    sat.wait_for("the focus on project 1", Sat::focused_widget, |f| {
-        f == "project-1"
-    });
+    x.focus_sidebar();
     x.key(&[keysym::CONTROL_L], keysym::PAGE_DOWN);
     sat.wait_for("the next shell", Sat::visible_shell, |v| v.0 == 2);
     x.key(&[keysym::CONTROL_L], keysym::PAGE_DOWN);

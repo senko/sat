@@ -212,10 +212,7 @@ impl<'a> Xtest<'a> {
     /// focus from the terminal view, and waits until it has the focus.
     pub(crate) fn focus_sidebar(&self) {
         self.click(self.sat.widget_bounds("project-1").at(0.33, 0.5));
-        self.sat
-            .wait_for("the focus on project 1", Sat::focused_widget, |f| {
-                f == "project-1"
-            });
+        self.sat.wait_focus("project-1");
     }
 
     /// Moves the pointer to `(x, y)` in window surface coordinates.
@@ -321,6 +318,16 @@ impl<'a> Xtest<'a> {
     /// [`Xtest::move_to`].
     pub(crate) fn origin(&self) -> (i32, i32) {
         self.origin
+    }
+
+    /// Waits until `count` popup windows (a tooltip, a menu) are shown, and
+    /// returns them.
+    pub(crate) fn wait_popups(&self, count: usize) -> Vec<Popup> {
+        self.sat.wait_for(
+            &format!("{count} popups"),
+            |_| self.popups(),
+            |p| p.len() == count,
+        )
     }
 
     /// The mapped override-redirect windows on the display: GTK's popups

@@ -80,12 +80,12 @@ pub(super) fn pointer_target(
     if target != PointerTarget::Selection || context.focus_click {
         return target;
     }
-    let on_a_link = match context.button {
+    let link_target = match context.button {
         MouseButton::Left if context.mods.contains(Mods::CTRL) => PointerTarget::Link,
         MouseButton::Right if !context.other_button_down => PointerTarget::LinkMenu,
         _ => return target,
     };
-    if on_link() { on_a_link } else { target }
+    if on_link() { link_target } else { target }
 }
 
 /// True when the modifiers `mods` show links (M5 works item 5): Ctrl, and

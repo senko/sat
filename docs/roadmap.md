@@ -503,7 +503,9 @@ ground rules ("Decisions for M5").
    underline, hand pointer and tooltip while Ctrl is held, the
    right-click menu with "Open Link" and "Copy Link". GUI tests for each
    works item.
-4. Exit test, maintenance pass.
+4. Exit test (tests done; the quiet-machine measurements are open),
+   maintenance pass (done). Results in the devlog (2026-12-10, "M5 exit
+   test, tests" and "M5 maintenance pass").
 
 ### Works list (confirmed by the owner, 2026-12-10)
 

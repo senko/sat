@@ -260,7 +260,7 @@ fn check_links(screen: &Screen, what: &str) -> usize {
             found += 1;
             let t = &link.target;
             assert!(
-                !t.is_empty() && t.len() <= 2083,
+                !t.is_empty() && t.len() <= sat_term::link::MAX_TARGET_BYTES,
                 "{what}: {} bytes",
                 t.len()
             );
@@ -323,8 +323,9 @@ fn osc8_garbage_leaves_the_good_links() {
     let mut screen = Screen::new(80, 24).expect("screen");
     screen.resize(80, 24, 10, 20).expect("resize");
     screen.feed(&bytes);
-    // The stream ends with an unclosed link: its text is a link, the
-    // plain URL after it is the OSC 8 link too (the link is still open).
+    // The stream ends with an OSC 8 link that is never closed. Text that
+    // follows it, a plain URL too, is part of that link and reports the
+    // OSC 8 target.
     assert!(check_links(&screen, "osc8-garbage") > 0);
     // After a reset, a plain URL is found again.
     screen.feed(b"\x1bc\x1b[2J\x1b[Hhttps://ok.org/x");

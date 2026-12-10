@@ -59,10 +59,15 @@ const CORPUS_WAIT: Duration = Duration::from_secs(300);
 /// font (`DejaVu Sans Mono` 11, as GNOME's default monospace size).
 const SCREEN: &str = "2560x1440x24";
 
-/// The corpus file, in the checkout's `tmp/` (never `/tmp`).
+/// The directory of the corpus files, in the checkout's `tmp/` (never
+/// `/tmp`).
+fn corpus_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/corpus")
+}
+
+/// The corpus file.
 fn corpus_file() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/corpus");
-    corpus::ensure(&dir, corpus::SIZE)
+    corpus::ensure(&corpus_dir(), corpus::SIZE)
         .canonicalize()
         .expect("canonicalize the corpus path")
 }
@@ -111,30 +116,7 @@ fn parse_elapsed_reads_the_shell_time() {
 fn cat_of_the_corpus_is_fast_and_smooth() {
     let file = corpus_file();
     let sat = start("cat");
-    sat.frame_stats(SHELL, true);
-    sat.send_text(
-        SHELL,
-        &format!(
-            "TIMEFORMAT='elapsed=%R'; time cat {}; echo finished-$((1+1))\n",
-            file.display()
-        ),
-    );
-    sat.expect_text(SHELL, "finished-2", CORPUS_WAIT);
-    // The gaps count from the reset to the last draw so far; the draw of the
-    // last output may come after this read and is not measured.
-    let (frames, gap) = sat.frame_stats(SHELL, false);
-    let screen = sat.screen_text(SHELL);
-    let total = parse_elapsed(&screen)
-        .unwrap_or_else(|| panic!("no elapsed line on the screen:\n{screen}"));
-    println!("throughput: total {total:.3} s, {frames} frames, longest gap {gap:?}");
-    assert!(
-        total <= MAX_TOTAL.as_secs_f64(),
-        "cat took {total:.3} s (limit {MAX_TOTAL:?})"
-    );
-    assert!(
-        gap <= MAX_GAP,
-        "longest gap between draws {gap:?} (limit {MAX_GAP:?})"
-    );
+    cat_and_check(&sat, &file, "throughput");
 }
 
 #[test]
@@ -314,8 +296,7 @@ fn cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth() {
 #[test]
 #[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
 fn cat_of_an_osc8_stream_is_fast_and_smooth() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/corpus");
-    let file = osc8_file(&dir, OSC8_SIZE)
+    let file = osc8_file(&corpus_dir(), OSC8_SIZE)
         .canonicalize()
         .expect("canonicalize the stream path");
     let sat = start("osc8");

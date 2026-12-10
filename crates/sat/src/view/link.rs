@@ -32,7 +32,7 @@
 use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::ObjectSubclassIsExt as _};
 use sat_term::{Link, Mods, check_open, display_target, local_host_name};
 
-use super::{TerminalView, route};
+use super::{SeenMods, TerminalView, route};
 use crate::clipboard::{self, Kind};
 
 /// The most characters of the escaped target that the tooltip shows; a
@@ -127,18 +127,8 @@ impl TerminalView {
     /// updates the hover and the pointer shape.
     pub(super) fn set_mods(&self, mods: Mods) {
         let imp = self.imp();
-        imp.shift.set(mods.contains(Mods::SHIFT));
-        imp.ctrl.set(mods.contains(Mods::CTRL));
+        imp.mods.set(SeenMods(mods & (Mods::SHIFT | Mods::CTRL)));
         self.refresh_hover(false);
-    }
-
-    /// The modifiers that the view has seen held (Shift and Ctrl only).
-    fn held_mods(&self) -> Mods {
-        let imp = self.imp();
-        let mut mods = Mods::empty();
-        mods.set(Mods::SHIFT, imp.shift.get());
-        mods.set(Mods::CTRL, imp.ctrl.get());
-        mods
     }
 
     /// Finds the link under the pointer again, while the link modifiers
@@ -150,7 +140,7 @@ impl TerminalView {
         let point = imp.pointer.get().filter(|_| imp.inside.get());
         let held = self
             .terminal()
-            .is_some_and(|t| route::link_mods_held(t.program_has_mouse(), self.held_mods()));
+            .is_some_and(|t| route::link_mods_held(t.program_has_mouse(), imp.mods.get().0));
         let point = point.filter(|_| held);
         imp.hover_active.set(point.is_some());
         let link = match point {

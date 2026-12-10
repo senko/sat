@@ -111,12 +111,10 @@ impl Screen {
 
     /// The cell under `p` without clamping.
     fn cell_at(&self, p: Pointer) -> Option<(u16, u16)> {
-        if !p.x.is_finite() || !p.y.is_finite() || p.x < 0.0 || p.y < 0.0 {
+        let (col, row, _, _) = self.pointer_cell(p)?;
+        if col < 0.0 || row < 0.0 {
             return None;
         }
-        let (cw, ch) = self.cell_px().unwrap_or((1, 1));
-        let col = (p.x / f64::from(cw.max(1))).floor();
-        let row = (p.y / f64::from(ch.max(1))).floor();
         if col >= f64::from(self.cols()) || row >= f64::from(self.rows()) {
             return None;
         }
@@ -125,17 +123,16 @@ impl Screen {
     }
 }
 
-/// `target` as a link target: strict UTF-8, not empty, no control
-/// characters (C0, DEL, C1), at most [`MAX_TARGET_BYTES`] bytes.
+/// `bytes` as a link target: strict UTF-8, then [`well_formed`].
 fn valid_target(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.len() > MAX_TARGET_BYTES {
-        return None;
-    }
     let text = std::str::from_utf8(bytes).ok()?;
-    if text.chars().any(char::is_control) {
-        return None;
-    }
-    Some(text.to_owned())
+    well_formed(text).then(|| text.to_owned())
+}
+
+/// Tells whether `target` is not empty, has at most [`MAX_TARGET_BYTES`]
+/// bytes and no control character (C0, DEL, C1).
+fn well_formed(target: &str) -> bool {
+    !target.is_empty() && target.len() <= MAX_TARGET_BYTES && !target.chars().any(char::is_control)
 }
 
 /// The result of reading the OSC 8 URI of a cell.
@@ -169,6 +166,17 @@ impl<'t> Grid<'t> {
         self.gref(col, row)?.cell().ok()
     }
 
+    /// The cell that owns `(col, row)` and its column: the cell itself, or
+    /// for the right half of a wide character (a spacer tail) the cell to
+    /// its left. `None` when a cell cannot be read.
+    fn owner_cell(&self, col: u16, row: u16) -> Option<(u16, Cell)> {
+        let cell = self.cell(col, row)?;
+        match cell.wide() {
+            Ok(CellWide::SpacerTail) if col > 0 => Some((col - 1, self.cell(col - 1, row)?)),
+            _ => Some((col, cell)),
+        }
+    }
+
     /// `(wrapped, continuation)` of a row: it continues on the next row,
     /// it continues the previous one.
     fn row_flags(&self, row: u16) -> (bool, bool) {
@@ -183,16 +191,8 @@ impl<'t> Grid<'t> {
 
     /// Reads the OSC 8 URI of a cell into `buf`.
     fn uri_at(&self, col: u16, row: u16, buf: &mut Vec<u8>) -> UriRead {
-        let Some(cell) = self.cell(col, row) else {
+        let Some((col, cell)) = self.owner_cell(col, row) else {
             return UriRead::Unreadable;
-        };
-        // The right half of a wide character belongs to its left half.
-        let (col, cell) = match cell.wide() {
-            Ok(CellWide::SpacerTail) if col > 0 => match self.cell(col - 1, row) {
-                Some(left) => (col - 1, left),
-                None => return UriRead::Unreadable,
-            },
-            _ => (col, cell),
         };
         match cell.has_hyperlink() {
             Ok(true) => {}
@@ -214,13 +214,11 @@ impl<'t> Grid<'t> {
         let Some(cell) = self.cell(col, row) else {
             return false;
         };
-        let (col, cell) = match cell.wide() {
-            Ok(CellWide::SpacerHead) => return false,
-            Ok(CellWide::SpacerTail) if col > 0 => match self.cell(col - 1, row) {
-                Some(left) => (col - 1, left),
-                None => return false,
-            },
-            _ => (col, cell),
+        if matches!(cell.wide(), Ok(CellWide::SpacerHead)) {
+            return false;
+        }
+        let Some((col, cell)) = self.owner_cell(col, row) else {
+            return false;
         };
         if !cell.has_hyperlink().unwrap_or(false) {
             return false;
@@ -341,12 +339,9 @@ impl<'t> Grid<'t> {
             .iter()
             .position(|u| u.row == row && u.col <= col && col < u.col + u.width)?;
         let chars_of = |u: usize| {
-            let from = line.units.get(u).map_or(line.chars.len(), |x| x.first_char);
-            let to = line
-                .units
-                .get(u + 1)
-                .map_or(line.chars.len(), |x| x.first_char);
-            from..to
+            // `u` comes from `position` over `units`: it is a valid index.
+            let first = |i: usize| line.units.get(i).map_or(line.chars.len(), |x| x.first_char);
+            first(u)..first(u + 1)
         };
         let pointer = chars_of(unit);
         let (start, end) = find_url(&line.chars, pointer, line.start_cut, line.end_cut)?;
@@ -416,7 +411,7 @@ impl<'t> Grid<'t> {
                     width: width.min(self.cols - c),
                     first_char: line.chars.len(),
                 });
-                let mut text = if cell.has_text().unwrap_or(false) {
+                let text = if cell.has_text().unwrap_or(false) {
                     match gref.graphemes(&mut graphemes) {
                         Ok(n) if n > 0 => graphemes.get(..n).unwrap_or_default().to_vec(),
                         _ => vec![cell.codepoint().unwrap_or(' ')],
@@ -424,9 +419,6 @@ impl<'t> Grid<'t> {
                 } else {
                     vec![' ']
                 };
-                if text.is_empty() {
-                    text.push(' ');
-                }
                 line.owner.extend(text.iter().map(|_| unit));
                 line.chars.extend(text);
             }
@@ -592,8 +584,7 @@ pub enum Refused {
 /// user info is refused). Everything else is refused, including a target
 /// without a scheme.
 pub fn check_open(target: &str, local_host: Option<&str>) -> Result<(), Refused> {
-    if target.is_empty() || target.len() > MAX_TARGET_BYTES || target.chars().any(char::is_control)
-    {
+    if !well_formed(target) {
         return Err(Refused::Malformed);
     }
     let (scheme, rest) = target.split_once(':').ok_or(Refused::NoScheme)?;
