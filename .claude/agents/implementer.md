@@ -30,6 +30,11 @@ Standing rules:
   directory), never on the owner's desktop
   session. Stop only processes that you started, by PID; never `pkill` or
   `killall` by name. At hand-back, check for leftover processes.
+- Long commands (`just check`): run them in the foreground with a long
+  timeout, or in the background and wait for the completion notice. Never
+  write shell loops that wait with `pgrep` and `sleep`: such a loop can
+  match itself or the owner's processes and never end. At hand-back, no
+  background command of yours may still run.
 - Scratch files go to `tmp/` in your worktree, not to `/tmp`.
 - Tests: unit tests, integration tests for the scope's cases, hostile
   inputs for new input paths. Run the checks that CLAUDE.md "Checks" names

@@ -113,3 +113,40 @@ Sources: libadwaita documentation (`AdwDialog`, `AdwEntryRow`,
 `AdwAlertDialog`, `AdwToolbarView`, the HIG pattern for destructive
 confirmations), GTK 4 documentation (`GtkFileDialog`). Ideas only; no code
 from other projects. The dialog code is sat's own (survey spike, ported).
+
+## Addendum (M6): the new-project flow
+
+The M2 works list said that a new project opens with one shell at once.
+The owner changed this for M6 (ground rules, "Decisions for M6"): a click
+on "New Project" adds the project "New Project" (home directory) to the
+sidebar and opens its edit dialog at once. The name entry has the focus and
+its text is selected (GTK selects the text of an entry that takes the focus
+with `grab_focus`), so typing replaces it and Return saves.
+
+The project's first shell waits for the dialog, because the shell's start
+directory is the project's directory, and the dialog is where the user sets
+it. A shell that started first would have to be closed and reopened after
+a directory change.
+
+- `App::new_project_dialog` (the button) adds the project and calls
+  `open_edit(project, first_shell = true)`. The flag lives in the dialog's
+  `Form`.
+- The shell opens in the `closed` handler of the dialog, in
+  `App::first_shell_after_dialog`, and only when the handler itself takes
+  the `EditDialog` out of `App.edit`. Save, Cancel and Escape close the
+  dialog that way. `App::close_edit` (after a confirmed Delete) takes the
+  `EditDialog` out first, so the handler finds it gone: no shell opens, and
+  the project is removed.
+- No shell opens when the window closes (`App.window_closing`, set when
+  `close-request` is not vetoed), or when the project no longer exists. An
+  application quit ends the main loop without a `closed` signal.
+- A shell that cannot start is logged (`error!`), as before; the project
+  stays. The new shell is shown and gets the keyboard focus, as every new
+  shell does.
+- The button is ignored while another dialog is open. The edit button of an
+  existing project opens no shell when its dialog closes.
+- The automation method `NewProject` and the new-shell key without a
+  project keep `App::new_project`: a project with one shell, no dialog.
+- Lifetimes as above: the flag adds no reference; the `closed` handler
+  holds the form and the application weakly, and drops the `EditDialog`
+  before it starts the shell.

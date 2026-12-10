@@ -35,6 +35,9 @@ use super::App;
 struct Form {
     dialog: adw::Dialog,
     project: ProjectId,
+    /// The dialog of a new project: its first shell opens when the dialog
+    /// closes (`App::new_project_dialog`).
+    first_shell: bool,
     /// The directory as stored when the dialog opened. Left unchanged, it
     /// does not block Save, also when it no longer exists (a moved or
     /// deleted directory must not stop a rename; new shells then start in
@@ -112,8 +115,8 @@ fn folder_text(path: &Path) -> Result<String, &'static str> {
 }
 
 /// Opens the edit dialog of `project` over the main window.
-pub(super) fn open(app: &Rc<App>, project: &Project) -> EditDialog {
-    let form = Rc::new(build(app, project));
+pub(super) fn open(app: &Rc<App>, project: &Project, first_shell: bool) -> EditDialog {
+    let form = Rc::new(build(app, project, first_shell));
     update(&form);
     let edit = EditDialog(form);
     edit.set_has_shells(!project.shells.is_empty());
@@ -132,7 +135,7 @@ pub(super) fn open(app: &Rc<App>, project: &Project) -> EditDialog {
 }
 
 /// Creates the widgets.
-fn build(app: &App, project: &Project) -> Form {
+fn build(app: &App, project: &Project, first_shell: bool) -> Form {
     let name_row = adw::EntryRow::builder()
         .title("Name")
         .text(&project.name)
@@ -212,6 +215,7 @@ fn build(app: &App, project: &Project) -> Form {
     Form {
         dialog,
         project: project.id,
+        first_shell,
         stored_dir: project.dir.clone(),
         home: app.home.clone(),
         name_row,
@@ -279,11 +283,18 @@ fn connect(form: &Rc<Form>, app: &Rc<App>) {
         let app = Rc::downgrade(app);
         move |_| {
             // The dialog is closed: the application lets go of the form
-            // (unless it did already, as `App::close_edit` does).
-            if let Some(app) = app.upgrade() {
-                let current = app.edit.borrow().as_ref().map(|e| Rc::downgrade(&e.0));
-                if current.is_some_and(|c| Weak::ptr_eq(&c, &w)) {
-                    app.edit.borrow_mut().take();
+            // (unless it did already, as `App::close_edit` does after a
+            // Delete: then no shell opens).
+            let Some(app) = app.upgrade() else { return };
+            let current = app.edit.borrow().as_ref().map(|e| Rc::downgrade(&e.0));
+            if current.is_some_and(|c| Weak::ptr_eq(&c, &w)) {
+                let released = app.edit.borrow_mut().take();
+                if let Some(edit) = released
+                    && edit.0.first_shell
+                {
+                    let project = edit.0.project;
+                    drop(edit);
+                    app.first_shell_after_dialog(project);
                 }
             }
         }

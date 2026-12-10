@@ -3,6 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M6 feature 3, new project opens its edit dialog
+
+- A click on "New Project" adds "New Project" (home directory) and opens
+  its edit dialog at once (`App::new_project_dialog`). The name field has
+  the focus with its text selected (the existing `grab_focus` already
+  selects it); Enter saves.
+- The first shell opens when the dialog closes by Save, Cancel or Escape,
+  in the saved directory, shown and focused
+  (`App::first_shell_after_dialog`, called from the dialog's `closed`
+  handler). A confirmed Delete removes the project and opens no shell
+  (`close_edit` takes the dialog out first). No shell opens when the
+  window closes for good (`window_closing`, set in `close-request` when
+  the close is not vetoed) or the project is gone. ADR 0016 addendum.
+- Unchanged: the edit button of a project (no shell on close), the
+  automation method `NewProject`, and Ctrl+Shift+T when there is no
+  project at all (a project with a shell at once, no dialog).
+- Tests: `tests/new_project.rs` (10 cases: no dialog at the first start,
+  Enter and Save with a directory (`pwd`), Cancel, Escape, Delete
+  confirmed and declined, the button while a dialog is open, the edit
+  button, `NewProject`, Quit with the dialog open). `sidebar.rs`
+  `the_buttons_open_shells_in_the_project_directory` now goes through
+  the dialog. Not tested: a window close (not Quit) with the dialog open;
+  the harness cannot send a close request while a dialog is up.
+- Review: no bugs. docs/product.md item 3 now notes the M6 change; a
+  misleading test comment fixed.
+- Both M6 implementers left a shell loop that waited with `pgrep` and
+  `sleep` and never ended; the orchestrator stopped the agents. The
+  implementer agent definition now forbids such loops.
+
 ## 2026-12-10: M6 feature 2, copy notification
 
 - An `AdwToastOverlay` around the terminal pane (the `GtkStack`, not the

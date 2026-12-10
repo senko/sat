@@ -206,7 +206,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   Cancel, Save, Delete). `App.edit` owns it while it is open; Save is
   sensitive only for a valid name and an existing directory; Delete only
   without shells, after a confirmation (`App::ask`). The window keys do
-  nothing while it is open.
+  nothing while it is open. The "New Project" button opens it for the new
+  project; the first shell opens when it closes (ADR 0016, addendum).
 - `sidebar/dnd.rs` ([ADR 0015](adr/0015-drag-and-drop.md)): drag and drop.
   A `GtkDragSource` per row (content: the row name; icon: a paintable of
   the row), one `GtkDropTarget` on the list that takes only the sidebar's

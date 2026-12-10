@@ -825,3 +825,19 @@ Agents stop only the processes that they started, by PID. Never use
 `pkill` or `killall` with a name pattern: the owner's terminals (including
 Ghostty and other sat instances) run on the same machine. No polling loops
 with `pgrep` and `sleep`. At hand-back, check for leftover processes.
+
+`crates/sat/tests/new_project.rs` (ADR 0016, addendum "The new-project
+flow") tests the real "New Project" button (`ActivateWidget` on
+`new-project`; the automation method `NewProject` still opens a project
+with a shell and no dialog). Cases: no dialog at the first start; the
+dialog is open with no shell, the focus in the name entry (`FocusedWidget`
+reports the inner `GtkText`), and typing with XTest replaces the selected
+name; Return and Save start one shell, shown and focused, in the saved
+directory (`pwd` check); Cancel and Escape keep "New Project" in `$HOME`
+with one shell; Delete removes the project and starts no shell, a declined
+Delete keeps the dialog and a later Cancel starts the shell; the button is
+ignored while the dialog is open; the edit button of an existing project
+starts no shell; `LiveDialogs` is 0 after each case. Quit with the dialog
+open: the process exits and the log shows no shell start. A window close
+(not a quit) with the dialog open is not driven: the harness has no way to
+send a close request that the window accepts while a dialog is up.

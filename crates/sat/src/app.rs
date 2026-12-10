@@ -7,7 +7,13 @@
 //! (`sat_core::model::Model`), the source of truth for projects, shells and
 //! their order; the widgets follow it:
 //!
-//! - New project: "New Project" in `$HOME`, with one shell, shown.
+//! - New project (the sidebar button): "New Project" in `$HOME`, added to
+//!   the sidebar, and its edit dialog opens at once. The project's first
+//!   shell opens when the dialog closes (Save, Cancel, Escape), in the
+//!   directory that the dialog saved; Delete removes the project and no
+//!   shell opens ([`App::new_project_dialog`]). The automation method
+//!   `NewProject` and the new-shell key without a project use
+//!   [`App::new_project`]: one shell at once, no dialog.
 //! - New shell: at the end of its project, in the project's directory
 //!   ([`start_dir`]), shown and focused.
 //! - Shell end: the row and the view go; the shell that
@@ -128,6 +134,9 @@ pub(crate) struct App {
     alert: RefCell<Option<Alert>>,
     /// Set when the user confirmed the quit: the window then closes.
     quit_confirmed: Cell<bool>,
+    /// Set when the window closes for good: a dialog that closes then must
+    /// not start a shell.
+    window_closing: Cell<bool>,
     /// The project edit dialog that is open, if any (at most one).
     edit: RefCell<Option<dialog::EditDialog>>,
     /// Every dialog that sat opened, weakly, for the leak test
@@ -188,6 +197,7 @@ impl App {
                 saver,
                 alert: RefCell::new(None),
                 quit_confirmed: Cell::new(false),
+                window_closing: Cell::new(false),
                 edit: RefCell::new(None),
                 dialogs: RefCell::default(),
             }
@@ -273,6 +283,39 @@ impl App {
         self.sync_sidebar();
         self.save();
         (project, self.new_shell(project))
+    }
+
+    /// The new-project button: adds the project "New Project" (the home
+    /// directory) and opens its edit dialog. The first shell opens when the
+    /// dialog closes ([`App::first_shell_after_dialog`]). Ignored while a
+    /// dialog is open.
+    pub(crate) fn new_project_dialog(self: &Rc<Self>) {
+        if self.dialog_open() {
+            log::debug!("new project: a dialog is already open");
+            return;
+        }
+        let home = self.home.to_string_lossy();
+        let project = self
+            .model
+            .borrow_mut()
+            .add_project(DEFAULT_PROJECT_NAME, &home);
+        self.sync_sidebar();
+        self.save();
+        self.open_edit(project, true);
+    }
+
+    /// Called when the dialog of a new project closed by Save, Cancel or
+    /// Escape: opens the project's first shell, unless the window is
+    /// closing or the project is gone. A shell that cannot start is logged
+    /// and the project stays.
+    fn first_shell_after_dialog(self: &Rc<Self>, project: ProjectId) {
+        if self.window_closing.get() || !self.has_project(project) {
+            log::debug!("no first shell for project {project}: the window or the project is gone");
+            return;
+        }
+        if let Err(e) = self.new_shell(project) {
+            log::error!("{e:#}");
+        }
     }
 
     /// Opens a shell at the end of `project`, in the project's directory,
@@ -376,7 +419,11 @@ impl App {
         self.window
             .connect_close_request(move |_| match weak.upgrade() {
                 Some(app) if !app.may_close_window() => glib::Propagation::Stop,
-                _ => glib::Propagation::Proceed,
+                Some(app) => {
+                    app.window_closing.set(true);
+                    glib::Propagation::Proceed
+                }
+                None => glib::Propagation::Proceed,
             });
     }
 
@@ -593,6 +640,12 @@ impl App {
     /// Opens the edit dialog of `project`. Ignored for an unknown project
     /// and while an edit dialog or a confirmation is open.
     pub(crate) fn edit_project(self: &Rc<Self>, project: ProjectId) {
+        self.open_edit(project, false);
+    }
+
+    /// Opens the edit dialog; with `first_shell` the project's first shell
+    /// opens when the dialog closes (see [`App::new_project_dialog`]).
+    fn open_edit(self: &Rc<Self>, project: ProjectId, first_shell: bool) {
         if self.dialog_open() {
             log::debug!("edit project {project}: a dialog is already open");
             return;
@@ -600,7 +653,7 @@ impl App {
         let Some(data) = self.model.borrow().project(project).cloned() else {
             return;
         };
-        let edit = dialog::open(self, &data);
+        let edit = dialog::open(self, &data, first_shell);
         self.track_dialog(edit.dialog());
         *self.edit.borrow_mut() = Some(edit);
     }
@@ -948,10 +1001,8 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
             }
         }),
         new_project: Box::new(move || {
-            if let Some(app) = new_project.upgrade()
-                && let (_, Err(e)) = app.new_project()
-            {
-                log::error!("{e:#}");
+            if let Some(app) = new_project.upgrade() {
+                app.new_project_dialog();
             }
         }),
     }
