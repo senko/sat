@@ -328,3 +328,12 @@ view methods.
 - `MouseClick` with button 3 on a link opens the link menu where sat gets
   the button; the right button elsewhere still only gives the view the
   focus.
+
+## Addendum (2026-12-10): the copy notification (M6 feature 2)
+
+- `Notification() -> (s, as)`: the text of the copy notification that
+  shows now (empty for none; sat's own record, cleared when the toast is
+  dismissed), and the texts of the labels that the toast overlay shows
+  outside the terminal pane (what is really in the widget tree; a toast
+  that is leaving can still be there for the length of its animation).
+  See ADR 0011 addendum "the copy notification".

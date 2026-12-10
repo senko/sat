@@ -33,7 +33,7 @@ use gtk::{gdk, gio, glib, prelude::*, subclass::prelude::ObjectSubclassIsExt as 
 use sat_term::{Link, Mods, check_open, display_target, local_host_name};
 
 use super::{SeenMods, TerminalView, route};
-use crate::clipboard::{self, Kind};
+use crate::clipboard;
 
 /// The most characters of the escaped target that the tooltip shows; a
 /// longer one ends with "…".
@@ -367,7 +367,11 @@ impl TerminalView {
             crate::opener::open(self, &target);
         } else if name == COPY.1 {
             log::debug!("copying the link {}", display_target(&target));
-            clipboard::set_text(&self.display(), Kind::Clipboard, &target);
+            clipboard::copy_with_notice(
+                &self.display(),
+                clipboard::overlay_of(self).as_ref(),
+                &target,
+            );
         }
     }
 

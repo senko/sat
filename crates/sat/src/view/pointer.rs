@@ -650,7 +650,11 @@ impl TerminalView {
         };
         match terminal.selected_text() {
             Ok(Some(text)) if !text.is_empty() => {
-                clipboard::set_text(&self.display(), Kind::Clipboard, &text);
+                clipboard::copy_with_notice(
+                    &self.display(),
+                    clipboard::overlay_of(self).as_ref(),
+                    &text,
+                );
             }
             Ok(_) => {}
             Err(e) => log::warn!("cannot read the selection: {e}"),

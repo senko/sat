@@ -173,8 +173,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `main.rs`: the application and the `--automation` flag; it creates the
   `App` and presents the window.
 - `app.rs` ([ADR 0014](adr/0014-sidebar-and-shells.md)): `App` owns the
-  window (header bar, `GtkPaned` with the sidebar and a `GtkStack`), the
-  `sat_core::model::Model` (the source of truth for projects, shells and
+  window (header bar, `GtkPaned` with the sidebar and an
+  `AdwToastOverlay` around the `GtkStack` of the views; the overlay shows
+  the copy notification, ADR 0011), the `sat_core::model::Model` (the source of truth for projects, shells and
   order), a map from shell IDs to views, titles and program names, the
   visible shell and the state writer. New project, new shell (in the
   project directory, else `$HOME`; at the pane's grid size), show a shell,

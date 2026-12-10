@@ -580,13 +580,15 @@ The target is small; this section is the record.
    keeps it in step with the code. The test is in the `sat` crate (the
    defaults are in `sat-term`), so features 1 and 2 do not run in
    parallel.
-2. Copy notification (`sat`): an `AdwToastOverlay` over the terminal
+2. (done) Copy notification (`sat`): an `AdwToastOverlay` over the terminal
    pane, an automation method that reads the shown notification, GUI
    tests.
 3. New project opens its edit dialog (`sat`): GUI tests through the real
    button.
 4. Exit test, maintenance pass on the M6 changes (the whole codebase was
-   reviewed at the end of M5, and nothing else changed since).
+   reviewed at the end of M5, and nothing else changed since). Includes
+   the harness fix for the flaky `touchpad_amounts_add_up_to_whole_steps`
+   (docs/testing.md, "Flaky tests").
 
 ### Works list (confirmed by the owner, 2026-12-10)
 

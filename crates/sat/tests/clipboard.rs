@@ -415,3 +415,99 @@ fn golden_selection() {
     sat.mouse_drag(SHELL, (10, 0), (23, 1));
     golden::check("selection", &sat.screenshot(SHELL, "selection"));
 }
+
+/// OSC 52 that writes `text` to `target`.
+fn osc_52(target: &str, text: &str) -> Vec<u8> {
+    format!("\x1b]52;{target};{}\x07", base64(text.as_bytes())).into_bytes()
+}
+
+/// No notification: neither sat's bookkeeping nor a label in the overlay.
+fn assert_no_notification(sat: &Sat) {
+    assert_eq!(sat.notification(), (String::new(), vec![]));
+}
+
+#[test]
+fn ctrl_shift_c_shows_the_number_of_characters() {
+    let sat = Sat::start_showing("c-notice", "čćš ✓\r\nx\r\nsingle");
+    assert_no_notification(&sat);
+    // Nothing is selected: no notification.
+    sat.send_keys(SHELL, &["<Control><Shift>c"]);
+    assert_no_notification(&sat);
+    // "čćš ✓" is 5 characters, a line break, "x": 7.
+    sat.mouse_drag(SHELL, (0, 0), (0, 1));
+    sat.send_keys(SHELL, &["<Control><Shift>c"]);
+    sat.wait_notification("7 characters copied");
+    // The text is in the widget tree, under the overlay.
+    sat.wait_for(
+        "the label in the toast overlay",
+        Sat::notification,
+        |(_, visible)| visible.iter().any(|t| t == "7 characters copied"),
+    );
+    // The toast does not take the keyboard focus.
+    assert_eq!(sat.focused_widget(), "view-1");
+    // One character; the new text replaces the old one.
+    sat.mouse_drag(SHELL, (0, 2), (0, 2));
+    sat.send_keys(SHELL, &["<Control><Shift>c"]);
+    sat.wait_notification("1 character copied");
+    sat.wait_for(
+        "the old toast is gone from the tree",
+        Sat::notification,
+        |(_, visible)| visible.iter().all(|t| t != "7 characters copied"),
+    );
+    // It goes away by itself.
+    sat.wait_notification("");
+    sat.wait_for(
+        "the toast widget is gone",
+        Sat::notification,
+        |(_, visible)| visible.is_empty(),
+    );
+}
+
+#[test]
+fn the_primary_selection_and_set_clipboard_text_show_no_notification() {
+    let sat = Sat::start_showing("c-notice-none", TEXT);
+    sat.mouse_drag(SHELL, (6, 0), (10, 0));
+    assert_eq!(sat.clipboard_text("primary"), "world");
+    assert_no_notification(&sat);
+    sat.set_clipboard_text("clipboard", "from a test");
+    assert_eq!(sat.clipboard_text("clipboard"), "from a test");
+    assert_no_notification(&sat);
+    // OSC 52 to the primary selection and the selection.
+    sat.feed_output(SHELL, &osc_52("p", "primary"));
+    sat.feed_output(SHELL, &osc_52("s", "selection"));
+    assert_eq!(sat.clipboard_text("primary"), "selection");
+    assert_no_notification(&sat);
+}
+
+#[test]
+fn osc_52_to_the_clipboard_shows_the_notification_also_from_a_hidden_shell() {
+    let sat = Sat::start_with_shells("c-notice-osc", 1, 1);
+    sat.feed_output(SHELL, &osc_52("c", "čćšđž ✓"));
+    sat.wait_notification("7 characters copied");
+    // Shell 2 is not shown.
+    sat.feed_output(2, &osc_52("c", "x"));
+    sat.wait_notification("1 character copied");
+    assert_eq!(sat.clipboard_text("clipboard"), "x");
+    sat.feed_output(2, &osc_52("c", "hidden shell"));
+    sat.wait_notification("12 characters copied");
+    // Bad input and an empty text: no new notification.
+    sat.feed_output(2, b"\x1b]52;c;!!!\x07\x1b]52;c;\x07");
+    assert_eq!(sat.notification().0, "12 characters copied");
+}
+
+#[test]
+fn an_osc_52_flood_leaves_one_notification_and_sat_responsive() {
+    let sat = Sat::start_showing("c-notice-flood", "");
+    let mut flood = Vec::new();
+    for i in 0..3000 {
+        flood.extend(osc_52("c", &format!("flood write number {i}")));
+    }
+    sat.feed_output(SHELL, &flood);
+    // The last write is the one that shows.
+    let text = format!("{} characters copied", "flood write number 2999".len());
+    sat.wait_notification(&text);
+    assert_eq!(sat.clipboard_text("clipboard"), "flood write number 2999");
+    let (_, visible) = sat.notification();
+    assert!(visible.len() <= 2, "{visible:?}");
+    assert_eq!(sat.focused_widget(), "view-1");
+}

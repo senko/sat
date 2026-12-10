@@ -211,8 +211,12 @@ fn input_scrolls_the_viewport_to_the_bottom() {
     // Ctrl+U must reach readline. While bash runs `x`, the terminal is in
     // canonical mode, and its line discipline would take Ctrl+U as the kill
     // character: input that came before the mode change would stay, and
-    // bash would run `ypastetrue`.
-    shell.wait_until("the typed text at the prompt", |s| s.has_line("$ ypaste"));
+    // bash would run `ypastetrue`. Input that arrives while bash still runs
+    // `x` is also echoed by the line discipline, before the prompt
+    // (`y^[[200~paste^[[201~$ ypaste`): only the end of the line is fixed.
+    shell.wait_until("the typed text at the prompt", |s| {
+        s.text().lines().any(|l| l.ends_with("$ ypaste"))
+    });
     shell.send("\x15true\n");
     shell.finish();
 }

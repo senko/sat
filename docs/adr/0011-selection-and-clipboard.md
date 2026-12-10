@@ -89,3 +89,26 @@ when output goes to other cells.
 - A wheel turn in the alternate screen that sat sends as arrow keys
   (`less` without mouse reporting) counts as typing and clears the
   selection. The program redraws the screen anyway.
+
+## Addendum (2026-12-10): the copy notification (M6 feature 2)
+
+- After a write to the CLIPBOARD, a notification at the bottom center of
+  the terminal pane says "N characters copied" ("1 character copied") for
+  2 seconds. N is `str::chars().count()` of the text (a line break counts
+  as one). It is libadwaita's `AdwToast` in an `AdwToastOverlay` around
+  the pane's `GtkStack` (not around the window, so the sidebar stays
+  free). A toast does not take the keyboard focus.
+- Three writes show it, all through `clipboard::copy_with_notice`:
+  Ctrl+Shift+C, "Copy Link", and an OSC 52 write with the target `c` from
+  any shell, also a hidden one (the callback finds the overlay through
+  `App`). An empty text shows nothing.
+- The PRIMARY selection does not show it: every mouse selection sets it,
+  and OSC 52 with `p` or `s` writes it. The automation method
+  `SetClipboardText` does not show it either: tests act as another
+  application there.
+- Replacing: sat keeps the toast that shows (a thread-local, cleared by
+  the toast's `dismissed` signal). A new copy dismisses it, then adds the
+  new toast. libadwaita queues toasts, and updating the title of the
+  shown toast would not restart its timeout. With dismiss and add, a
+  flood of OSC 52 writes leaves at most two toasts (one leaving, one new)
+  and no queue. Each write costs a constant amount of work.

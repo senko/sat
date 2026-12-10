@@ -57,7 +57,7 @@ use sat_core::{
 mod dialog;
 
 use crate::{
-    clipboard,
+    clipboard::{self, Kind},
     input::{self, AppShortcut, Input, Shortcut},
     sidebar::{self, Actions, Sidebar},
     terminal::{Callbacks, DEFAULT_TITLE, Terminal},
@@ -113,6 +113,8 @@ pub(crate) struct App {
     window: adw::ApplicationWindow,
     paned: gtk::Paned,
     stack: gtk::Stack,
+    /// Around the stack: shows the copy notification.
+    toasts: adw::ToastOverlay,
     sidebar: Sidebar,
     model: RefCell<Model>,
     shells: RefCell<HashMap<ShellId, Shell>>,
@@ -170,11 +172,14 @@ impl App {
                 .vhomogeneous(false)
                 .build();
             stack.add_named(&status_page(), Some(EMPTY_PAGE));
-            let (window, paned) = build_window(application, sidebar.widget(), &stack);
+            let toasts = adw::ToastOverlay::new();
+            toasts.set_child(Some(&stack));
+            let (window, paned) = build_window(application, sidebar.widget(), &toasts);
             Self {
                 window,
                 paned,
                 stack,
+                toasts,
                 sidebar,
                 model: RefCell::new(model),
                 shells: RefCell::default(),
@@ -196,6 +201,21 @@ impl App {
     /// The main window.
     pub(crate) fn window(&self) -> &adw::ApplicationWindow {
         &self.window
+    }
+
+    /// The texts of the labels in the toast overlay outside the terminal
+    /// pane: what the user sees as the copy notification. For the
+    /// automation interface.
+    pub(crate) fn toast_texts(&self) -> Vec<String> {
+        let mut texts = Vec::new();
+        let mut child = self.toasts.first_child();
+        while let Some(widget) = child {
+            if widget != *self.stack.upcast_ref::<gtk::Widget>() {
+                collect_labels(&widget, &mut texts);
+            }
+            child = widget.next_sibling();
+        }
+        texts
     }
 
     /// The paned between the sidebar and the terminal pane.
@@ -726,15 +746,24 @@ impl App {
                 app.sidebar.set_activity(id, state);
             }
         });
+        let weak = Rc::downgrade(self);
         Callbacks {
             title_changed,
             exited,
             activity_changed,
-            clipboard_write: Box::new(|target, text| {
+            clipboard_write: Box::new(move |target, text| {
                 // OSC 52 write by the program (allowed; reads are denied in
-                // `sat_term`, ADR 0011).
-                if let Some(display) = gdk::Display::default() {
-                    clipboard::set_text(&display, target.into(), text);
+                // `sat_term`, ADR 0011). The CLIPBOARD shows the copy
+                // notification, the PRIMARY selection does not.
+                let Some(display) = gdk::Display::default() else {
+                    return;
+                };
+                match Kind::from(target) {
+                    Kind::Clipboard => {
+                        let overlay = weak.upgrade().map(|app| app.toasts.clone());
+                        clipboard::copy_with_notice(&display, overlay.as_ref(), text);
+                    }
+                    Kind::Primary => clipboard::set_text(&display, Kind::Primary, text),
                 }
             }),
         }
@@ -937,6 +966,18 @@ fn direction_of(shortcut: AppShortcut) -> Direction {
     }
 }
 
+/// Appends the text of every label under `widget` to `out`.
+fn collect_labels(widget: &gtk::Widget, out: &mut Vec<String>) {
+    if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+        out.push(label.label().to_string());
+    }
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        collect_labels(&c, out);
+        child = c.next_sibling();
+    }
+}
+
 /// The page that the pane shows when no shell is open.
 fn status_page() -> adw::StatusPage {
     adw::StatusPage::builder()
@@ -954,12 +995,12 @@ fn status_page() -> adw::StatusPage {
 fn build_window(
     application: &adw::Application,
     sidebar: &gtk::Box,
-    stack: &gtk::Stack,
+    pane: &adw::ToastOverlay,
 ) -> (adw::ApplicationWindow, gtk::Paned) {
     let paned = gtk::Paned::builder()
         .orientation(gtk::Orientation::Horizontal)
         .start_child(sidebar)
-        .end_child(stack)
+        .end_child(pane)
         .position(SIDEBAR_WIDTH)
         .resize_start_child(false)
         .shrink_start_child(false)

@@ -3,6 +3,48 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-10: M6 feature 2, copy notification
+
+- An `AdwToastOverlay` around the terminal pane (the `GtkStack`, not the
+  whole window) shows "N characters copied" ("1 character copied") for
+  2 s. N is the number of Unicode code points.
+- `clipboard::copy_with_notice` is the one place for sat's CLIPBOARD
+  writes: Ctrl+Shift+C, "Copy Link", and OSC 52 writes with the target
+  `c`, also from a hidden shell. The PRIMARY selection (mouse selections,
+  OSC 52 `p` and `s`) and the automation method `SetClipboardText` show
+  nothing.
+- Replacing: a new copy dismisses the shown toast, then adds the new
+  one. libadwaita queues toasts, and a new title on the shown toast would
+  not restart its timeout. A flood of OSC 52 writes leaves at most two
+  toasts (one leaving), with constant work per write (ADR 0011 addendum).
+- New automation method `Notification` (ADR 0009 addendum): sat's record
+  of the shown notification and the label texts in the overlay.
+- Tests (clipboard.rs, links.rs): the counts (multi-byte text and a line
+  break), "1 character", "Copy Link", OSC 52 from the visible and a
+  hidden shell, nothing for PRIMARY, OSC 52 `p`/`s`, no selection and
+  `SetClipboardText`, replacement, the timeout, the keyboard focus stays
+  on the terminal, a flood of 3000 OSC 52 writes.
+- Review: no bugs; one line-wrap nit in docs/architecture.md, fixed.
+- Flaky test fixed in the same commit: `sat-term`
+  `input_scrolls_the_viewport_to_the_bottom` timed out once in the
+  implementer's full run under load. When the test thread is slow, the
+  typed `y` and the paste reach the PTY while bash runs the previous
+  command in canonical mode, and the line discipline echoes them before
+  the prompt (`y^[[200~paste^[[201~$ ypaste`). The test waited for the
+  line `$ ypaste`; it now waits for a line that ends with it. Reproduced
+  with a delay in the test: the old check timed out with exactly that
+  line, the new one passes, and Ctrl+U still reaches readline.
+- The full run on the final code had one failure: `mouse.rs`
+  `touchpad_amounts_add_up_to_whole_steps` (no M6 change in the pointer
+  path) got its first wheel report at cell 1;1 instead of 5;3, at a load
+  of about 10, and passed alone 3 times. The view had not seen the XTEST
+  motion yet when the `Scroll` call came. It is now on the known-flaky
+  list with the kept output (docs/testing.md); the harness fix is planned
+  for the M6 maintenance pass.
+- The implementer left two shell loops that waited for `just check` to
+  end with `pgrep -f "just check"`, which matched the loops themselves;
+  the orchestrator stopped the agent, and the loops ended with it.
+
 ## 2026-12-10: M6 feature 1, example config file
 
 - `docs/config.example`: every key with a short explanation and its

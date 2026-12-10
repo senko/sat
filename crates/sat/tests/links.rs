@@ -738,6 +738,8 @@ fn right_click_on_a_link_opens_the_menu() {
     sat.wait_link_menu(SHELL, false);
     wait_clipboard(&sat, URL);
     wait_view_focus(&sat);
+    // The notification counts the characters of the link.
+    sat.wait_notification(&format!("{} characters copied", URL.chars().count()));
 
     // "Open Link" opens it with the opener; Ctrl does not matter.
     sat.show(&[url_at(5), sentinel()].concat());
@@ -863,6 +865,7 @@ fn a_refused_target_can_be_copied_but_not_opened() {
     x.click(menu.item("Copy Link"));
     sat.wait_link_menu(SHELL, false);
     wait_clipboard(&sat, ssh);
+    sat.wait_notification(&format!("{} characters copied", ssh.chars().count()));
     open_sentinel(&sat, &x, &[keysym::CONTROL_L]);
     assert!(!sat.log().contains("not opening the link"), "{}", sat.log());
 }

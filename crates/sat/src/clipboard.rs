@@ -7,6 +7,8 @@
 //! is read, and what the terminal does with it is limited by
 //! [`sat_term::Screen::encode_paste`] (sanitizing, 64 MiB at most).
 
+use std::cell::RefCell;
+
 use gtk::{gdk, gio, glib, prelude::*};
 use sat_term::ClipboardTarget;
 
@@ -50,6 +52,81 @@ impl From<ClipboardTarget> for Kind {
 /// Puts `text` into the clipboard `kind`.
 pub(crate) fn set_text(display: &gdk::Display, kind: Kind, text: &str) {
     kind.on(display).set_text(text);
+}
+
+/// How long the copy notification shows, in seconds (the timeout of
+/// `AdwToast` is in whole seconds).
+const NOTICE_SECONDS: u32 = 2;
+
+thread_local! {
+    /// The copy notification that shows now, if any. GTK objects stay on
+    /// the main thread, so a thread-local is the one place for it. Cleared
+    /// when the toast is dismissed.
+    static SHOWN: RefCell<Option<adw::Toast>> = const { RefCell::new(None) };
+}
+
+/// The text of the copy notification for `count` characters.
+fn notice_text(count: usize) -> String {
+    if count == 1 {
+        "1 character copied".to_owned()
+    } else {
+        format!("{count} characters copied")
+    }
+}
+
+/// Copies `text` to the CLIPBOARD and shows "N characters copied" in
+/// `overlay` (ADR 0011 addendum). All CLIPBOARD writes of sat itself (not
+/// the automation method) go through here. Nothing shows without an
+/// overlay or for an empty text.
+pub(crate) fn copy_with_notice(
+    display: &gdk::Display,
+    overlay: Option<&adw::ToastOverlay>,
+    text: &str,
+) {
+    set_text(display, Kind::Clipboard, text);
+    if let Some(overlay) = overlay
+        && !text.is_empty()
+    {
+        show_notice(overlay, &notice_text(text.chars().count()));
+    }
+}
+
+/// Shows `title` as the only toast: the toast that shows now is dismissed
+/// first. A flood of writes then keeps at most two toasts (one leaving,
+/// one new) and a queue never builds up.
+fn show_notice(overlay: &adw::ToastOverlay, title: &str) {
+    if let Some(old) = SHOWN.with_borrow_mut(Option::take) {
+        old.dismiss();
+    }
+    let toast = adw::Toast::builder()
+        .title(title)
+        .timeout(NOTICE_SECONDS)
+        .build();
+    toast.connect_dismissed(|toast| {
+        SHOWN.with_borrow_mut(|shown| {
+            if shown.as_ref() == Some(toast) {
+                *shown = None;
+            }
+        });
+    });
+    SHOWN.with_borrow_mut(|shown| *shown = Some(toast.clone()));
+    overlay.add_toast(toast);
+}
+
+/// The title of the copy notification that shows now, `None` without one.
+pub(crate) fn shown_notice() -> Option<String> {
+    SHOWN.with_borrow(|shown| {
+        shown
+            .as_ref()
+            .map(|t| t.title().map(String::from).unwrap_or_default())
+    })
+}
+
+/// The toast overlay that contains `widget`, if any.
+pub(crate) fn overlay_of(widget: &impl IsA<gtk::Widget>) -> Option<adw::ToastOverlay> {
+    widget
+        .ancestor(adw::ToastOverlay::static_type())
+        .and_downcast()
 }
 
 /// The most bytes that sat reads from a clipboard or sets with

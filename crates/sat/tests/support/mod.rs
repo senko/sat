@@ -1850,6 +1850,27 @@ impl Sat {
         self.try_clipboard_text(which).expect("ClipboardText")
     }
 
+    /// `Notification()`: the text of the copy notification that shows now
+    /// (sat's bookkeeping; empty for none) and the texts of the labels that
+    /// the toast overlay shows around the terminal pane.
+    pub(crate) fn notification(&self) -> (String, Vec<String>) {
+        let reply = self
+            .call("Notification", None, CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("Notification: {e}\nlog:\n{}", self.log()));
+        reply
+            .get::<(String, Vec<String>)>()
+            .expect("Notification replies (sas)")
+    }
+
+    /// Waits until the notification that shows is `want` ("" for none).
+    pub(crate) fn wait_notification(&self, want: &str) {
+        self.wait_for(
+            "the notification",
+            |sat| sat.notification().0,
+            |text| text == want,
+        );
+    }
+
     /// `SetClipboardText(which, text)`.
     pub(crate) fn set_clipboard_text(&self, which: &str, text: &str) {
         self.try_set_clipboard_text(which, text)

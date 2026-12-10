@@ -577,6 +577,11 @@ and reads the selection with `SelectionText`; content comes from
 line length (line mode hands a partial last line to the reader only at
 end of file). Bash turns on bracketed paste at its prompt, so tests that
 paste into a command wait until the command runs. Golden: `selection`.
+The copy notification tests (`Notification`, ADR 0011 addendum) check
+the counts for Ctrl+Shift+C, "Copy Link" (in links.rs) and OSC 52 (also
+from a hidden shell), no notification for PRIMARY, OSC 52 `p`/`s`, no
+selection and `SetClipboardText`, replacement, the timeout (`wait_for`
+with the usual deadline), the focus, and a flood of 3000 OSC 52 writes.
 The selection-clearing tests type, paste and feed output after a drag and
 check `SelectionText`, and that PRIMARY and CLIPBOARD did not change.
 
@@ -753,7 +758,16 @@ A test that fails: run it alone up to 3 times. If it passes and it is in
 the list below, the run counts as green. Any other failure is a real
 failure until shown otherwise.
 
-Known flaky tests: none.
+Known flaky tests:
+
+- `mouse.rs` `touchpad_amounts_add_up_to_whole_steps` (on the list since
+  2026-12-10). Failed once in a full run at a 1-minute load of about 10,
+  never alone (3 of 3): the first wheel report was `^[[<65;1;1M` instead
+  of `^[[<65;5;3M`, so the view had not seen the XTEST motion to cell
+  (4, 2) when the `Scroll` call came. `Xtest::move_to` waits for an X
+  round trip and one frame; the view can get the motion in a later
+  frame. The fix (wait until the view has seen the pointer) is planned
+  for the M6 maintenance pass.
 
 Removed from the list: `dnd.rs`
 `a_shell_moves_within_its_project_with_a_real_drag` (on the list from

@@ -197,6 +197,10 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="which" type="s"/>
       <arg direction="in" name="text" type="s"/>
     </method>
+    <method name="Notification">
+      <arg direction="out" name="shown" type="s"/>
+      <arg direction="out" name="visible" type="as"/>
+    </method>
     <method name="Projects">
       <arg direction="out" name="projects" type="a(tssat)"/>
     </method>
@@ -379,6 +383,11 @@ fn handle_call(
         "LinkHover" | "LinkMenu" => link_call(target, method, params, invocation),
         "ClipboardText" | "SetClipboardText" => {
             clipboard_call(target, method, params, invocation);
+        }
+        "Notification" => {
+            let shown = clipboard::shown_notice().unwrap_or_default();
+            let visible = target.app.toast_texts();
+            invocation.return_value(Some(&(shown, visible).to_variant()));
         }
         "FrameStats" => frame_stats(target, params, invocation),
         "GridSize" | "ViewGeometry" | "FontSize" | "PointerShape" => {
