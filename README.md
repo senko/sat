@@ -10,6 +10,11 @@ its row in the sidebar gets a coloured dot.
 sat uses [libghostty-vt](https://ghostty.org) for terminal emulation and
 GTK 4 with libadwaita for the user interface.
 
+![sat with four projects in the sidebar. Claude Code in "SWB" waits for
+input (orange dot), a command in "Cijene API" has finished (green dot), and
+the visible shell shows the demo of the Rich Python
+library.](docs/screenshot.png)
+
 **Status:** early development. sat is made for one person's daily use. It
 works for that, but expect missing features. [docs/roadmap.md](docs/roadmap.md)
 shows what is done and what is planned.

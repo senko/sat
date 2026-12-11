@@ -3,6 +3,26 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: README screenshot
+
+The README now shows a screenshot (`docs/screenshot.png`, 1402x922,
+compressed with `optipng`, metadata removed). The owner took it on the
+GNOME desktop. To keep private data out of the image, sat ran with
+`--automation`, a demo `HOME` and private XDG directories under
+`tmp/readme-demo/`. The projects came from a state file, and the
+automation interface opened the shells:
+
+- SWB: Claude Code after one short prompt. Its idle notification gave
+  the orange dot (needs you).
+- Cijene API: bash, a command that ended while the shell was hidden
+  (green dot).
+- Fun stuff: bash with `python3 -m rich` (Debian's python3-rich),
+  scrolled to the top of the demo. This is the visible shell.
+- Misc: bash.
+
+The machine has no Korean font, so the Korean line of the Rich demo
+shows boxes. The owner accepted this.
+
 ## 2026-12-11: CI skips one timing-sensitive test
 
 The second CI run got to the tests: 674 of 675 passed in 7.5 min (empty
