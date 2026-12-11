@@ -3,6 +3,30 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: M6 exit test
+
+- Works items 1 to 3: GUI and unit tests (`new_project.rs`,
+  `clipboard.rs`, `links.rs`, `settings.rs`); they pass in the full run
+  on the final code (01c083b; 31 test targets, no failure).
+- Works item 4 (M1 to M5 still hold): the full run, and the throughput
+  cases on 01c083b, release, Xvfb, a 1-minute load of 1.0 to 1.6:
+
+| Case (limit: 3.0 s, gap 150 ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| 100 MB corpus | 1.15 s, 33 ms | 1.10 s, 34 ms | 1.22 s, 33 ms |
+| Corpus, Ctrl held over a link | 1.07 s, 34 ms | 1.18 s, 33 ms | 1.14 s, 33 ms |
+| 100 MB OSC 8 stream | 1.28 s, 18 ms | 1.38 s, 18 ms | 1.25 s, 18 ms |
+
+- Hidden flood: visible view longest gap 18.2 to 18.3 ms, 34 to 36
+  frames; hidden view 0 frames. Ctrl+C to the next output: 0.49 to 0.84
+  ms. The same as at the end of M5: the toast overlay around the pane
+  does not slow down the output.
+
+Owner checks: how the copy notification looks on GNOME Wayland (works
+item 2), and the new-project dialog on the desktop.
+
+M6 is ready for the owner checks.
+
 ## 2026-12-11: M6 maintenance pass
 
 One read-only reviewer on the M6 changes (the whole codebase was reviewed

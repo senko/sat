@@ -556,7 +556,7 @@ ground rules ("Decisions for M5").
 9. The M1 to M4 works lists still hold, including the throughput and
    hidden-flood limits.
 
-## M6: T6, small improvements (in progress)
+## M6: T6, small improvements (done, waiting for the owner checks)
 
 ### Survey (done, 2026-12-10)
 
@@ -585,10 +585,12 @@ The target is small; this section is the record.
    GUI tests.
 3. (done) New project opens its edit dialog (`sat`): GUI tests through the
    real button.
-4. Exit test, maintenance pass on the M6 changes (the whole codebase was
-   reviewed at the end of M5, and nothing else changed since). Includes
-   the harness fix for the flaky `touchpad_amounts_add_up_to_whole_steps`
-   (docs/testing.md, "Flaky tests").
+4. (done) Exit test, maintenance pass on the M6 changes (the whole
+   codebase was reviewed at the end of M5, and nothing else changed
+   since). Includes the harness fix for the flaky
+   `touchpad_amounts_add_up_to_whole_steps` (docs/testing.md, "Flaky
+   tests"). Results in the devlog (2026-12-11, "M6 maintenance pass" and
+   "M6 exit test").
 
 ### Works list (confirmed by the owner, 2026-12-10)
 
