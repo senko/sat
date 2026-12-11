@@ -68,6 +68,13 @@ Pinning, as for the other downloads (ADR 0004):
   that fails only in CI is handled as a failed test (docs/testing.md,
   "Flaky tests"): rerun it, and add it to the known-flaky list only with
   evidence.
+- CI runs a subset of the tests (decision of the owner, 2026-12-11): with
+  `CI=true`, `just test` skips the tests in the justfile's `ci_skip`. A
+  test goes there only when it fails in CI because of timing that the
+  test cannot control, with an entry in the known-flaky list and a
+  backlog item for its cause. The first one:
+  `the_button_opens_the_dialog_with_the_name_selected` (a key typed while
+  the edit dialog opens is lost on a slow machine).
 - Agents do not push, so they do not see CI results. The owner reports a
   failed CI run with its log.
 - The throughput test (ignored) and the owner checks do not run in CI.

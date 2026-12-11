@@ -3,6 +3,25 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: CI skips one timing-sensitive test
+
+The second CI run got to the tests: 674 of 675 passed in 7.5 min (empty
+cache). `new_project.rs` `the_button_opens_the_dialog_with_the_name_selected`
+failed: it typed `x` and `y` into the new project's name, and the name
+was `"y"`.
+
+- Reproduced locally: fails 6 of 6 on 1 CPU (`taskset -c 0`), passes
+  6 of 6 on 4. Probes (removed again) showed that GDK receives the `x`
+  press, but the key controllers on the name row never see it; the `y`
+  arrives. A 1 s pause after the dialog opens makes the test pass. So a
+  key that arrives while the dialog is still opening is lost in GTK or
+  libadwaita. The exact cause is not known; it is in the backlog.
+- The owner decided that CI can run a subset of the tests. The justfile
+  has `ci_skip`; with `CI=true` (`ci.yml` sets it, GitHub sets it too)
+  `just test` passes it to `cargo test`. Local runs are unchanged. The
+  test is on the known-flaky list (docs/testing.md) with the evidence,
+  and ADR 0020 has the rule for `ci_skip`.
+
 ## 2026-12-11: CI fix, `just deps` fetches all crates
 
 The first CI run failed in `just deny`: `cargo deny --offline` runs

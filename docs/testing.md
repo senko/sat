@@ -25,7 +25,10 @@ a normal user, for each push to `main` and each pull request;
 `.github/workflows/audit.yml` runs the advisory check weekly and when the
 dependencies change. The package list in `ci.yml` is the complete list of
 system packages that the build and the tests need; keep it in step when a
-test needs a new program.
+test needs a new program. With `CI=true` (set in `ci.yml`), `just test`
+skips the tests in the justfile's `ci_skip`: tests that fail on the slow
+CI runners because of timing that the test cannot control. Each one has
+an entry in "Flaky tests" below.
 
 Test binaries run with a memory limit of 8 GB (`.cargo/run-capped`, a
 systemd scope; `SAT_MEMORY_MAX` changes it). Temporary files go to `tmp/`
@@ -788,6 +791,20 @@ Known flaky tests:
   for the M6 maintenance pass. The fix is in (`Xtest::move_into_view`);
   the entry leaves the list after the full runs of the next milestone
   pass, as for `dnd.rs`.
+- `new_project.rs` `the_button_opens_the_dialog_with_the_name_selected`
+  (on the list since 2026-12-11; CI skips it, `ci_skip` in the justfile).
+  Failed in the first CI run that got to the tests (4 CPUs): the name was
+  `"y"`, not `"xy"`. Fails every time on 1 CPU (`taskset -c 0 cargo test
+  -p sat --test new_project`, 6 of 6), passes on 4 (6 of 6). The test
+  types `x` and `y` with XTEST right after the dialog opens. GDK receives
+  the `x` press (`GDK_DEBUG=events`), but key controllers on the name row
+  (capture and bubble phase) do not see it, and the entry gets no text;
+  the `y` arrives normally. sat does not make the dialog insensitive or
+  delay it. A pause
+  of 1 s after the dialog opens, before the X focus moves to the window,
+  makes the test pass. So GTK or libadwaita drops a key that arrives while
+  the dialog is still opening (the window's size hints change on each
+  frame then). The exact cause is not known (roadmap backlog).
 
 Removed from the list: `dnd.rs`
 `a_shell_moves_within_its_project_with_a_real_drag` (on the list from

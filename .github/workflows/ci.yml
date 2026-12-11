@@ -23,6 +23,9 @@ env:
   # Incremental artifacts only make the cached target directory larger.
   CARGO_INCREMENTAL: "0"
   DEBIAN_FRONTEND: noninteractive
+  # GitHub sets it too. With CI=true, `just test` skips the tests in the
+  # justfile's `ci_skip`.
+  CI: "true"
 
 jobs:
   check:

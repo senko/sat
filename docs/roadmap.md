@@ -786,8 +786,17 @@ The target is small; this section is the record.
 - Dependencies: `just audit` warns that `serde_derive` 1.0.229 in
   `Cargo.lock` is yanked (found 2026-12-11); `cargo update -p
   serde_derive` and a check run.
-- CI: GitHub runners have 4 CPUs; check the duration of the first runs
-  and whether a GUI test fails there under load (ADR 0020).
+- CI: GitHub runners have 4 CPUs; check the duration of the next runs
+  and whether more GUI tests fail there (ADR 0020). The first run that got
+  to the tests took 7.5 min with an empty cache; 674 of 675 tests passed.
+  The failed one is now in the justfile's `ci_skip`.
+- Edit dialog: a key typed while the dialog is still opening can be lost
+  (found 2026-12-11 in CI; docs/testing.md, "Flaky tests",
+  `the_button_opens_the_dialog_with_the_name_selected`). GDK receives the
+  key, but the name entry does not. Reproduces with the test on 1 CPU.
+  Find the cause (GTK or libadwaita; a debug build of libadwaita, or
+  `GTK_DEBUG`), then decide whether sat can avoid it, and remove the test
+  from `ci_skip`.
 - Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the
   row cache does not help during output; a content check per row could
   (ADR 0006). Also check the survey result that a newline inside a scroll

@@ -31,9 +31,12 @@ fmt-check:
 lint: deps
     cargo clippy --workspace --all-targets --locked -- -D warnings
 
-# Run all tests. A failing test binary does not stop the others.
+# Tests that CI skips (`cargo test` arguments): they fail on the slow CI runners because of timing that the test cannot control. docs/testing.md, "Flaky tests", gives the reasons.
+ci_skip := "--skip the_button_opens_the_dialog_with_the_name_selected"
+
+# Run all tests. A failing test binary does not stop the others. With CI=true (GitHub Actions), skip the tests in ci_skip.
 test: deps
-    cargo test --workspace --locked --no-fail-fast
+    cargo test --workspace --locked --no-fail-fast {{ if env_var_or_default("CI", "") == "true" { "-- " + ci_skip } else { "" } }}
 
 # Check dependency licenses, bans and sources (offline).
 deny: deps
