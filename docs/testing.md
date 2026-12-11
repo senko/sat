@@ -10,9 +10,11 @@ in [ADR 0005](adr/0005-testing-strategy.md).
   commit.
 - `just test`: all tests (`cargo test --workspace --no-fail-fast`).
 - `cargo test -p <crate>`: the tests of one crate (fix rounds).
-- `just deps`: download (once) and link the pinned build inputs. The
-  recipes that build (`lint`, `test`, `build`, `run`, `check`) run it
-  first.
+- `just deps`: download (once) and link the pinned build inputs, and
+  fetch the crates of `Cargo.lock` for all platforms (`cargo fetch`;
+  cargo-deny reads the manifests of the Windows-only crates too). The
+  recipes that build (`lint`, `test`, `build`, `run`, `check`) and `deny`
+  run it first.
 - `just audit`: security advisories of the dependencies (`cargo deny
   check advisories`; needs the network, so not part of `just check`).
 - `tools/install-cargo-deny.sh DIR`: install the pinned cargo-deny.

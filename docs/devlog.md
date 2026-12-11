@@ -3,6 +3,23 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: CI fix, `just deps` fetches all crates
+
+The first CI run failed in `just deny`: `cargo deny --offline` runs
+`cargo metadata`, which needs the manifests of all crates in
+`Cargo.lock`, also the Windows-only ones (`windows-sys`,
+`anstyle-wincon`). A Linux build does not download those. The
+development machine had them from earlier, so the local checks passed;
+any fresh machine failed. Reproduced with an empty `CARGO_HOME`.
+
+- `just deps` now also runs `cargo fetch --locked` (all platforms), and
+  `deny` depends on `deps`. With a warm cache the fetch takes about
+  60 ms, prints nothing and makes no network access (checked with a dead
+  proxy).
+- The rest of the first CI run worked: packages, build user, rustup,
+  `fetch-deps.sh`, `cargo fmt`, and a cold clippy build in 5 min 14 s.
+  The tests did not run yet.
+
 ## 2026-12-11: README for users, CI
 
 The owner plans to make the repository public and asked for a README for

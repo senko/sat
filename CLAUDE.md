@@ -28,9 +28,11 @@ Before you start work, read:
 - `just run`: build the release binary and run it directly (not through
   `cargo run`, whose environment and memory limit the shells would get).
 - `just deps`: download (once) the pinned Zig and libghostty-vt sources
-  into `~/.cache/sat/` and create `deps/` with links to them. Every new
-  checkout or git worktree needs it once; the recipes that build run it
-  automatically. After that, builds need no network.
+  into `~/.cache/sat/` and create `deps/` with links to them, and fetch
+  the crates of `Cargo.lock` for all platforms (cargo-deny needs the
+  Windows-only ones too). Every new checkout or git worktree needs it
+  once; the recipes that build, and `deny`, run it automatically. After
+  that, builds and checks need no network.
 - Use the rustup toolchain in `~/.cargo/bin`. The justfile sets `PATH`.
 - `/tmp` is in memory on the development machine. Temporary files go to
   `tmp/` in the checkout (git-ignored): cargo sets `TMPDIR` to it

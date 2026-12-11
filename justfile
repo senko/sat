@@ -13,10 +13,11 @@ default: check
 # Run every check that must pass before a commit. The tests run last, so a failing test does not skip the other steps.
 check: deps fmt-check lint deny desktop-check test
 
-# Download (once) the pinned Zig and libghostty-vt sources into ~/.cache/sat and link them in deps/.
+# Download (once) the pinned Zig and libghostty-vt sources into ~/.cache/sat and link them in deps/, and the crates of Cargo.lock for all platforms: cargo-deny reads the manifests of crates that no Linux build downloads (Windows).
 deps:
     @mkdir -p tmp
     @tools/fetch-deps.sh
+    @cargo fetch --locked
 
 # Format all code.
 fmt:
@@ -35,7 +36,7 @@ test: deps
     cargo test --workspace --locked --no-fail-fast
 
 # Check dependency licenses, bans and sources (offline).
-deny:
+deny: deps
     cargo deny --offline check licenses bans sources
 
 # Check security advisories (needs network).

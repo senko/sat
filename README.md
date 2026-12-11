@@ -45,8 +45,8 @@ shows what is done and what is planned.
   curl and xz. `just install` also needs `desktop-file-validate`
   (desktop-file-utils).
 - Network access for the first build only: `just deps` downloads Zig
-  0.17.1 and the libghostty-vt 1.0.2 sources, checks their SHA-256 sums
-  and keeps them in `~/.cache/sat`.
+  0.17.1 and the libghostty-vt 1.0.2 sources (checks their SHA-256 sums
+  and keeps them in `~/.cache/sat`) and the Rust crates.
 
 ## Quick start
 
