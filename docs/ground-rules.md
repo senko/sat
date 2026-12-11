@@ -222,3 +222,4 @@ repository. Read them before you start work. The product requirements
   - An example config file, `docs/config.example`, lists every key and
     its default; every key line is a comment.
 - The M6 works list is confirmed (docs/roadmap.md).
+- M6 is accepted (T6 done, 2026-12-11).

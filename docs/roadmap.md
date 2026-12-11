@@ -556,7 +556,7 @@ ground rules ("Decisions for M5").
 9. The M1 to M4 works lists still hold, including the throughput and
    hidden-flood limits.
 
-## M6: T6, small improvements (done, waiting for the owner checks)
+## M6: T6, small improvements (done, accepted by the owner 2026-12-11)
 
 ### Survey (done, 2026-12-10)
 

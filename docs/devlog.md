@@ -3,6 +3,15 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: M6 accepted
+
+- The owner did the M6 owner checks and accepted M6; the report named
+  no details. T6 is done; M6 is closed.
+- Open from M6: the flaky-list entry for
+  `touchpad_amounts_add_up_to_whole_steps` leaves the list after the full
+  runs of the next milestone pass (docs/testing.md).
+- Next: the owner chooses the next target.
+
 ## 2026-12-11: M6 exit test
 
 - Works items 1 to 3: GUI and unit tests (`new_project.rs`,
