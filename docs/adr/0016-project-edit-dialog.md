@@ -128,7 +128,7 @@ directory is the project's directory, and the dialog is where the user sets
 it. A shell that started first would have to be closed and reopened after
 a directory change.
 
-- `App::new_project_dialog` (the button) adds the project and calls
+- `App::new_project_with_dialog` (the button) adds the project and calls
   `open_edit(project, first_shell = true)`. The flag lives in the dialog's
   `Form`.
 - The shell opens in the `closed` handler of the dialog, in

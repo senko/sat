@@ -37,7 +37,7 @@ use x11rb::{
     rust_connection::{DefaultStream, RustConnection},
 };
 
-use super::Sat;
+use super::{Bounds, Sat};
 
 /// Left mouse button.
 pub(crate) const LEFT: u8 = 1;
@@ -223,6 +223,20 @@ impl<'a> Xtest<'a> {
         };
         let (x, y) = (screen(self.origin.0, x), screen(self.origin.1, y));
         self.fake(xproto::MOTION_NOTIFY_EVENT, 0, x, y);
+    }
+
+    /// Moves the pointer to `point` (window surface coordinates) inside
+    /// the view of shell `id` (bounds `view`) and waits until the view has
+    /// stored that position. Use it before an automation call that reads
+    /// the stored position (`Scroll`); the frame wait of [`Xtest::move_to`]
+    /// does not guarantee that the view has the motion yet. The wait cannot
+    /// tell a new position from an old one within its tolerance (1.5
+    /// pixels): use it for the first move into the view, or for a target
+    /// farther than that from the previous one.
+    pub(crate) fn move_into_view(&self, id: u64, view: Bounds, point: (f64, f64)) {
+        self.move_to(point);
+        self.sat
+            .wait_pointer_at(id, (point.0 - view.x, point.1 - view.y));
     }
 
     /// Presses a mouse button.

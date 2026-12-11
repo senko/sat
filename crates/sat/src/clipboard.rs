@@ -3,6 +3,13 @@
 //! selection (set when a selection ends, pasted by the middle button, OSC
 //! 52 with the target `p` or `s`).
 //!
+//! The copy notification ("N characters copied", ADR 0011 addendum):
+//! [`copy_with_notice`] writes the CLIPBOARD and calls `show_notice`,
+//! which shows an `AdwToast` in a toast overlay and keeps it in the
+//! thread-local `SHOWN`; [`shown_notice`] reads that record for the
+//! automation interface. `TerminalView::copy_to_clipboard` finds the
+//! overlay of a view.
+//!
 //! Clipboard content is untrusted input from other applications: only text
 //! is read, and what the terminal does with it is limited by
 //! [`sat_term::Screen::encode_paste`] (sanitizing, 64 MiB at most).
@@ -120,13 +127,6 @@ pub(crate) fn shown_notice() -> Option<String> {
             .as_ref()
             .map(|t| t.title().map(String::from).unwrap_or_default())
     })
-}
-
-/// The toast overlay that contains `widget`, if any.
-pub(crate) fn overlay_of(widget: &impl IsA<gtk::Widget>) -> Option<adw::ToastOverlay> {
-    widget
-        .ancestor(adw::ToastOverlay::static_type())
-        .and_downcast()
 }
 
 /// The most bytes that sat reads from a clipboard or sets with

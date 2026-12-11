@@ -1388,6 +1388,35 @@ impl Sat {
             .0
     }
 
+    /// `PointerPosition(id)`: the position that the view of shell `id`
+    /// stored from its last pointer event, in view coordinates; `None`
+    /// when it has none.
+    pub(crate) fn pointer_position(&self, id: u64) -> Option<(f64, f64)> {
+        let reply = self
+            .call("PointerPosition", Some(&(id,).to_variant()), CALL_TIMEOUT)
+            .unwrap_or_else(|e| panic!("PointerPosition({id}): {e}\nlog:\n{}", self.log()));
+        let (known, x, y) = reply
+            .get::<(bool, f64, f64)>()
+            .expect("PointerPosition replies (bdd)");
+        known.then_some((x, y))
+    }
+
+    /// Waits until the view of shell `id` has stored a pointer position
+    /// within 1.5 pixels of `at`, a point in view coordinates (1.5: XTEST
+    /// positions are whole pixels).
+    pub(crate) fn wait_pointer_at(&self, id: u64, at: (f64, f64)) {
+        const TOLERANCE: f64 = 1.5;
+        self.wait_for(
+            &format!("the view's pointer at {at:?}"),
+            |sat| sat.pointer_position(id),
+            |p| {
+                p.is_some_and(|(x, y)| {
+                    (x - at.0).abs() <= TOLERANCE && (y - at.1).abs() <= TOLERANCE
+                })
+            },
+        );
+    }
+
     /// Waits until the pointer shape over the view of shell `id` is `want`.
     /// One frame after an XTEST event, GDK may not have delivered it yet
     /// (it holds motion events until a frame's flush phase): read state
@@ -2065,6 +2094,39 @@ fn name_has_owner(client: &gio::DBusConnection, name: &str) -> bool {
 }
 
 // Helpers that several test binaries repeated.
+
+/// Widget names of the "New Project" button and of the project edit dialog
+/// (ADR 0016).
+pub(crate) const NEW_PROJECT_BUTTON: &str = "new-project";
+pub(crate) const DIALOG_SAVE: &str = "dialog-save";
+pub(crate) const DIALOG_CANCEL: &str = "dialog-cancel";
+pub(crate) const DIALOG_NAME: &str = "project-name";
+pub(crate) const DIALOG_DIR: &str = "project-dir";
+pub(crate) const DIALOG_DELETE: &str = "delete-project";
+
+/// Clicks the "New Project" button of a sat that started empty. The new
+/// project has ID 2 (the first run's is 1) and the dialog is open when this
+/// returns, with no shell.
+pub(crate) fn click_new_project(sat: &Sat) {
+    sat.activate_widget(NEW_PROJECT_BUTTON);
+    sat.wait_widget(DIALOG_SAVE);
+    assert_eq!(sat.projects().len(), 2);
+    assert!(sat.shells().is_empty(), "no shell while the dialog is open");
+}
+
+/// Waits for the one shell that the closed dialog opens, shown and with the
+/// keyboard focus, and its prompt. Returns its ID.
+pub(crate) fn wait_first_shell(sat: &Sat) -> u64 {
+    sat.wait_no_widget(DIALOG_SAVE);
+    let shells = sat.wait_for("the first shell", Sat::shells, |s| !s.is_empty());
+    assert_eq!(shells.len(), 1, "{shells:?}");
+    let shell = *shells.first().expect("one shell");
+    sat.wait_for("the shell shown with the focus", Sat::visible_shell, |&v| {
+        v == (shell, true)
+    });
+    sat.expect_text(shell, "$", WAIT);
+    shell
+}
 
 /// Time that the shell or a resize may take. A failing test waits this
 /// long; a passing one does not.

@@ -355,7 +355,7 @@ fn the_wheel_goes_to_the_program_not_to_the_scrollback_or_arrow_keys() {
     let cells = sat.cells(SHELL);
     fill_scrollback(&sat);
     assert!(sat.at_bottom());
-    x.move_to(cells.center(4, 2));
+    x.move_into_view(SHELL, cells.view, cells.center(4, 2));
     let got = reports(&sat, || x.wheel(xtest::WHEEL_UP, 3));
     assert_eq!(got, sgr(64, 5, 3, 'M').repeat(3));
     assert!(sat.at_bottom(), "{:?}", sat.scroll_position(SHELL));
@@ -824,7 +824,8 @@ fn touchpad_amounts_add_up_to_whole_steps() {
     // controller (`ScrollAmount::Steps`).
     let sat = Sat::start_cat_modes("m-fraction", "1000;1006");
     let x = Xtest::connect(&sat);
-    x.move_to(sat.cells(SHELL).center(4, 2));
+    let cells = sat.cells(SHELL);
+    x.move_into_view(SHELL, cells.view, cells.center(4, 2));
     // Two half steps: exactly one report.
     let got = reports(&sat, || {
         sat.scroll(SHELL, 0.5);

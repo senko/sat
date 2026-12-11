@@ -333,7 +333,21 @@ view methods.
 
 - `Notification() -> (s, as)`: the text of the copy notification that
   shows now (empty for none; sat's own record, cleared when the toast is
-  dismissed), and the texts of the labels that the toast overlay shows
-  outside the terminal pane (what is really in the widget tree; a toast
-  that is leaving can still be there for the length of its animation).
+  dismissed), and the texts of the labels under the children of the toast
+  overlay other than the stack (what is really in the widget tree; a
+  toast that is leaving can still be there for the length of its
+  animation).
   See ADR 0011 addendum "the copy notification".
+
+## Addendum (2026-12-11): the stored pointer position (M6 maintenance)
+
+- `PointerPosition(id) -> (b, dd)`: whether the view of shell `id` has a
+  stored pointer position, and that position in view coordinates. The
+  view stores it at each pointer event and at the enter of the pointer;
+  the leave does not clear it. `Scroll` (and any code that calls
+  `on_scroll` without a position) uses it.
+- Why: `Scroll` is not ordered with XTEST events. After an
+  `Xtest::move_to` the view can get the motion in a later frame, and a
+  `Scroll` call then uses the old position. Tests wait with
+  `Sat::wait_pointer_at` (through `Xtest::move_into_view`) before such a
+  call.

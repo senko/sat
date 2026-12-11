@@ -3,6 +3,35 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: M6 maintenance pass
+
+One read-only reviewer on the M6 changes (the whole codebase was reviewed
+at the end of M5, and nothing else changed since), one implementer, a
+review of the result.
+
+- `TerminalView::copy_to_clipboard` is the one view call for the copy
+  notification (Ctrl+Shift+C and "Copy Link"); `clipboard::overlay_of` is
+  gone. The `clipboard.rs` module comment describes the notification.
+- `App::new_project_dialog` is now `App::new_project_with_dialog` (the
+  feature 3 entry below uses the old name).
+- The `toast_texts` comment and the ADR 0009 addendum say exactly which
+  labels `Notification` reports.
+- Tests: the New Project button helpers and the dialog widget names moved
+  into `tests/support` (used by `new_project.rs` and `sidebar.rs`).
+- Harness fix for the flaky `touchpad_amounts_add_up_to_whole_steps`: new
+  automation method `PointerPosition(id)` (the view's stored pointer,
+  ADR 0009), `Sat::wait_pointer_at` and `Xtest::move_into_view`, which
+  waits until the view has stored the pointer at the target. The two
+  tests that call `Scroll` after a pointer move use it. Tests that send
+  XTEST keys or clicks after a move need no wait: X events stay in
+  order. The test stays on the known-flaky list until the full runs of
+  the next milestone pass (as `dnd.rs` did).
+- Not changed: `shown_notice` (the binding returns `Option<GString>`);
+  `project_dialog.rs` keeps its own widget-name constants.
+- Review: no bugs. Two comment fixes: `move_into_view` states that its
+  wait cannot tell a new position from an old one within 1.5 pixels, and
+  two rewrapped comments.
+
 ## 2026-12-10: M6 feature 3, new project opens its edit dialog
 
 - A click on "New Project" adds "New Project" (home directory) and opens

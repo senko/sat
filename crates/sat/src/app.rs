@@ -11,7 +11,7 @@
 //!   the sidebar, and its edit dialog opens at once. The project's first
 //!   shell opens when the dialog closes (Save, Cancel, Escape), in the
 //!   directory that the dialog saved; Delete removes the project and no
-//!   shell opens ([`App::new_project_dialog`]). The automation method
+//!   shell opens ([`App::new_project_with_dialog`]). The automation method
 //!   `NewProject` and the new-shell key without a project use
 //!   [`App::new_project`]: one shell at once, no dialog.
 //! - New shell: at the end of its project, in the project's directory
@@ -213,9 +213,9 @@ impl App {
         &self.window
     }
 
-    /// The texts of the labels in the toast overlay outside the terminal
-    /// pane: what the user sees as the copy notification. For the
-    /// automation interface.
+    /// The texts of the labels under the children of the toast overlay
+    /// other than the stack: what the user sees as the copy notification.
+    /// For the automation interface.
     pub(crate) fn toast_texts(&self) -> Vec<String> {
         let mut texts = Vec::new();
         let mut child = self.toasts.first_child();
@@ -289,7 +289,7 @@ impl App {
     /// directory) and opens its edit dialog. The first shell opens when the
     /// dialog closes ([`App::first_shell_after_dialog`]). Ignored while a
     /// dialog is open.
-    pub(crate) fn new_project_dialog(self: &Rc<Self>) {
+    pub(crate) fn new_project_with_dialog(self: &Rc<Self>) {
         if self.dialog_open() {
             log::debug!("new project: a dialog is already open");
             return;
@@ -644,7 +644,7 @@ impl App {
     }
 
     /// Opens the edit dialog; with `first_shell` the project's first shell
-    /// opens when the dialog closes (see [`App::new_project_dialog`]).
+    /// opens when the dialog closes (see [`App::new_project_with_dialog`]).
     fn open_edit(self: &Rc<Self>, project: ProjectId, first_shell: bool) {
         if self.dialog_open() {
             log::debug!("edit project {project}: a dialog is already open");
@@ -1002,7 +1002,7 @@ fn sidebar_actions(weak: &Weak<App>) -> Actions {
         }),
         new_project: Box::new(move || {
             if let Some(app) = new_project.upgrade() {
-                app.new_project_dialog();
+                app.new_project_with_dialog();
             }
         }),
     }

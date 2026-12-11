@@ -36,7 +36,7 @@ struct Form {
     dialog: adw::Dialog,
     project: ProjectId,
     /// The dialog of a new project: its first shell opens when the dialog
-    /// closes (`App::new_project_dialog`).
+    /// closes (`App::new_project_with_dialog`).
     first_shell: bool,
     /// The directory as stored when the dialog opened. Left unchanged, it
     /// does not block Save, also when it no longer exists (a moved or

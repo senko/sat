@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use gtk::{gio, glib::prelude::*};
 use support::{
-    RowInfo, SHELL, STATE_FILE, Sat, WAIT, expect_cwd, expected_grid, remote, wait_gone,
+    DIALOG_CANCEL, RowInfo, SHELL, STATE_FILE, Sat, WAIT, click_new_project, expect_cwd,
+    expected_grid, remote, wait_first_shell, wait_gone,
 };
 
 /// Ends shell `id` with `exit` and waits until it is gone.
@@ -94,17 +95,14 @@ fn the_buttons_open_shells_in_the_project_directory() {
     let home = sat.home();
     // "New Project": a project in $HOME; its edit dialog opens, and the
     // shell opens when Cancel closes it (M6, tests/new_project.rs).
-    sat.activate_widget("new-project");
-    sat.wait_widget("dialog-cancel");
-    sat.activate_widget("dialog-cancel");
-    sat.wait_for("the first shell", Sat::shells, |s| s.len() == 1);
+    click_new_project(&sat);
+    sat.activate_widget(DIALOG_CANCEL);
+    assert_eq!(wait_first_shell(&sat), 1);
     let projects = sat.projects();
     assert_eq!(projects.len(), 2, "{projects:?}");
     assert_eq!(projects[1].name, "New Project");
     assert_eq!(projects[1].dir, home.to_str().expect("UTF-8 path"));
     assert_eq!(projects[1].shells, [1]);
-    sat.wait_for("the shell shown", Sat::visible_shell, |&v| v == (1, true));
-    sat.expect_text(1, "$", WAIT);
     expect_cwd(&sat, 1, &home, "np");
     // "+" of the first project: a shell at its end, shown.
     sat.activate_widget(&format!("new-shell-{}", projects[0].id));

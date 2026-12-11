@@ -260,6 +260,14 @@ impl TerminalView {
         }
     }
 
+    /// The pointer position that the view stored from its last pointer
+    /// event, in view coordinates. The leave of the pointer does not clear
+    /// it; `on_scroll` without a position uses it. For the automation
+    /// interface.
+    pub(crate) fn pointer_position(&self) -> Option<(f64, f64)> {
+        self.imp().pointer.get()
+    }
+
     /// The name of the pointer shape over the view (empty when it has
     /// none). For the automation interface.
     pub(crate) fn pointer_shape(&self) -> String {
@@ -650,15 +658,20 @@ impl TerminalView {
         };
         match terminal.selected_text() {
             Ok(Some(text)) if !text.is_empty() => {
-                clipboard::copy_with_notice(
-                    &self.display(),
-                    clipboard::overlay_of(self).as_ref(),
-                    &text,
-                );
+                self.copy_to_clipboard(&text);
             }
             Ok(_) => {}
             Err(e) => log::warn!("cannot read the selection: {e}"),
         }
+    }
+
+    /// Copies `text` to the CLIPBOARD and shows the copy notification in
+    /// the toast overlay that contains the view (ADR 0011 addendum).
+    pub(super) fn copy_to_clipboard(&self, text: &str) {
+        let overlay: Option<adw::ToastOverlay> = self
+            .ancestor(adw::ToastOverlay::static_type())
+            .and_downcast();
+        clipboard::copy_with_notice(&self.display(), overlay.as_ref(), text);
     }
 
     /// Pastes the text of a clipboard into the shell. The read is

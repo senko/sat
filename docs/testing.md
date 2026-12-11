@@ -389,6 +389,13 @@ The helper is `support::xtest::Xtest` (`x11rb`, a dev-dependency):
   held during pointer events; the X server puts it into their state),
   `with_keys(modifiers, f)`, `drag(from, to)` (left button) and
   `drag_with(button, from, to)`, which leave the button down.
+  `move_into_view(id, view_bounds, point)` moves and then waits until the
+  view has stored the pointer there (`PointerPosition`,
+  `Sat::wait_pointer_at`, 1.5 pixels tolerance). Use it before an
+  automation call that reads the view's stored pointer (`Scroll`); keep
+  `move_to` for the sidebar, targets outside a view, and steps that use
+  real X events (their position is in the event, and XTEST events stay in
+  order).
   `focus_window` and `focus_other_window` set the X input focus (the test
   display has no window manager); `activate_with_press(button)` sets it
   to sat's window and sends the press with no wait in between, as mutter
@@ -767,7 +774,9 @@ Known flaky tests:
   (4, 2) when the `Scroll` call came. `Xtest::move_to` waits for an X
   round trip and one frame; the view can get the motion in a later
   frame. The fix (wait until the view has seen the pointer) is planned
-  for the M6 maintenance pass.
+  for the M6 maintenance pass. The fix is in (`Xtest::move_into_view`);
+  the entry leaves the list after the full runs of the next milestone
+  pass, as for `dnd.rs`.
 
 Removed from the list: `dnd.rs`
 `a_shell_moves_within_its_project_with_a_real_drag` (on the list from
