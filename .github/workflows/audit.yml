@@ -1,0 +1,54 @@
+# Security advisories of the dependencies, the command of `just audit`
+# (ADR 0020). Weekly, because new advisories appear without a change in
+# this repository. Needs no GTK: cargo-deny reads Cargo.lock and the
+# advisory database.
+name: Audit
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - deny.toml
+      - rust-toolchain.toml
+      - tools/install-cargo-deny.sh
+      - .github/workflows/audit.yml
+  pull_request:
+    paths:
+      - Cargo.lock
+      - deny.toml
+      - rust-toolchain.toml
+      - tools/install-cargo-deny.sh
+      - .github/workflows/audit.yml
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  advisories:
+    name: cargo deny check advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust (the toolchain of rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Install cargo-deny
+        run: tools/install-cargo-deny.sh "$HOME/.cargo/bin"
+
+      - name: cargo deny check advisories
+        run: cargo deny check advisories

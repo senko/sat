@@ -783,6 +783,11 @@ The target is small; this section is the record.
   cause not known.
 - The shell inherits sat's environment as is (including `GDK_*` and
   `GSK_*` when they are set); decide whether to remove toolkit variables.
+- Dependencies: `just audit` warns that `serde_derive` 1.0.229 in
+  `Cargo.lock` is yanked (found 2026-12-11); `cargo update -p
+  serde_derive` and a check run.
+- CI: GitHub runners have 4 CPUs; check the duration of the first runs
+  and whether a GUI test fails there under load (ADR 0020).
 - Renderer: in libghostty-vt 1.0.2 a scroll marks all rows dirty, so the
   row cache does not help during output; a content check per row could
   (ADR 0006). Also check the survey result that a newline inside a scroll

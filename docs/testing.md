@@ -15,6 +15,15 @@ in [ADR 0005](adr/0005-testing-strategy.md).
   first.
 - `just audit`: security advisories of the dependencies (`cargo deny
   check advisories`; needs the network, so not part of `just check`).
+- `tools/install-cargo-deny.sh DIR`: install the pinned cargo-deny.
+
+CI ([ADR 0020](adr/0020-continuous-integration.md)):
+`.github/workflows/ci.yml` runs `just check` in a Debian 13 container, as
+a normal user, for each push to `main` and each pull request;
+`.github/workflows/audit.yml` runs the advisory check weekly and when the
+dependencies change. The package list in `ci.yml` is the complete list of
+system packages that the build and the tests need; keep it in step when a
+test needs a new program.
 
 Test binaries run with a memory limit of 8 GB (`.cargo/run-capped`, a
 systemd scope; `SAT_MEMORY_MAX` changes it). Temporary files go to `tmp/`

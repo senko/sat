@@ -1,0 +1,99 @@
+# `just check` on Debian 13, the platform of sat (ADR 0020).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  # Incremental artifacts only make the cached target directory larger.
+  CARGO_INCREMENTAL: "0"
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  check:
+    name: just check (Debian 13)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # GTK 4.18 and libadwaita 1.7 are in Debian 13, not in the Ubuntu of the
+    # runner. --init: a real PID 1 reaps the orphans of the tests (the
+    # default handler of the link tests double-forks).
+    container:
+      image: debian:trixie
+      options: --init
+    steps:
+      - name: Install system packages
+        # Build: compiler, pkg-config, GTK and libadwaita headers, just, and
+        # curl and xz for tools/fetch-deps.sh. Tests: Xvfb, dbus-daemon,
+        # the fonts of crates/sat/tests/fonts/fonts.conf, desktop-file-validate,
+        # tput and infocmp, kill, vim (mouse_vim.rs). With recommends, as on
+        # a desktop system (icon theme, GSettings schemas, pixbuf loaders).
+        run: |
+          apt-get update
+          apt-get install --yes \
+            build-essential pkg-config libgtk-4-dev libadwaita-1-dev \
+            just curl ca-certificates xz-utils git zstd \
+            xvfb dbus-daemon desktop-file-utils \
+            fonts-dejavu-mono fonts-noto-color-emoji fonts-droid-fallback \
+            fontconfig-config ncurses-bin procps vim
+          # The X socket directory: systemd-tmpfiles creates it on a real
+          # system; Xvfb, which runs as the user below, cannot.
+          mkdir -p /tmp/.X11-unix
+          chmod 1777 /tmp/.X11-unix
+
+      - name: Create the build user
+        # The checks run as a normal user, as on a development machine: the
+        # GUI tests wait for the `$` of bash's prompt, which is `#` for root.
+        run: useradd --create-home --shell /bin/bash ci
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache the downloads of tools/fetch-deps.sh
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/ci/.cache/sat/downloads
+          key: fetch-deps-${{ hashFiles('tools/fetch-deps.sh') }}
+
+      - name: Cache the cargo registry and the target directory
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /home/ci/.cargo/registry/index
+            /home/ci/.cargo/registry/cache
+            /home/ci/.cargo/git/db
+            target
+            !target/tmp
+          key: cargo-debian13-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: cargo-debian13-
+
+      - name: Give the checkout and the caches to the build user
+        run: chown -R ci:ci "$GITHUB_WORKSPACE" /home/ci
+
+      - name: Install Rust (the toolchain of rust-toolchain.toml)
+        run: |
+          runuser -u ci -- sh -c "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path"
+          runuser -u ci -- /home/ci/.cargo/bin/rustup toolchain install
+
+      - name: Install cargo-deny
+        run: tools/install-cargo-deny.sh /usr/local/bin
+
+      - name: just check
+        # The justfile puts $HOME/.cargo/bin first in PATH.
+        run: runuser -u ci -- just check

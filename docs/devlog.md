@@ -3,6 +3,33 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-11: README for users, CI
+
+The owner plans to make the repository public and asked for a README for
+users and for CI.
+
+- A scan before publication found no secrets, keys or machine data in
+  any commit of any branch (including binary fixtures and deleted files).
+  The Claude Code fixture is scrubbed; the author email in the commits,
+  the name in `LICENSE` and the app ID `net.senko.Sat` are public on
+  purpose.
+- README: features, requirements, quick start (Debian 13 packages,
+  rustup, `just install`), the sidebar, keys and mouse, configuration,
+  development (test packages, the pinned cargo-deny), how sat is made,
+  a table of the docs, license.
+- CI (ADR 0020): `ci.yml` runs `just check` in a `debian:trixie`
+  container (`--init`) as a normal user, with caches for the
+  `fetch-deps.sh` downloads, the cargo registry and the target
+  directory. `audit.yml` runs `cargo deny check advisories` weekly and
+  when the dependencies change. Actions are pinned by commit SHA;
+  `tools/install-cargo-deny.sh` installs cargo-deny 0.20.2 after a
+  SHA-256 check.
+- Not run here: no container runtime on the development machine, so the
+  workflows are untested until the first push. `just check` passed
+  locally (675 tests, 52 s with a warm build).
+- `just audit` passes, with a warning: `serde_derive` 1.0.229 is yanked
+  (backlog).
+
 ## 2026-12-11: M6 accepted
 
 - The owner did the M6 owner checks and accepted M6; the report named

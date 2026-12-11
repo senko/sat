@@ -36,6 +36,10 @@ Before you start work, read:
   `tmp/` in the checkout (git-ignored): cargo sets `TMPDIR` to it
   (`.cargo/config.toml`). Agents keep scratch files there or in `out/`,
   not in `/tmp`.
+- CI (GitHub Actions, `.github/workflows/`, ADR 0020) runs `just check`
+  in a Debian 13 container. It does not replace the local checks. Agents
+  do not push and do not see CI results; the owner reports failures. A
+  test that needs a new system program: add its package to `ci.yml`.
 - Test binaries and `cargo run` run with a memory limit of 8 GB
   (`.cargo/run-capped`; `SAT_MEMORY_MAX` changes it).
 - One command per Bash call. Do not chain commands with `&&`.
