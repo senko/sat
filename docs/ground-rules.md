@@ -223,3 +223,12 @@ repository. Read them before you start work. The product requirements
     its default; every key line is a comment.
 - The M6 works list is confirmed (docs/roadmap.md).
 - M6 is accepted (T6 done, 2026-12-11).
+
+## Decisions for M7 (2026-12-12)
+
+- T7, selection autoscroll (targets.md): a selection drag at or past the
+  top or bottom edge of the terminal scrolls the view, as in other
+  terminals.
+- Speed: fixed, one row every 15 ms (about 65 rows per second), as in
+  Ghostty. The speed does not depend on the distance past the edge.
+- The M7 works list is confirmed (docs/roadmap.md).

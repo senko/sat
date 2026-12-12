@@ -111,7 +111,9 @@ PgDn and Ctrl+Q.
 ### Mouse
 
 - Drag to select text. Double click selects a word, triple click a line.
-  The selection is also the primary selection: a middle click pastes it.
+  Drag to the top or bottom edge of the terminal, or past it, to scroll
+  while you select. The selection is also the primary selection: a middle
+  click pastes it.
 - Hold Ctrl to show the links. Ctrl+click opens a link; a right click on a
   link opens a menu with "Open Link" and "Copy Link".
 - When a program uses the mouse (vim, htop and others), add Shift: Shift

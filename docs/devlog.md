@@ -3,6 +3,55 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-12: M7 feature 1, selection autoscroll
+
+The owner asked for it: a mouse selection could not reach beyond the
+visible screen. New target T7 and milestone M7; the owner confirmed the
+works list and chose a fixed speed as in Ghostty (ground rules,
+"Decisions for M7").
+
+- Survey: libghostty-vt's selection gesture already has autoscroll. After
+  a drag it says whether to scroll up or down; an `AutoscrollTickEvent`
+  scrolls the viewport one row and continues the drag. The embedder runs
+  the timer (Ghostty: 15 ms).
+- `sat-term`: `Screen::selection_autoscroll` and
+  `Screen::selection_autoscroll_tick`. A tick sets the new selection only
+  when it differs from the set one (`Selection::equals`), so a pointer
+  held past the top of the scrollback causes no redraws.
+- `sat`: a 15 ms GLib timer in the view while the drag asks to scroll. It
+  runs without pointer motion and stops when the drag no longer asks, at
+  the release, at a press, at a lost release, when the view is unmapped
+  and when the shell has ended. Edge zones of 2 logical pixels at the top
+  and bottom of the view (`autoscroll_y`): libghostty-vt's own zone at the
+  bottom is less than 1 pixel, which misses the last pixel row of a
+  maximized window whose grid fills the view exactly. New automation
+  method `SelectionAutoscroll` (ADR 0009 addendum). Design in the ADR 0011
+  addendum "autoscroll".
+- Tests: unit tests for the tick (up, down, the ends of the autoscroll,
+  the top of the scrollback, the alternate screen, word and line drags,
+  output between ticks) and the edge zones; autoscroll ticks in the
+  hostile-input replay; `tests/autoscroll.rs` with XTEST (9 cases, one per
+  works item, Shift+drag while a program has the mouse, a switch of
+  shells, typing, and the last pixel row of a view of exactly 20 rows,
+  which fails without sat's zone). A first version of the downward test
+  pressed in column 0 and resized the sidebar instead (the backlog item of
+  M4); docs/testing.md now says so.
+- Review: no bugs. Fixed: the tick took its position only from the
+  legacy controller's motion events; `pointer_drag` now stores it too. A
+  test assertion that a slow runner could fail (`offset > 0`) is gone.
+  The reviewer's note on the skipped `set_selection` led to the
+  `Selection::equals` check: the first version compared the scroll
+  position before and after the tick, which missed output that moved the
+  rows between two ticks, and a full scrollback, where output moves no
+  scroll position. Not changed: after a lost release at the top of the
+  scrollback the timer ticks without effect until the next motion or
+  press (no redraws); Ghostty also ticks while the pointer is held past
+  the edge.
+- `just check` on the final code: 692 tests pass, no failure.
+- Owner check (works item 7): the feel on GNOME Wayland, and the bottom
+  edge of a maximized window.
+- Next: M7 item 2, exit test and maintenance pass on the M7 changes.
+
 ## 2026-12-11: README screenshot
 
 The README now shows a screenshot (`docs/screenshot.png`, 1402x922,

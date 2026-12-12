@@ -150,10 +150,19 @@ fn feed_and_check(bytes: &[u8], what: &str) {
                 screen.selection_release(at(from.0, from.1)).expect(what);
             }
             screen.selection_drag(at(to.0, to.1)).expect(what);
+            // Both ends are at or past an edge of the grid (1 x 1 pixel
+            // cells after the last resize): autoscroll ticks, before and
+            // after output.
+            screen
+                .selection_autoscroll_tick(at(to.0, to.1))
+                .expect(what);
             let _ = screen
                 .selected_text()
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
             screen.feed(bytes.get(..bytes.len().min(512)).unwrap_or(&[]));
+            screen
+                .selection_autoscroll_tick(at(to.0, to.1))
+                .expect(what);
             let _ = screen
                 .selected_text()
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -592,6 +601,9 @@ fn random_streams_do_not_panic() {
                 screen
                     .selection_drag(at(11))
                     .unwrap_or_else(|e| panic!("seed {seed}: drag: {e}"));
+                screen
+                    .selection_autoscroll_tick(at(11))
+                    .unwrap_or_else(|e| panic!("seed {seed}: autoscroll: {e}"));
                 screen
                     .selection_release(at(13))
                     .unwrap_or_else(|e| panic!("seed {seed}: release: {e}"));

@@ -481,6 +481,35 @@ impl Terminal {
         self.select_with(|screen| screen.selection_drag(p));
     }
 
+    /// Tells whether the selection drag asks to scroll the viewport (the
+    /// pointer is at or past the top or bottom edge of the grid).
+    pub(crate) fn selection_autoscroll(&self) -> bool {
+        self.shared
+            .state
+            .borrow()
+            .session
+            .screen()
+            .selection_autoscroll()
+    }
+
+    /// One step of the selection autoscroll with the pointer at `p`:
+    /// scrolls one row and extends the selection, and redraws. Returns
+    /// whether the drag still asks to scroll (`false` after an error).
+    pub(crate) fn selection_autoscroll_tick(&self, p: Pointer) -> bool {
+        let result = self
+            .shared
+            .state
+            .borrow_mut()
+            .session
+            .screen_mut()
+            .selection_autoscroll_tick(p);
+        after_output(&self.shared);
+        result.unwrap_or_else(|e| {
+            log::warn!("selection autoscroll: {e}");
+            false
+        })
+    }
+
     /// The left button went up at `p`.
     pub(crate) fn selection_release(&self, p: Pointer) {
         self.select_with(|screen| screen.selection_release(p));

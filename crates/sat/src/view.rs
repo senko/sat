@@ -226,14 +226,17 @@ mod imp {
         /// empty before the first update).
         pub(super) shape: Cell<&'static str>,
         /// The last pointer position in view coordinates (for the wheel
-        /// reports of the automation interface, and the release of
-        /// [`super::TerminalView::cancel_buttons`]).
+        /// reports of the automation interface, the release of
+        /// [`super::TerminalView::cancel_buttons`], and the ticks of the
+        /// selection autoscroll).
         pub(super) pointer: Cell<Option<(f64, f64)>>,
         /// The handler of the scale changes of the surface.
         pub(super) surface_scale: RefCell<Option<glib::SignalHandlerId>>,
         /// The start of the clock that times the clicks of the selection
         /// gesture (set at the first press).
         pub(super) epoch: OnceCell<Instant>,
+        /// The timer of the selection autoscroll, while it runs.
+        pub(super) autoscroll: RefCell<Option<glib::SourceId>>,
         /// Draw times for the automation interface's `FrameStats`.
         pub(super) frames: Cell<super::FrameStats>,
         /// Counts this view in `live::VIEWS` (set at construction).

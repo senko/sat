@@ -351,3 +351,11 @@ view methods.
   `Scroll` call then uses the old position. Tests wait with
   `Sat::wait_pointer_at` (through `Xtest::move_into_view`) before such a
   call.
+
+## Addendum (2026-12-12): the selection autoscroll (M7)
+
+- `SelectionAutoscroll(id) -> b`: whether the timer of the selection
+  autoscroll of the view of shell `id` runs (ADR 0011 addendum
+  "autoscroll"). Tests wait for it (`Sat::wait_autoscroll`) to show that
+  the scrolling stopped: without the timer the view cannot scroll, so no
+  fixed pause is needed.

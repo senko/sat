@@ -42,10 +42,11 @@
 //!   reporting: left press, drag and release go to the selection gesture of
 //!   libghostty-vt (`sat_term::Screen::selection_press` and friends): a
 //!   drag selects cells, a double click a word, a triple click a line, a
-//!   plain click clears the selection. When the button goes up and a
-//!   selection exists, its text becomes the PRIMARY selection. The middle
-//!   button pastes the PRIMARY selection. The right button elsewhere than
-//!   on a link does nothing.
+//!   plain click clears the selection. A drag at the top or bottom edge of
+//!   the view scrolls it (see "Autoscroll" below). When the button goes up
+//!   and a selection exists, its text becomes the PRIMARY selection. The
+//!   middle button pastes the PRIMARY selection. The right button
+//!   elsewhere than on a link does nothing.
 //!
 //! Motion without a button goes to the program while it has the mouse (the
 //! encoder sends it only in mode 1003). The back and forward buttons are
@@ -59,6 +60,20 @@
 //! `Terminal::program_has_mouse` (output, scrolling, the switch-off at the
 //! prompt), and when the shown link changes.
 //!
+//! Autoscroll (M7): while sat's selection drag is at the top edge of the
+//! view (its first [`AUTOSCROLL_EDGE`] pixels) or above it, or at the
+//! bottom edge (its last [`AUTOSCROLL_EDGE`] pixels, or the strip under
+//! the last row) or below it, a timer scrolls the view one row every
+//! [`AUTOSCROLL_INTERVAL`] and extends the selection to the row under the
+//! pointer (`sat_term::Screen::selection_autoscroll_tick`). It also runs
+//! while the pointer does not move. libghostty-vt decides from the pointer
+//! position whether the drag asks to scroll; its zones are 1 pixel of the
+//! grid, so sat moves a position in its own zones past the edge of the
+//! grid ([`TerminalView::drag_point`]). The timer stops when the drag no
+//! longer asks (the pointer is back over the grid, the selection was
+//! cleared), at the release, at a lost release, and when the view is
+//! unmapped.
+//!
 //! Ctrl+Shift+C copies the selection to the CLIPBOARD, Ctrl+Shift+V pastes
 //! the CLIPBOARD ([`crate::input::intercept`]).
 //!
@@ -67,7 +82,7 @@
 //! [`TerminalView::drag_cells`]), which convert cells to view coordinates.
 //! Gesture times come from a monotonic clock, not from GDK events.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use gtk::{
@@ -91,6 +106,33 @@ use crate::{
 /// The most clicks that one `click_cell` call makes (single, double,
 /// triple).
 const MAX_CLICKS: u32 = 3;
+
+/// The time between two rows of the selection autoscroll: about 65 rows
+/// per second, as in Ghostty (owner decision, M7).
+const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(15);
+
+/// The height of the edge zones of the selection autoscroll at the top and
+/// the bottom of the view, in logical pixels. In a maximized window the
+/// pointer cannot go below the view, and libghostty-vt's own zone at the
+/// bottom (less than 1 pixel of the grid) can miss the last pixel row.
+const AUTOSCROLL_EDGE: f64 = 2.0;
+
+/// The y of a selection drag for libghostty-vt, in device pixels from the
+/// top of the grid: `y` (view coordinates, logical pixels) at `scale`.
+/// In the top edge zone of a view of `height` logical pixels, the value
+/// moves to the top edge of the grid or above it; in the bottom zone, to
+/// the bottom edge of the view or below it (the grid is never taller than
+/// the view). libghostty-vt then asks to scroll.
+fn autoscroll_y(y: f64, height: f64, scale: f64) -> f64 {
+    let device = y * scale;
+    if y < AUTOSCROLL_EDGE {
+        device.min(0.0)
+    } else if y >= height - AUTOSCROLL_EDGE {
+        device.max(height * scale)
+    } else {
+        device
+    }
+}
 
 impl TerminalView {
     /// Connects the pointer controllers: the legacy controller of the mouse
@@ -557,9 +599,10 @@ impl TerminalView {
 
     /// Forgets the buttons that are down, and reports the release of those
     /// that went to the program at the last pointer position. A link click
-    /// opens nothing. Runs when the view is unmapped (another shell is
-    /// shown), which ends GTK's grab.
+    /// opens nothing; the autoscroll stops. Runs when the view is unmapped
+    /// (another shell is shown), which ends GTK's grab.
     pub(super) fn cancel_buttons(&self) {
+        self.stop_autoscroll();
         let imp = self.imp();
         let mut held = imp.held.get();
         let reported = held.take_reported();
@@ -621,22 +664,99 @@ impl TerminalView {
     /// selection gets it.
     fn pointer_press(&self, x: f64, y: f64) {
         self.grab_focus();
+        self.stop_autoscroll();
         let time = self.imp().epoch.get_or_init(Instant::now).elapsed();
         if let Some(terminal) = self.terminal() {
             terminal.selection_press(self.device_point(x, y), time);
         }
     }
 
-    /// The pointer moved to `x`, `y` with the left button down.
+    /// The pointer moved to `x`, `y` with the left button down. Starts or
+    /// stops the autoscroll. Stores the position for the ticks of the
+    /// autoscroll, so that they use the position of the last drag whatever
+    /// events the legacy controller saw.
     fn pointer_drag(&self, x: f64, y: f64) {
+        self.imp().pointer.set(Some((x, y)));
         if let Some(terminal) = self.terminal() {
-            terminal.selection_drag(self.device_point(x, y));
+            terminal.selection_drag(self.drag_point(x, y));
         }
+        self.update_autoscroll();
+    }
+
+    /// The position of a selection drag at view coordinates `x`, `y`, in
+    /// device pixels from the top left of the grid. A position in an edge
+    /// zone of the view ([`AUTOSCROLL_EDGE`]) moves past that edge of the
+    /// grid, so that libghostty-vt asks to scroll. The cell does not
+    /// change: the zones are within the edge rows of the grid or under the
+    /// grid, and positions outside the grid count as the nearest edge row.
+    fn drag_point(&self, x: f64, y: f64) -> Pointer {
+        let scale = self.scale();
+        Pointer {
+            x: x * scale,
+            y: autoscroll_y(y, f64::from(self.height()), scale),
+        }
+    }
+
+    /// Starts the autoscroll timer when the selection drag asks to scroll,
+    /// and stops it when the drag no longer asks.
+    fn update_autoscroll(&self) {
+        if !self.terminal().is_some_and(Terminal::selection_autoscroll) {
+            self.stop_autoscroll();
+            return;
+        }
+        let imp = self.imp();
+        if imp.autoscroll.borrow().is_some() {
+            return;
+        }
+        let weak = self.downgrade();
+        let source = glib::timeout_add_local(AUTOSCROLL_INTERVAL, move || {
+            let Some(view) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if view.autoscroll_tick() {
+                glib::ControlFlow::Continue
+            } else {
+                // The source ends with this return: forget its ID (removing
+                // it again would fail).
+                view.imp().autoscroll.replace(None);
+                glib::ControlFlow::Break
+            }
+        });
+        imp.autoscroll.replace(Some(source));
+    }
+
+    /// Stops the autoscroll timer when it runs.
+    pub(super) fn stop_autoscroll(&self) {
+        if let Some(source) = self.imp().autoscroll.take() {
+            source.remove();
+        }
+    }
+
+    /// One row of the autoscroll at the last pointer position (see
+    /// [`TerminalView::pointer_drag`]). Returns
+    /// whether the timer goes on: the left button is still down for the
+    /// selection, the shell runs, and the drag still asks to scroll.
+    fn autoscroll_tick(&self) -> bool {
+        let imp = self.imp();
+        if imp.held.get().target(MouseButton::Left) != Some(PointerTarget::Selection) {
+            return false;
+        }
+        let (Some(terminal), Some((x, y))) = (self.terminal(), imp.pointer.get()) else {
+            return false;
+        };
+        !terminal.has_ended() && terminal.selection_autoscroll_tick(self.drag_point(x, y))
+    }
+
+    /// Tells whether the autoscroll timer runs. For the automation
+    /// interface.
+    pub(crate) fn autoscroll_running(&self) -> bool {
+        self.imp().autoscroll.borrow().is_some()
     }
 
     /// The left button went up at `x`, `y`. A selection that exists now
     /// becomes the PRIMARY selection.
     fn pointer_release(&self, x: f64, y: f64) {
+        self.stop_autoscroll();
         let Some(terminal) = self.terminal() else {
             return;
         };
@@ -807,5 +927,30 @@ impl TerminalView {
         }
         self.automation_release(MouseButton::Left, end);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_in_the_edge_zones_move_past_the_edges_of_the_grid() {
+        // A view of 100 logical pixels; the edge zones are 2 pixels.
+        for scale in [1.0, 1.25, 2.0] {
+            let at = |y: f64| autoscroll_y(y, 100.0, scale);
+            // Top: in the zone, the edge of the grid; above it, unchanged.
+            assert_eq!(at(0.0), 0.0);
+            assert_eq!(at(1.99), 0.0);
+            assert_eq!(at(-7.0), -7.0 * scale);
+            // Between the zones: unchanged.
+            assert_eq!(at(2.0), 2.0 * scale);
+            assert_eq!(at(97.99), 97.99 * scale);
+            // Bottom: in the zone, the bottom of the view; below it,
+            // unchanged.
+            assert_eq!(at(98.0), 100.0 * scale);
+            assert_eq!(at(99.0), 100.0 * scale);
+            assert_eq!(at(130.0), 130.0 * scale);
+        }
     }
 }

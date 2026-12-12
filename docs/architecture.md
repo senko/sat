@@ -27,8 +27,8 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`). |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`); M7 added the selection autoscroll tick. |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. M7: the selection autoscroll timer (`view/pointer.rs`). |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -101,7 +101,10 @@ without a display (ground rules, requirement 14).
   `Screen::selection_press/drag/release`, `clear_selection`,
   `selected_text`. The selection is libghostty-vt's (owned by the
   terminal, follows scrolling); its gesture object turns clicks and drags
-  into cell, word and line selections. `Frame` rows carry the selected
+  into cell, word and line selections. `selection_autoscroll` tells that a
+  drag at or past an edge of the grid asks to scroll;
+  `selection_autoscroll_tick` scrolls one row and extends the selection
+  (M7, ADR 0011 addendum "autoscroll"). `Frame` rows carry the selected
   columns. `Screen::encode_paste` encodes pasted text (bracketed with mode
   2004; control bytes become spaces); `Session::paste` queues it in 1 MiB
   chunks. OSC 52 writes become `Event::ClipboardWrite`; reads are denied.
@@ -282,6 +285,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   and of the focus click, so that sat's gestures (left-button selection
   with `GestureDrag`, middle-button paste of PRIMARY with `GestureClick`)
   only see sat's buttons, and updates the pointer shape with Shift and Ctrl.
+  A 15 ms GLib timer runs the selection autoscroll while the drag asks for
+  it (M7; 2-pixel edge zones in `autoscroll_y`).
   `Terminal::program_has_mouse` (tracking on, view at the bottom, cell size
   known) is the input of these decisions; the terminal calls the view's
   `set_mouse_changed` callback when it changes, and switches mouse

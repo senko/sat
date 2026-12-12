@@ -144,6 +144,10 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="out" name="x" type="d"/>
       <arg direction="out" name="y" type="d"/>
     </method>
+    <method name="SelectionAutoscroll">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="running" type="b"/>
+    </method>
     <method name="LinkHover">
       <arg direction="in" name="id" type="t"/>
       <arg direction="out" name="target" type="s"/>
@@ -396,7 +400,12 @@ fn handle_call(
             invocation.return_value(Some(&(shown, visible).to_variant()));
         }
         "FrameStats" => frame_stats(target, params, invocation),
-        "GridSize" | "ViewGeometry" | "FontSize" | "PointerShape" | "PointerPosition" => {
+        "GridSize"
+        | "ViewGeometry"
+        | "FontSize"
+        | "PointerShape"
+        | "PointerPosition"
+        | "SelectionAutoscroll" => {
             view_info(target, method, params, invocation);
         }
         "SetSidebarWidth" => set_sidebar_width(target, params, invocation),
@@ -774,10 +783,12 @@ fn clipboard_call(
     }
 }
 
-/// `GridSize(id)`, `ViewGeometry(id)`, `FontSize(id)` and
-/// `PointerShape(id)` and `PointerPosition(id)` (the position that the view
+/// `GridSize(id)`, `ViewGeometry(id)`, `FontSize(id)`,
+/// `PointerShape(id)`, `PointerPosition(id)` (the position that the view
 /// stored from its last pointer event, in view coordinates; `false, 0, 0`
-/// when it has none; leaving the view does not clear it).
+/// when it has none; leaving the view does not clear it) and
+/// `SelectionAutoscroll(id)` (whether the timer of the selection
+/// autoscroll runs).
 fn view_info(
     target: &Target,
     method: &str,
@@ -796,6 +807,7 @@ fn view_info(
                         .map_or((false, (0.0, 0.0)), |p| (true, p));
                     Some((known, x, y).to_variant())
                 }
+                "SelectionAutoscroll" => Some((view.autoscroll_running(),).to_variant()),
                 "ViewGeometry" => view.geometry().map(|g| g.to_variant()),
                 _ => return unknown_method(invocation),
             };

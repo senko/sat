@@ -1417,6 +1417,32 @@ impl Sat {
         );
     }
 
+    /// `SelectionAutoscroll(id)`: whether the timer of the selection
+    /// autoscroll of the view of shell `id` runs.
+    pub(crate) fn selection_autoscroll(&self, id: u64) -> bool {
+        let reply = self
+            .call(
+                "SelectionAutoscroll",
+                Some(&(id,).to_variant()),
+                CALL_TIMEOUT,
+            )
+            .unwrap_or_else(|e| panic!("SelectionAutoscroll({id}): {e}\nlog:\n{}", self.log()));
+        reply
+            .get::<(bool,)>()
+            .expect("SelectionAutoscroll replies (b)")
+            .0
+    }
+
+    /// Waits until the timer of the selection autoscroll of shell `id`
+    /// runs (`want`) or does not run.
+    pub(crate) fn wait_autoscroll(&self, id: u64, want: bool) {
+        self.wait_for(
+            &format!("the selection autoscroll running: {want}"),
+            |sat| sat.selection_autoscroll(id),
+            |running| *running == want,
+        );
+    }
+
     /// Waits until the pointer shape over the view of shell `id` is `want`.
     /// One frame after an XTEST event, GDK may not have delivered it yet
     /// (it holds motion events until a frame's flush phase): read state

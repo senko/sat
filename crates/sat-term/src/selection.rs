@@ -14,6 +14,17 @@
 //! unknown, one pixel is one cell. A position outside the grid counts as the
 //! nearest edge cell. A position that is not finite is ignored.
 //!
+//! Autoscroll: a drag at the top edge of the grid (at most 1 pixel from it)
+//! or above it, or at the bottom edge (less than 1 pixel from it) or below
+//! it, asks to scroll the viewport ([`Screen::selection_autoscroll`]; the
+//! rule is libghostty-vt's). The caller then runs a timer that calls
+//! [`Screen::selection_autoscroll_tick`]: each tick scrolls one row and
+//! extends the selection to the cell under the pointer. Sources: the
+//! comment of `ghostty_selection_gesture_event` in libghostty-vt's
+//! `include/ghostty/vt/selection.h`, and "Dragging past the edge" in the
+//! selection guide of the Rust bindings (`book-src/guides/selection.md`,
+//! <https://github.com/Uzaaft/libghostty-rs>).
+//!
 //! The selected text ([`Screen::selected_text`]) is plain text; soft-wrapped
 //! rows are joined, and trailing blanks of each line are trimmed.
 
@@ -24,7 +35,9 @@ use std::{
 
 use libghostty_vt::{
     point::{Coordinate, Point, Space},
-    selection::gesture::{DragEvent, Geometry, PressEvent, ReleaseEvent},
+    selection::gesture::{
+        Autoscroll, AutoscrollTickEvent, DragEvent, Geometry, PressEvent, ReleaseEvent,
+    },
 };
 
 use crate::{Error, Screen};
@@ -119,7 +132,8 @@ impl Screen {
     /// The pointer moved to `p` with the left button down: extends the
     /// selection from the press (by cells, words or lines, as the click
     /// count says). A pointer above or below the grid selects up to the
-    /// edge row; scrolling while the pointer stays there is not done yet (backlog).
+    /// edge row; at the edge or past it, [`Screen::selection_autoscroll`]
+    /// then asks to scroll.
     pub fn selection_drag(&mut self, p: Pointer) -> Result<(), Error> {
         let Some(at) = self.locate(p) else {
             return Ok(());
@@ -133,6 +147,46 @@ impl Screen {
             self.selection_changed();
         }
         Ok(())
+    }
+
+    /// Tells whether the selection drag asks to scroll the viewport: the
+    /// last drag or autoscroll tick was at the top or bottom edge of the
+    /// grid or past it (see the module comment). While it asks, the caller
+    /// calls [`Screen::selection_autoscroll_tick`] from a timer. A release,
+    /// [`Screen::clear_selection`] and a new press end it.
+    pub fn selection_autoscroll(&self) -> bool {
+        matches!(
+            self.gesture.autoscroll(&self.terminal),
+            Ok(Autoscroll::Up | Autoscroll::Down)
+        )
+    }
+
+    /// One step of the selection autoscroll, with the pointer at `p`:
+    /// scrolls the viewport one row in the direction of the drag and
+    /// extends the selection to the cell under `p`. A selection equal to
+    /// the one that is set is not set again (the top of the scrollback, the
+    /// bottom, the alternate screen: no redraw while the pointer is held
+    /// there). Output between two ticks can change the cell under `p`;
+    /// the tick then sets the new selection. Returns whether the drag still
+    /// asks to scroll; `false` also for a position that is not finite.
+    pub fn selection_autoscroll_tick(&mut self, p: Pointer) -> Result<bool, Error> {
+        let Some(at) = self.locate(p) else {
+            return Ok(false);
+        };
+        let mut event = AutoscrollTickEvent::new()?;
+        event.set_position(p.x, p.y)?;
+        let selection = event.apply(&mut self.gesture, &self.terminal, at.cell, at.geometry)?;
+        if let Some(selection) = selection {
+            let same = match self.terminal.selection()? {
+                Some(current) => current.equals(&selection)?,
+                None => false,
+            };
+            if !same {
+                self.terminal.set_selection(Some(selection))?;
+                self.selection_changed();
+            }
+        }
+        Ok(self.selection_autoscroll())
     }
 
     /// The left button went up at `p`. The selection stays.
@@ -589,6 +643,195 @@ mod tests {
         let _ = screen.selected_text().unwrap();
         screen.clear_selection();
         assert!(!screen.has_selection());
+        // Autoscroll ticks without a drag, and with bad positions.
+        screen.selection_press(far, at_time(5000)).unwrap();
+        screen.selection_drag(far).unwrap();
+        for p in [
+            Pointer {
+                x: f64::NAN,
+                y: 0.0,
+            },
+            Pointer {
+                x: 0.0,
+                y: f64::NEG_INFINITY,
+            },
+            far,
+        ] {
+            let _ = screen.selection_autoscroll_tick(p).unwrap();
+        }
+        assert!(
+            !screen
+                .selection_autoscroll_tick(Pointer {
+                    x: 0.0,
+                    y: f64::NAN
+                })
+                .unwrap()
+        );
+    }
+
+    /// The `screen()` with the lines `row 0` to `row 29` printed: the
+    /// viewport shows `row 26` to `row 29` and an empty row.
+    fn screen_with_rows() -> Screen {
+        let mut screen = screen();
+        for i in 0..30 {
+            screen.feed(format!("row {i}\r\n").as_bytes());
+        }
+        screen
+    }
+
+    /// A position above the grid, in column 0.
+    const ABOVE: Pointer = Pointer { x: 2.0, y: -30.0 };
+
+    fn offset(screen: &Screen) -> usize {
+        usize::try_from(screen.scroll_position().unwrap().offset).unwrap()
+    }
+
+    fn selected(screen: &Screen) -> String {
+        screen.selected_text().unwrap().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_drag_above_the_grid_scrolls_up_one_row_per_tick() {
+        let mut screen = screen_with_rows();
+        let bottom = offset(&screen);
+        // From the end of `row 28` up past the top edge.
+        screen.selection_press(at(5, 2, 0.8), at_time(0)).unwrap();
+        screen.selection_drag(ABOVE).unwrap();
+        assert!(screen.selection_autoscroll());
+        assert_eq!(selected(&screen), "row 26\nrow 27\nrow 28");
+        for rows in 1..=3 {
+            assert!(screen.selection_autoscroll_tick(ABOVE).unwrap());
+            assert_eq!(offset(&screen), bottom - rows);
+        }
+        assert_eq!(
+            selected(&screen),
+            "row 23\nrow 24\nrow 25\nrow 26\nrow 27\nrow 28"
+        );
+        // The top edge itself (at most 1 pixel from it) also scrolls.
+        screen.selection_drag(Pointer { x: 2.0, y: 1.0 }).unwrap();
+        assert!(screen.selection_autoscroll());
+    }
+
+    #[test]
+    fn a_drag_below_the_grid_scrolls_down_one_row_per_tick() {
+        let mut screen = screen_with_rows();
+        screen.scroll_to_top();
+        screen.selection_press(at(0, 1, 0.2), at_time(0)).unwrap();
+        // Below the grid (5 rows of 20 pixels), in the right half of
+        // column 5.
+        let below = Pointer { x: 58.0, y: 130.0 };
+        screen.selection_drag(below).unwrap();
+        assert!(screen.selection_autoscroll());
+        assert_eq!(selected(&screen), "row 1\nrow 2\nrow 3\nrow 4");
+        for rows in 1..=2 {
+            assert!(screen.selection_autoscroll_tick(below).unwrap());
+            assert_eq!(offset(&screen), rows);
+        }
+        assert_eq!(
+            selected(&screen),
+            "row 1\nrow 2\nrow 3\nrow 4\nrow 5\nrow 6"
+        );
+        // The last pixel row of the grid also scrolls; the one above it
+        // does not.
+        screen.selection_drag(Pointer { x: 58.0, y: 99.5 }).unwrap();
+        assert!(screen.selection_autoscroll());
+        screen.selection_drag(Pointer { x: 58.0, y: 98.5 }).unwrap();
+        assert!(!screen.selection_autoscroll());
+    }
+
+    #[test]
+    fn the_autoscroll_ends_inside_the_grid_at_the_release_and_at_a_clear() {
+        let mut screen = screen_with_rows();
+        let ends: [fn(&mut Screen); 3] = [
+            |s| s.selection_drag(at(0, 1, 0.2)).unwrap(),
+            |s| s.selection_release(ABOVE).unwrap(),
+            Screen::clear_selection,
+        ];
+        for (i, end) in ends.into_iter().enumerate() {
+            let time = at_time(1000 * u64::try_from(i).unwrap());
+            screen.selection_press(at(5, 2, 0.8), time).unwrap();
+            screen.selection_drag(ABOVE).unwrap();
+            assert!(screen.selection_autoscroll(), "end {i}");
+            end(&mut screen);
+            assert!(!screen.selection_autoscroll(), "end {i}");
+            let before = offset(&screen);
+            assert!(!screen.selection_autoscroll_tick(ABOVE).unwrap(), "end {i}");
+            assert_eq!(offset(&screen), before, "end {i}");
+        }
+    }
+
+    #[test]
+    fn at_the_top_of_the_scrollback_a_tick_changes_nothing() {
+        let mut screen = screen_with_rows();
+        screen.scroll_to_top();
+        screen.selection_press(at(4, 2, 0.8), at_time(0)).unwrap();
+        screen.selection_drag(ABOVE).unwrap();
+        assert_eq!(selected(&screen), "row 0\nrow 1\nrow 2");
+        let mut frame = Frame::default();
+        screen.read_frame(&mut frame, |_, _| true).unwrap();
+        assert!(screen.selection_autoscroll_tick(ABOVE).unwrap());
+        assert_eq!(offset(&screen), 0);
+        assert_eq!(selected(&screen), "row 0\nrow 1\nrow 2");
+        // The same selection is not set again: nothing to redraw.
+        assert!(!screen.needs_redraw());
+    }
+
+    #[test]
+    fn output_between_ticks_moves_the_end_to_the_new_row_under_the_pointer() {
+        let mut screen = screen();
+        // `row 0` to `row 29`; the last row shows `row 29`.
+        let rows: Vec<String> = (0..30).map(|i| format!("row {i}")).collect();
+        screen.feed(rows.join("\r\n").as_bytes());
+        // From `row 27` to below the grid, in the right half of column 5.
+        let below = Pointer { x: 58.0, y: 130.0 };
+        screen.selection_press(at(0, 2, 0.2), at_time(0)).unwrap();
+        screen.selection_drag(below).unwrap();
+        assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29");
+        // A new line under the selection: the selected text stays, and the
+        // last row now shows `row 30`.
+        screen.feed(b"\r\nrow 30");
+        assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29");
+        assert!(screen.selection_autoscroll_tick(below).unwrap());
+        assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29\nrow 30");
+    }
+
+    #[test]
+    fn in_the_alternate_screen_a_tick_scrolls_nothing() {
+        let mut screen = screen_with_rows();
+        screen.feed(b"\x1b[?1049h\x1b[Ha\r\nb\r\nc\r\nd\r\ne");
+        let before = screen.scroll_position();
+        screen.selection_press(at(0, 3, 0.8), at_time(0)).unwrap();
+        screen.selection_drag(ABOVE).unwrap();
+        assert!(screen.selection_autoscroll_tick(ABOVE).unwrap());
+        assert_eq!(screen.scroll_position(), before);
+        assert_eq!(selected(&screen), "a\nb\nc\nd");
+    }
+
+    #[test]
+    fn word_and_line_drags_grow_by_words_and_lines_while_they_scroll() {
+        // A double click on `28` of `row 28`, then a drag to column 0
+        // above the grid: the selection starts at the word `row`. A triple
+        // click selects whole lines.
+        for clicks in [2, 3] {
+            let mut screen = screen_with_rows();
+            let p = at(4, 2, 0.5);
+            for i in 0..clicks {
+                if i > 0 {
+                    screen.selection_release(p).unwrap();
+                }
+                screen.selection_press(p, at_time(i * 100)).unwrap();
+            }
+            screen.selection_drag(ABOVE).unwrap();
+            assert_eq!(selected(&screen), "row 26\nrow 27\nrow 28", "{clicks}");
+            for _ in 0..2 {
+                assert!(screen.selection_autoscroll_tick(ABOVE).unwrap());
+            }
+            assert_eq!(
+                selected(&screen),
+                "row 24\nrow 25\nrow 26\nrow 27\nrow 28",
+                "{clicks} clicks"
+            );
+        }
     }
 
     #[test]

@@ -152,7 +152,8 @@ holds malformed inputs; each feature that reads such input adds cases.
 - `fixtures/hostile/pty/*.bin` (see its README):
   `crates/sat-term/tests/terminal.rs` feeds each file to a fresh `Screen`,
   whole and in small chunks, then checks frames, text, events, a resize,
-  clicks and a drag with `selected_text`, and paste encoding; mouse events
+  clicks and a drag with `selected_text`, autoscroll ticks past both
+  edges (before and after output), and paste encoding; mouse events
   of every kind at positions inside, outside, negative and not finite
   (`encode_mouse`), and the switch off of mouse reporting
   (`mouse-modes.bin` also has its own test with encodes in the middle of
@@ -605,6 +606,20 @@ selection and `SetClipboardText`, replacement, the timeout (`wait_for`
 with the usual deadline), the focus, and a flood of 3000 OSC 52 writes.
 The selection-clearing tests type, paste and feed output after a drag and
 check `SelectionText`, and that PRIMARY and CLIPBOARD did not change.
+
+Selection autoscroll (M7, ADR 0011 addendum "autoscroll"):
+`crates/sat/tests/autoscroll.rs` drags with real pointer events (XTEST),
+because the timer runs only for GTK's gesture. The content is `line 001`
+to `line 100`, fed on a screen with an empty scrollback (`ESC [ 3 J`).
+The tests move the pointer past the edge once and wait for the scroll
+position (`ScrollPosition`) and for the timer (`SelectionAutoscroll`,
+`Sat::wait_autoscroll`), never for a fixed time: a stopped timer shows that
+nothing scrolls any more. Do not press in column 0: its first pixels
+belong to the handle of the sidebar, and the press resizes the sidebar.
+The last-pixel test makes the view an exact number of rows (`fit_view`)
+and puts the pointer on its last pixel row; without sat's 2-pixel zone it
+fails. The tick and the edge rules have unit tests in `sat-term`
+(`selection.rs`) and `view/pointer.rs`.
 
 ## Font size tests
 

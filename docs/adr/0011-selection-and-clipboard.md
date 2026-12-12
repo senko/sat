@@ -48,7 +48,8 @@ with OSC 52.
 - Registering the clipboard-read effect turns on kitty paste events
   (mode 5522) in the engine; sat does not use them.
 - A setting for OSC 52 (ask, deny writes) is backlog, as are autoscroll
-  while dragging past the edge, Shift+click and rectangle selection.
+  while dragging past the edge (done in M7, see the addendum),
+  Shift+click and rectangle selection.
 - Real mouse input, the double and triple click timing, and PRIMARY and
   CLIPBOARD between applications are owner checks.
 
@@ -112,3 +113,48 @@ when output goes to other cells.
   shown toast would not restart its timeout. With dismiss and add, a
   flood of OSC 52 writes leaves at most two toasts (one leaving, one new)
   and no queue. Each write costs a constant amount of work.
+
+## Addendum (2026-12-12): autoscroll (M7)
+
+M7 works list: a selection drag at the top or bottom edge of the view, or
+past it, scrolls the view and extends the selection.
+
+- **Who decides:** libghostty-vt's gesture. After each drag it says
+  whether the drag asks to scroll, up or down
+  (`Screen::selection_autoscroll`): when the pointer is at most 1 pixel
+  from the top of the grid or above it, or less than 1 pixel from the
+  bottom or below it. A release, a new press and a clear of the selection
+  (typing, output over it: `Screen::clear_selection` resets the gesture)
+  end it. sat keeps no direction of its own.
+- **Tick:** `Screen::selection_autoscroll_tick` sends the engine's
+  autoscroll tick: it scrolls the viewport one row and continues the drag
+  at the cell under the pointer. A selection equal to the one that is set
+  (`Selection::equals`) is not set again: at the top of the scrollback,
+  at the bottom and in the alternate screen, a pointer held past the edge
+  causes no redraws. Output between two ticks can put another row under
+  the pointer (a new line at the bottom, a pruned scrollback); the next
+  tick then sets the new selection. The selection has its ends in the
+  engine, so the text of rows that left the view stays selected
+  (point 1).
+- **Timer:** a GLib timeout of 15 ms in the view (owner decision: a fixed
+  speed of about 65 rows per second, as in Ghostty). It starts when a drag
+  asks to scroll and runs without pointer motion, at the last pointer
+  position. It stops when a drag or a tick no longer asks, at the release
+  of the button, when the left button is no longer held for the selection
+  (a lost release), when the view is unmapped (another shell is shown),
+  and when the shell has ended. A GLib timeout and not the frame clock:
+  the speed does not depend on the refresh rate of the monitor, and the
+  timer of a hidden view does not need the frame clock to stop.
+- **Edge zones:** 2 logical pixels at the top and the bottom of the view.
+  libghostty-vt's zone at the bottom is less than 1 pixel of the grid; in
+  a maximized window whose grid fills the view exactly, the pointer stops
+  at the last pixel row of the screen, which that zone misses when
+  positions are whole pixels (X11). sat moves a drag position in its zones
+  to the edge of the grid (top) or the bottom of the view (bottom)
+  before the engine sees it (`view::pointer::autoscroll_y`). The cell does
+  not change: the zones lie in the edge rows or under the grid. The strip
+  under the last row (the view height that is not a whole row) is below
+  the grid and asks to scroll down, as in Ghostty.
+- **Limits:** the speed does not depend on the distance past the edge.
+  A wheel scroll during a drag does not extend the selection; the next
+  pointer motion does (as before M7).

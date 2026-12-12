@@ -631,6 +631,58 @@ The target is small; this section is the record.
    - docs/config.md links to the file.
 4. The M1 to M5 works lists still hold.
 
+## M7: T7, selection autoscroll (in progress)
+
+### Survey (done, 2026-12-12)
+
+The target is small; this section is the record.
+
+- sat sends press, drag and release to libghostty-vt's selection gesture.
+  A drag above or below the grid selects up to the edge row; nothing
+  scrolls (backlog item since M1).
+- libghostty-vt 1.0.2 has autoscroll in the gesture: after a drag,
+  `Gesture::autoscroll()` says up or down when the pointer is at most
+  1 pixel from the top of the grid or above it, or less than 1 pixel from
+  the bottom or below it. An `AutoscrollTickEvent` scrolls the viewport
+  one row and continues the drag at the cell under the pointer. The
+  embedder runs the timer; Ghostty ticks every 15 ms.
+- The 1-pixel zone at the bottom: in a maximized window whose grid fills
+  the view exactly, the last pixel row of the screen may not count (X11
+  positions are whole pixels). sat widens the zones to 2 pixels of the
+  view.
+
+### Plan (ordered)
+
+1. (done) Autoscroll (`sat-term` and `sat`): the tick and the query in
+   `Screen`; a 15 ms timer in the view that runs while the drag asks for
+   autoscroll; the edge zones; an automation method that tells whether
+   the timer runs; GUI tests with real pointer events (XTEST).
+2. Exit test, maintenance pass on the M7 changes.
+
+### Works list (confirmed by the owner, 2026-12-12)
+
+1. During sat's selection drag (the left button; Shift+left while a
+   program has the mouse), when the pointer is at the top edge of the
+   terminal area (its first 2 pixels) or above it, the view scrolls up
+   into the scrollback and the selection grows to the row under the
+   pointer. At the bottom edge (the last 2 pixels, or the strip under the
+   last row) or below it, the view scrolls down. It keeps scrolling while
+   the pointer stays there, also without motion and outside the window.
+   Speed: one row every 15 ms (owner decision).
+2. The scrolling stops when the pointer comes back over the text, the
+   button goes up, the selection is cleared (typing, output over it),
+   another shell is shown, or the shell exits. At the top of the
+   scrollback or at the bottom there is nothing more to scroll.
+3. A drag after a double or triple click grows by words or lines while
+   it scrolls.
+4. On release the whole selection, also the rows that are no longer
+   visible, goes to PRIMARY; Ctrl+Shift+C copies all of it.
+5. Alternate screen (vim, less): there is nothing to scroll; the
+   selection stops at the edge row, as before.
+6. The M1 to M6 works lists still hold.
+7. **Owner check:** the feel on GNOME Wayland, and the bottom edge of a
+   maximized window.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others
@@ -700,8 +752,7 @@ The target is small; this section is the record.
 - `Session` has no kill helper: a child that ignores SIGHUP stays a zombie
   until sat exits, unless the GUI's child watch reaps it.
 - Effects not registered yet: color scheme query, kitty graphics.
-- Selection: autoscroll while dragging past the top or bottom edge;
-  Shift+click to extend; rectangle selection; whether output that changes
+- Selection: Shift+click to extend; rectangle selection; whether output that changes
   only the colors of selected cells should clear the selection (now it
   stays); a
   setting for OSC 52 (ask, deny writes); a timeout for the
