@@ -3,6 +3,11 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-13: M8 accepted
+
+- The owner accepted M8. T8 is done; M8 is closed.
+- Next: the owner chooses the next target.
+
 ## 2026-12-13: M8 exit test and maintenance pass
 
 A light version, as in M6 and M7: the whole codebase was reviewed at the

@@ -250,3 +250,4 @@ repository. Read them before you start work. The product requirements
   to create a project.
 - The new shell gets the keyboard focus at once.
 - The M8 works list is confirmed (docs/roadmap.md).
+- M8 is accepted (T8 done, 2026-12-13).

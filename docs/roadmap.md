@@ -684,7 +684,7 @@ The target is small; this section is the record.
 7. **Owner check:** the feel on GNOME Wayland, and the bottom edge of a
    maximized window. (Passed, 2026-12-13.)
 
-## M8: T8, project palette
+## M8: T8, project palette (done, accepted by the owner 2026-12-13)
 
 ### Survey (done, 2026-12-13)
 
