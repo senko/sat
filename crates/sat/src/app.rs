@@ -35,6 +35,10 @@
 //!   changes the name and the directory, Delete (only without shells, after
 //!   a confirmation) removes the project. While the dialog is open, the
 //!   window keys do nothing.
+//! - Project palette (Ctrl+Shift+O, module [`palette`]): a dialog with a
+//!   search field and the projects; choosing one opens a shell there
+//!   ([`App::palette_chosen`]). While it is open, the other window keys do
+//!   nothing.
 //! - Window title: the title of the visible shell, else [`DEFAULT_TITLE`].
 //!   A shell row shows the title, else the shell's program name.
 //! - Saved state (ADR 0013): loaded at the start (no shell opens), saved
@@ -65,6 +69,7 @@ mod dialog;
 use crate::{
     clipboard::{self, Kind},
     input::{self, AppShortcut, Input, Shortcut},
+    palette::{self, Palette, PaletteInfo},
     sidebar::{self, Actions, Sidebar},
     terminal::{Callbacks, DEFAULT_TITLE, Terminal},
     view::{self, TerminalView},
@@ -142,6 +147,11 @@ pub(crate) struct App {
     /// Every dialog that sat opened, weakly, for the leak test
     /// ([`App::live_dialogs`]).
     dialogs: RefCell<Vec<glib::WeakRef<adw::Dialog>>>,
+    /// The project palette that is open, if any, with its serial number
+    /// (see [`App::open_palette`]).
+    palette: RefCell<Option<(u64, Palette)>>,
+    /// The serial number of the last palette that opened.
+    palette_serial: Cell<u64>,
 }
 
 /// A confirmation dialog that is open.
@@ -200,6 +210,8 @@ impl App {
                 window_closing: Cell::new(false),
                 edit: RefCell::new(None),
                 dialogs: RefCell::default(),
+                palette: RefCell::new(None),
+                palette_serial: Cell::new(0),
             }
         });
         app.connect_window();
@@ -429,11 +441,18 @@ impl App {
 
     /// True while the edit dialog or a confirmation is open.
     fn dialog_open(&self) -> bool {
-        self.alert.borrow().is_some() || self.edit.borrow().is_some()
+        self.alert.borrow().is_some()
+            || self.edit.borrow().is_some()
+            || self.palette.borrow().is_some()
     }
 
-    /// Runs a window key. Nothing happens while a dialog is open.
+    /// Runs a window key. Nothing happens while a dialog is open; the
+    /// palette key also closes the palette.
     fn run_shortcut(self: &Rc<Self>, shortcut: AppShortcut) {
+        if shortcut == AppShortcut::Palette && self.palette.borrow().is_some() {
+            self.close_palette();
+            return;
+        }
         if self.dialog_open() {
             return;
         }
@@ -464,7 +483,95 @@ impl App {
                 self.shift_shell(visible, direction_of(shortcut));
             }
             AppShortcut::Quit => self.window.close(),
+            AppShortcut::Palette => self.open_palette(),
         }
+    }
+
+    /// Opens the project palette over the window. Ignored while it or
+    /// another dialog is open.
+    fn open_palette(self: &Rc<Self>) {
+        if self.dialog_open() {
+            return;
+        }
+        let entries = self
+            .model
+            .borrow()
+            .projects()
+            .iter()
+            .map(|p| palette::Entry {
+                id: p.id,
+                name: p.name.clone(),
+                dir: p.dir.clone(),
+            })
+            .collect();
+        let serial = self.palette_serial.get().wrapping_add(1);
+        self.palette_serial.set(serial);
+        let (chosen, closed) = (Rc::downgrade(self), Rc::downgrade(self));
+        let palette = Palette::open(
+            &self.window,
+            entries,
+            move |project| {
+                if let Some(app) = chosen.upgrade() {
+                    app.palette_chosen(project);
+                }
+            },
+            move || {
+                if let Some(app) = closed.upgrade() {
+                    app.palette_closed(serial);
+                }
+            },
+        );
+        self.track_dialog(palette.dialog());
+        *self.palette.borrow_mut() = Some((serial, palette));
+    }
+
+    /// Closes the palette, if one is open, and gives the focus back to the
+    /// visible shell.
+    fn close_palette(&self) {
+        // Out of the cell first: the dialog's `closed` handler looks at it.
+        let palette = self.palette.borrow_mut().take();
+        if let Some((_, palette)) = palette {
+            palette.close();
+        }
+        self.focus_visible_shell();
+    }
+
+    /// The user chose `project` in the palette: the palette closes and a
+    /// shell opens in the project, with the focus.
+    fn palette_chosen(self: &Rc<Self>, project: ProjectId) {
+        self.close_palette();
+        if let Err(e) = self.new_shell(project) {
+            log::error!("{e:#}");
+        }
+    }
+
+    /// The dialog of palette `serial` closed (Escape, the toggle key or a
+    /// click outside, or [`App::close_palette`]). The focus goes back to the
+    /// visible shell only when the dialog closed itself: `close_palette` has
+    /// taken the palette out of the cell and set the focus already, and
+    /// after a choice the new shell has it. (`closed` comes after the close
+    /// animation, so it must not move the focus again.)
+    fn palette_closed(&self, serial: u64) {
+        let current = self.palette.borrow().as_ref().map(|(s, _)| *s);
+        if current != Some(serial) {
+            return;
+        }
+        self.palette.borrow_mut().take();
+        if !self.window_closing.get() {
+            self.focus_visible_shell();
+        }
+    }
+
+    /// Gives the keyboard focus to the visible shell, if there is one.
+    fn focus_visible_shell(&self) {
+        if let Some(view) = self.visible.get().and_then(|id| self.view(id)) {
+            view.grab_focus();
+        }
+    }
+
+    /// The open palette, for the automation interface.
+    pub(crate) fn palette_info(&self) -> Option<PaletteInfo> {
+        self.palette.borrow().as_ref().map(|(_, p)| p.info())
     }
 
     /// Opens a shell at the end of the project of the visible shell; with

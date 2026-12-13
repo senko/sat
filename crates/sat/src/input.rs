@@ -89,11 +89,13 @@ pub(crate) enum AppShortcut {
     MoveShellDown,
     /// Ctrl+Shift+Q: close the window.
     Quit,
+    /// Ctrl+Shift+O: open or close the project palette.
+    Palette,
 }
 
 impl AppShortcut {
     /// Every shortcut, to register the actions.
-    pub(crate) const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::NewShell,
         Self::CloseShell,
         Self::PreviousShell,
@@ -101,6 +103,7 @@ impl AppShortcut {
         Self::MoveShellUp,
         Self::MoveShellDown,
         Self::Quit,
+        Self::Palette,
     ];
 
     /// The name of the window action that runs it (`win.<name>`).
@@ -113,6 +116,7 @@ impl AppShortcut {
             Self::MoveShellUp => "move-shell-up",
             Self::MoveShellDown => "move-shell-down",
             Self::Quit => "quit",
+            Self::Palette => "palette",
         }
     }
 }
@@ -139,7 +143,8 @@ pub(crate) enum FontSizeChange {
 /// Window keys (ground rules, ADR 0010 addendum): Ctrl+PageUp/PageDown show the
 /// previous/next shell, Ctrl+Shift+PageUp/PageDown move the shell,
 /// Ctrl+Shift+T opens and Ctrl+Shift+W closes a shell, Ctrl+Shift+Q
-/// closes the window. The same exact-modifier rule applies.
+/// closes the window, Ctrl+Shift+O opens the project palette. The same
+/// exact-modifier rule applies.
 ///
 /// Font size (roadmap item 9): with Ctrl alone, `=`, `+` and keypad `+`
 /// make the text larger, `-` and keypad `-` smaller, `0` and keypad `0`
@@ -186,6 +191,7 @@ pub(crate) fn intercept(keyval: gdk::Key, state: gdk::ModifierType) -> Option<Sh
             gdk::Key::T | gdk::Key::t => Some(Shortcut::App(AppShortcut::NewShell)),
             gdk::Key::W | gdk::Key::w => Some(Shortcut::App(AppShortcut::CloseShell)),
             gdk::Key::Q | gdk::Key::q => Some(Shortcut::App(AppShortcut::Quit)),
+            gdk::Key::O | gdk::Key::o => Some(Shortcut::App(AppShortcut::Palette)),
             gdk::Key::Page_Up | gdk::Key::KP_Page_Up => {
                 Some(Shortcut::App(AppShortcut::MoveShellUp))
             }
@@ -580,7 +586,7 @@ mod tests {
     #[test]
     fn window_keys() {
         use AppShortcut::{CloseShell, MoveShellDown, MoveShellUp, NewShell, NextShell};
-        use AppShortcut::{PreviousShell, Quit};
+        use AppShortcut::{Palette, PreviousShell, Quit};
         use gdk::ModifierType as M;
         let ctrl = M::CONTROL_MASK;
         let both = ctrl | M::SHIFT_MASK;
@@ -599,6 +605,7 @@ mod tests {
             (gdk::Key::T, gdk::Key::t, NewShell),
             (gdk::Key::W, gdk::Key::w, CloseShell),
             (gdk::Key::Q, gdk::Key::q, Quit),
+            (gdk::Key::O, gdk::Key::o, Palette),
         ] {
             assert_eq!(app(upper, both), Some(want));
             assert_eq!(app(lower, both), Some(want));

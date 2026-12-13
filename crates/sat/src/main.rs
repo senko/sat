@@ -13,6 +13,7 @@ mod font;
 mod input;
 mod live;
 mod opener;
+mod palette;
 mod render;
 mod settings;
 mod sidebar;

@@ -302,6 +302,12 @@ const INTROSPECTION_XML: &str = r#"
     <method name="LiveDialogs">
       <arg direction="out" name="dialogs" type="t"/>
     </method>
+    <method name="PaletteState">
+      <arg direction="out" name="open" type="b"/>
+      <arg direction="out" name="rows" type="a(ss)"/>
+      <arg direction="out" name="selected" type="i"/>
+      <arg direction="out" name="query" type="s"/>
+    </method>
     <method name="Quit"/>
   </interface>
 </node>
@@ -374,6 +380,7 @@ fn handle_call(
         }
         "SetWidgetText" | "WidgetState" => named_widget_call(target, method, params, invocation),
         "LiveDialogs" => live_dialogs(target, invocation),
+        "PaletteState" => palette_state(target, invocation),
         "WidgetBounds" | "FocusedWidget" | "WaitFrames" => {
             widget_call(target, method, params, invocation);
         }
@@ -447,6 +454,20 @@ fn shells(target: &Target, invocation: gio::DBusMethodInvocation) {
 fn live_dialogs(target: &Target, invocation: gio::DBusMethodInvocation) {
     let count = u64::try_from(target.app.live_dialogs()).unwrap_or(u64::MAX);
     invocation.return_value(Some(&(count,).to_variant()));
+}
+
+/// `PaletteState`: whether the project palette is open, its rows (name and
+/// directory) in order, the index of the selected row (-1: none) and the
+/// text of the search field. Closed: false, no rows, -1, empty.
+fn palette_state(target: &Target, invocation: gio::DBusMethodInvocation) {
+    let info = target.app.palette_info();
+    let open = info.is_some();
+    let info = info.unwrap_or_default();
+    let selected = info
+        .selected
+        .and_then(|i| i32::try_from(i).ok())
+        .unwrap_or(-1);
+    invocation.return_value(Some(&(open, info.rows, selected, info.query).to_variant()));
 }
 
 /// `LiveObjects`: the counts of terminals, views and sessions that exist.

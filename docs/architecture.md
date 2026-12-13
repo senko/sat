@@ -211,6 +211,24 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   without shells, after a confirmation (`App::ask`). The window keys do
   nothing while it is open. The "New Project" button opens it for the new
   project; the first shell opens when it closes (ADR 0016, addendum).
+- `palette.rs` (M8 feature 1, ADR 0009 addendum "The project palette"): the
+  project palette, opened by Ctrl+Shift+O (`AppShortcut::Palette`). An
+  `AdwDialog` with a `GtkSearchEntry` in the header bar and a `GtkListBox`
+  in a scrolled window (libadwaita 1.7 has no palette widget; the list is
+  short and rebuilt on each change of the search text, so no list model).
+  The list shows the projects in sidebar order whose name starts with the
+  search text (case-insensitive prefix, `palette::matching`). Up and Down
+  move the selection and keep it in view; Enter or a click on a row calls
+  `App::palette_chosen`, which closes the palette and opens a shell as the
+  "+" button does; Escape, Ctrl+Shift+O and a click outside close it. The
+  module knows no `App`; `App.palette` owns it while it is open, and
+  `dialog_open()` counts it, so the other window keys do nothing then. The
+  window's key controller gets no key while a dialog is open, so a key
+  controller on the dialog handles Up, Down, Escape and the toggle key. The
+  list cannot take the keyboard focus (Tab included), so typing always goes
+  to the search field. When the dialog closes itself (Escape, the toggle
+  key, a click outside), the focus goes to the visible shell
+  (`App::palette_closed`); after a choice the new shell keeps it.
 - `sidebar/dnd.rs` ([ADR 0015](adr/0015-drag-and-drop.md)): drag and drop.
   A `GtkDragSource` per row (content: the row name; icon: a paintable of
   the row), one `GtkDropTarget` on the list that takes only the sidebar's
@@ -265,7 +283,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   starts at the grid that fits the pane (`view::grid_for`).
 - `input.rs`: GDK key events to `sat_term::input::KeyEvent` (ADR 0010),
   and `intercept()`, the one place where sat takes keys for itself before
-  the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys).
+  the encoder (Shift+PgUp/PgDn, Ctrl+Shift+C/V, the font size keys, the window keys
+  including Ctrl+Shift+O for the palette).
 - Mouse ([ADR 0018](adr/0018-mouse-reporting.md), addenda "GUI" and
   "GUI (M4 feature 2b)"): `view/route.rs` (no widgets and no event
   loop; it only uses GDK constants) has

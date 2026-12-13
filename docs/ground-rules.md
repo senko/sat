@@ -233,3 +233,20 @@ repository. Read them before you start work. The product requirements
   Ghostty. The speed does not depend on the distance past the edge.
 - The M7 works list is confirmed (docs/roadmap.md).
 - M7 is accepted (T7 done, 2026-12-13).
+
+## Decisions for M8 (2026-12-13)
+
+- T8, project palette (targets.md): a key opens a palette to open a new
+  shell in any project. The owner chose a palette over number keys per
+  project (Alt+1…9 or Ctrl+Shift+1…9 with hints).
+- Ctrl+Shift+O opens the palette. Ctrl+Shift+P stays free for a command
+  palette later (as in Ghostty).
+- The palette lists all projects (no limit; the list scrolls), in sidebar
+  order. The first row is selected; Enter opens a new shell in the
+  selected project.
+- Search: the typed text matches the start of the project name. Prefix
+  search is enough (no fuzzy search).
+- No "New Project" entry in the palette; the sidebar button stays the way
+  to create a project.
+- The new shell gets the keyboard focus at once.
+- The M8 works list is confirmed (docs/roadmap.md).

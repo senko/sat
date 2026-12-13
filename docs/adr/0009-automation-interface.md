@@ -359,3 +359,18 @@ view methods.
   "autoscroll"). Tests wait for it (`Sat::wait_autoscroll`) to show that
   the scrolling stopped: without the timer the view cannot scroll, so no
   fixed pause is needed.
+
+## Addendum (2026-12-13): the project palette (M8 feature 1)
+
+- `PaletteState() -> (b open, a(ss) rows, i selected, s query)`: whether
+  the project palette (Ctrl+Shift+O) is open; the shown rows in order, each
+  as the project name and its start directory; the index of the selected
+  row (-1: none); the text of the search field. Closed: false, no rows,
+  -1, empty.
+- The widgets have names for `WidgetBounds`, `WidgetState` and
+  `FocusedWidget`: `palette-search` (the entry), `palette-text` (the text
+  widget inside, which holds the focus), `palette-list`, `palette-scroll`,
+  `palette-row-ID` (ID: the project ID). `SendKeys(0, ...)` accepts
+  `<Ctrl><Shift>o`. `LiveDialogs` counts the palette.
+- Tests use real keys and clicks (XTest) and read the result with
+  `PaletteState` (`crates/sat/tests/palette.rs`).

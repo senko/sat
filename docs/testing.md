@@ -893,3 +893,23 @@ starts no shell; `LiveDialogs` is 0 after each case. Quit with the dialog
 open: the process exits and the log shows no shell start. A window close
 (not a quit) with the dialog open is not driven: the harness has no way to
 send a close request that the window accepts while a dialog is up.
+
+## Project palette tests
+
+`crates/sat/tests/palette.rs` (M8 feature 1; ADR 0009 addendum "The project
+palette") drives the palette with real keys and clicks (XTest) and reads it
+with `PaletteState` (`Sat::palette`, `Sat::wait_palette`). Unit tests in
+`palette.rs` cover the filter (`matching`) and the selection step. GUI
+cases: open and close with Ctrl+Shift+O and Escape; rows in sidebar order
+with directories; the case-insensitive prefix filter and its order; Enter
+with no match does nothing; Up and Down stop at the ends; 200 projects
+scroll and the selected row stays in view; Enter and a click on a row open
+a shell in that project (`pwd` check), and the next key goes to the new
+shell, also when typed right after Enter, and the end of the close
+animation does not take the focus back; Tab keeps the focus in the search
+field; Escape, the key again and a click outside close it and the keys go
+back to the visible shell; the key does nothing while the edit dialog or a
+confirmation is open, and other window keys do nothing while the palette is
+open; Ctrl+Shift+P reaches the program (as `CSI 112;6 u`, there is no
+legacy byte for it) and Ctrl+Shift+O does not; markup, very long names and
+no projects. The look on GNOME Wayland is the owner's check.

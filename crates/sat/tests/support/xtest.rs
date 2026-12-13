@@ -60,6 +60,7 @@ pub(crate) const FORWARD: u8 = 9;
 
 /// Keysyms (X11 `keysymdef.h`).
 pub(crate) mod keysym {
+    pub(crate) const BACKSPACE: u32 = 0xff08;
     pub(crate) const TAB: u32 = 0xff09;
     pub(crate) const RETURN: u32 = 0xff0d;
     pub(crate) const UP: u32 = 0xff52;
@@ -79,6 +80,8 @@ pub(crate) mod keysym {
     pub(crate) const A: u32 = 0x61;
     pub(crate) const X: u32 = 0x78;
     pub(crate) const Y: u32 = 0x79;
+    pub(crate) const O: u32 = 0x6f;
+    pub(crate) const P: u32 = 0x70;
 }
 
 /// A popup window of sat ([`Xtest::popups`]).

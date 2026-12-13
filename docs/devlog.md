@@ -3,6 +3,42 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-13: M8 feature 1, project palette
+
+The owner asked for a key to open a shell in any project. New target T8
+and milestone M8; the owner chose a palette over number keys per project,
+and confirmed the works list (ground rules, "Decisions for M8").
+
+- Survey: GTK 4.18 and libadwaita 1.7 have no palette widget; Ghostty
+  builds its GTK command palette from standard parts. Ctrl+Shift+O is
+  free in sat; Ctrl+Shift+P stays free for a command palette (Ghostty's
+  key). Details in the roadmap, "M8: T8, project palette".
+- `palette.rs`: an `AdwDialog` with a `GtkSearchEntry` in the header bar
+  and a `GtkListBox` in a scrolled window. The list shows the projects in
+  sidebar order whose name starts with the search text, ignoring case
+  (`matching`); the first row is selected. Up and Down move the
+  selection and keep it in view. Enter or a click on a row opens a shell
+  in the project, with the keyboard focus. Escape, the key again and a
+  click outside close it; the focus goes back to the visible shell. While
+  it is open, the other window keys do nothing.
+- GTK findings: while an `AdwDialog` is open, the window's key controller
+  gets no keys, so a key controller on the dialog handles the palette's
+  keys. libadwaita 1.7 does not close a floating dialog on a click outside
+  it; the palette does that itself. Ctrl+Shift+P reaches programs as
+  `CSI 112;6 u` (no legacy byte exists for Ctrl+Shift+letter).
+- New automation method `PaletteState` (ADR 0009 addendum). 15 GUI tests
+  in `tests/palette.rs` with real keys and clicks, 3 unit tests.
+- Review: one bug. The palette's key controller was on the search field,
+  so after Tab (the focus on a row) Ctrl+Shift+O did not close it and
+  typing did not filter. Fixed: the controller is on the dialog, and the
+  list cannot take the focus. Also fixed: the dialog's `closed` signal,
+  which comes after the close animation, no longer moves the focus after a
+  choice; the "at once" test now types right after Enter, before the
+  shell has started.
+- `just check` on the final code: 710 tests pass, no failure.
+- Owner check (works item 10): the look on GNOME Wayland.
+- Next: M8 item 2, exit test and maintenance pass on the M8 changes.
+
 ## 2026-12-13: M7 accepted
 
 - The owner accepted M7. T7 is done; M7 is closed.

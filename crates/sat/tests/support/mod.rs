@@ -647,6 +647,23 @@ pub(crate) struct ProjectInfo {
     pub(crate) shells: Vec<u64>,
 }
 
+/// The project palette as `PaletteState()` reports it.
+#[derive(Debug, Clone)]
+pub(crate) struct Palette {
+    pub(crate) open: bool,
+    /// Name and start directory of each row.
+    pub(crate) rows: Vec<(String, String)>,
+    pub(crate) selected: Option<usize>,
+    pub(crate) query: String,
+}
+
+impl Palette {
+    /// The row names.
+    pub(crate) fn names(&self) -> Vec<&str> {
+        self.rows.iter().map(|(n, _)| n.as_str()).collect()
+    }
+}
+
 /// The open dialog as `Alert()` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Alert {
@@ -1326,6 +1343,35 @@ impl Sat {
             |sat| sat.try_widget_state(name).is_err(),
             |gone| *gone,
         );
+    }
+
+    /// `PaletteState()`.
+    pub(crate) fn palette(&self) -> Palette {
+        let reply = self
+            .call("PaletteState", None, CALL_TIMEOUT)
+            .expect("PaletteState");
+        let (open, rows, selected, query) = reply
+            .get::<(bool, Vec<(String, String)>, i32, String)>()
+            .expect("PaletteState replies (ba(ss)is)");
+        Palette {
+            open,
+            rows,
+            selected: usize::try_from(selected).ok(),
+            query,
+        }
+    }
+
+    /// Waits until the palette is open (or closed).
+    pub(crate) fn wait_palette(&self, open: bool) -> Palette {
+        self.wait_for(
+            if open {
+                "the palette to open"
+            } else {
+                "the palette to close"
+            },
+            Sat::palette,
+            |p| p.open == open,
+        )
     }
 
     /// `LiveDialogs()`: the dialogs that sat opened and that still exist.

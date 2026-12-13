@@ -684,6 +684,67 @@ The target is small; this section is the record.
 7. **Owner check:** the feel on GNOME Wayland, and the bottom edge of a
    maximized window. (Passed, 2026-12-13.)
 
+## M8: T8, project palette
+
+### Survey (done, 2026-12-13)
+
+The target is small; this section is the record.
+
+- GTK 4.18 and libadwaita 1.7 have no palette widget. Ghostty's GTK
+  command palette is built from standard parts: `AdwDialog`,
+  `AdwToolbarView` with `AdwHeaderBar`, `GtkSearchEntry`, and a
+  `GtkListView` over a `GtkFilterListModel` with `GtkStringFilter`. All of
+  them are in sat's versions. `GtkStringFilter` matches exactly, by prefix
+  or by substring, with an `ignore-case` property; no fuzzy match.
+- `GtkShortcutLabel` is deprecated since GTK 4.18; `AdwShortcutLabel`
+  needs libadwaita 1.8. The palette does not need either.
+- Keys: Ctrl+Shift+O is free in sat. Ghostty (Linux) and Terminator use
+  it for "split right" (sat has no splits); GNOME Console uses it to show
+  all tabs. In the legacy key encoding programs get Ctrl+Shift+O as
+  Ctrl+O, so they lose nothing. Ghostty uses Ctrl+Shift+P for its command
+  palette; GNOME Terminal, Console, Ptyxis and Ghostty use Ctrl+Shift+N
+  for a new window.
+- `App::projects()` gives the projects in sidebar order;
+  `App::new_shell(project)` opens a shell as the "+" button does.
+
+### Plan (ordered)
+
+1. (done) Palette (`sat`): the Ctrl+Shift+O action; an `AdwDialog` with a
+   search entry and the project list; prefix filter; Enter, click and Escape;
+   automation methods that read the palette (open or not, the rows, the
+   selected row); GUI tests with real key presses. Ghostty's palette as
+   the source of the layout idea in `docs/credits.md`.
+2. Exit test, maintenance pass on the M8 changes.
+
+### Works list (confirmed by the owner, 2026-12-13)
+
+1. Ctrl+Shift+O opens the palette over the window, with the keyboard
+   focus in its search field. Ctrl+Shift+O again, or Escape, closes it.
+   Ctrl+Shift+O does not reach the program; Ctrl+Shift+P still does.
+   While another dialog is open (edit dialog, a confirmation),
+   Ctrl+Shift+O does nothing.
+2. With an empty search field the palette lists all projects in sidebar
+   order. Each row shows the project name and, smaller, its start
+   directory. The list scrolls when it does not fit. The first row is
+   selected.
+3. Typing filters the list to the projects whose name starts with the
+   typed text, ignoring case. The order stays the sidebar order, and the
+   first remaining row is selected. With no match the list is empty.
+4. Up and Down move the selection, and the selected row stays in view.
+5. Enter, or a click on a row, opens a new shell in that project (as its
+   "+" button: in the project's start directory) and closes the palette.
+   The new shell is shown and has the keyboard focus at once: the next
+   key press goes to it, without a click. Enter with an empty list does
+   nothing.
+6. Escape, Ctrl+Shift+O or a click outside the palette closes it without
+   a new shell; the keyboard focus goes back to the visible shell.
+7. The palette has no "New Project" entry.
+8. Names show as plain text (no markup); long names and directories are
+   shortened with "…". With 200 projects all are listed and the list
+   scrolls. With no projects the list is empty.
+9. The M1 to M7 works lists still hold.
+10. **Owner check:** the look on GNOME Wayland.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others
