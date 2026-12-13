@@ -690,10 +690,9 @@ impl TerminalView {
     /// change: the zones are within the edge rows of the grid or under the
     /// grid, and positions outside the grid count as the nearest edge row.
     fn drag_point(&self, x: f64, y: f64) -> Pointer {
-        let scale = self.scale();
         Pointer {
-            x: x * scale,
-            y: autoscroll_y(y, f64::from(self.height()), scale),
+            y: autoscroll_y(y, f64::from(self.height()), self.scale()),
+            ..self.device_point(x, y)
         }
     }
 
@@ -726,7 +725,7 @@ impl TerminalView {
     }
 
     /// Stops the autoscroll timer when it runs.
-    pub(super) fn stop_autoscroll(&self) {
+    fn stop_autoscroll(&self) {
         if let Some(source) = self.imp().autoscroll.take() {
             source.remove();
         }

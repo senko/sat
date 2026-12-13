@@ -657,7 +657,8 @@ The target is small; this section is the record.
    `Screen`; a 15 ms timer in the view that runs while the drag asks for
    autoscroll; the edge zones; an automation method that tells whether
    the timer runs; GUI tests with real pointer events (XTEST).
-2. Exit test, maintenance pass on the M7 changes.
+2. (done) Exit test, maintenance pass on the M7 changes. Results in the
+   devlog (2026-12-13, "M7 exit test and maintenance pass").
 
 ### Works list (confirmed by the owner, 2026-12-12)
 
@@ -681,7 +682,7 @@ The target is small; this section is the record.
    selection stops at the edge row, as before.
 6. The M1 to M6 works lists still hold.
 7. **Owner check:** the feel on GNOME Wayland, and the bottom edge of a
-   maximized window.
+   maximized window. (Passed, 2026-12-13.)
 
 ## Backlog
 

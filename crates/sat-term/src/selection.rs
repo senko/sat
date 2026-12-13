@@ -682,10 +682,16 @@ mod tests {
     /// A position above the grid, in column 0.
     const ABOVE: Pointer = Pointer { x: 2.0, y: -30.0 };
 
+    /// A position below the grid (5 rows of 20 pixels), in the right half
+    /// of column 5.
+    const BELOW: Pointer = Pointer { x: 58.0, y: 130.0 };
+
+    /// The viewport's offset from the top of the scrollback, in rows.
     fn offset(screen: &Screen) -> usize {
         usize::try_from(screen.scroll_position().unwrap().offset).unwrap()
     }
 
+    /// The selected text, empty without a selection.
     fn selected(screen: &Screen) -> String {
         screen.selected_text().unwrap().unwrap_or_default()
     }
@@ -717,14 +723,11 @@ mod tests {
         let mut screen = screen_with_rows();
         screen.scroll_to_top();
         screen.selection_press(at(0, 1, 0.2), at_time(0)).unwrap();
-        // Below the grid (5 rows of 20 pixels), in the right half of
-        // column 5.
-        let below = Pointer { x: 58.0, y: 130.0 };
-        screen.selection_drag(below).unwrap();
+        screen.selection_drag(BELOW).unwrap();
         assert!(screen.selection_autoscroll());
         assert_eq!(selected(&screen), "row 1\nrow 2\nrow 3\nrow 4");
         for rows in 1..=2 {
-            assert!(screen.selection_autoscroll_tick(below).unwrap());
+            assert!(screen.selection_autoscroll_tick(BELOW).unwrap());
             assert_eq!(offset(&screen), rows);
         }
         assert_eq!(
@@ -782,16 +785,15 @@ mod tests {
         // `row 0` to `row 29`; the last row shows `row 29`.
         let rows: Vec<String> = (0..30).map(|i| format!("row {i}")).collect();
         screen.feed(rows.join("\r\n").as_bytes());
-        // From `row 27` to below the grid, in the right half of column 5.
-        let below = Pointer { x: 58.0, y: 130.0 };
+        // From `row 27` to below the grid.
         screen.selection_press(at(0, 2, 0.2), at_time(0)).unwrap();
-        screen.selection_drag(below).unwrap();
+        screen.selection_drag(BELOW).unwrap();
         assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29");
         // A new line under the selection: the selected text stays, and the
         // last row now shows `row 30`.
         screen.feed(b"\r\nrow 30");
         assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29");
-        assert!(screen.selection_autoscroll_tick(below).unwrap());
+        assert!(screen.selection_autoscroll_tick(BELOW).unwrap());
         assert_eq!(selected(&screen), "row 27\nrow 28\nrow 29\nrow 30");
     }
 

@@ -3,6 +3,41 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-13: M7 exit test and maintenance pass
+
+A light version, agreed with the owner: the feature runs only during a
+selection drag and is not on the output path.
+
+- Works items 1 to 5: the unit tests and `tests/autoscroll.rs`; they
+  passed in the full run of faf4493 (692 tests). Item 7 passed at the
+  owner check (entry below).
+- Works item 6 (M1 to M6 still hold): the full run, and the throughput
+  cases on faf4493, release, Xvfb, a load of about 0.8:
+
+| Case (limit: 3.0 s, gap 150 ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| 100 MB corpus | 1.12 s, 50 ms | 1.10 s, 34 ms | 1.22 s, 22 ms |
+| Corpus, Ctrl held over a link | 1.16 s, 32 ms | 1.18 s, 33 ms | 1.17 s, 19 ms |
+| 100 MB OSC 8 stream | 1.29 s, 18 ms | 1.19 s, 17 ms | 1.30 s, 18 ms |
+
+- Hidden flood: visible view longest gap 32.7, 18.5 and 18.5 ms, 34 to
+  35 frames; hidden view 0 frames. Ctrl+C to the next output: 0.59 to
+  0.72 ms. Runs 2 and 3 match M6; the higher gaps of run 1 did not come
+  back.
+- Maintenance pass (the orchestrator read the M7 diff; no sub-agent):
+  `TerminalView::stop_autoscroll` is private now (only `pointer.rs`
+  calls it); `drag_point` reuses `device_point`; the `sat-term` tests
+  share a `BELOW` position, and their helpers have doc comments. No dead
+  code; the docs match the code.
+
+## 2026-12-13: M7 owner check
+
+- The owner ran the release build of faf4493 on the GNOME Wayland desktop
+  (`--automation`, temporary `XDG_CONFIG_HOME` and `XDG_STATE_HOME`) and
+  confirmed works item 7: the selection autoscroll works, also at the
+  bottom edge of a maximized window. No details reported.
+- Next: M7 item 2, exit test and maintenance pass on the M7 changes.
+
 ## 2026-12-12: M7 feature 1, selection autoscroll
 
 The owner asked for it: a mouse selection could not reach beyond the
