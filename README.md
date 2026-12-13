@@ -86,7 +86,9 @@ At the first start the sidebar has one empty project, "New Project".
 - **New project:** the "New Project" button. The project's edit dialog
   opens: set the name and the start directory (`~` means your home
   directory). The first shell opens when the dialog closes.
-- **New shell:** the "+" button of a project, or Ctrl+Shift+T.
+- **New shell:** the "+" button of a project, or Ctrl+Shift+T. For a
+  shell in another project, Ctrl+Shift+O opens the project palette: type
+  the start of the project name, then Enter.
 - **Edit or delete a project:** the edit button of the project. You can
   delete a project only when it has no open shells.
 - **Reorder:** drag a project, or a shell within its project.
@@ -97,6 +99,7 @@ At the first start the sidebar has one empty project, "New Project".
 | Keys | Action |
 |------|--------|
 | Ctrl+Shift+T | New shell in the current project |
+| Ctrl+Shift+O | Project palette: new shell in the chosen project |
 | Ctrl+Shift+W | Close the current shell (asks if a program runs in it) |
 | Ctrl+PgUp, Ctrl+PgDn | Previous, next shell (across projects) |
 | Ctrl+Shift+PgUp, Ctrl+Shift+PgDn | Move the current shell up, down |

@@ -3,6 +3,38 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-13: M8 exit test and maintenance pass
+
+A light version, as in M6 and M7: the whole codebase was reviewed at the
+end of M5, and the palette is not on the output path.
+
+- Works items 1 to 8: the unit tests and `tests/palette.rs`; they passed
+  in the full run of ef2396e (710 tests). Item 10 passed at the owner
+  check (entry below).
+- Works item 9 (M1 to M7 still hold): the full run, and the throughput
+  cases on ef2396e, release, Xvfb:
+
+| Case (limit: 3.0 s, gap 150 ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| 100 MB corpus | 1.10 s, 34 ms | 1.10 s, 33 ms | 1.07 s, 33 ms |
+| Corpus, Ctrl held over a link | 1.12 s, 33 ms | 1.17 s, 34 ms | 1.17 s, 33 ms |
+| 100 MB OSC 8 stream | 1.23 s, 19 ms | 1.25 s, 18 ms | 1.25 s, 18 ms |
+
+- Hidden flood: visible view longest gap 17.5, 18.6 and 18.5 ms, 35
+  frames; hidden view 0 frames. Ctrl+C to the next output: 0.62 to
+  0.71 ms. All as in M7.
+- Maintenance pass (the orchestrator read the M8 diff; no sub-agent):
+  the doc comment of `App::dialog_open` now names the palette. The README
+  (the new-shell line and the key table) and a new ADR 0010 addendum list
+  Ctrl+Shift+O. No dead code or duplication found.
+- `just check` on the final code: 710 tests pass, no failure.
+- Next: the owner accepts M8 (T8).
+
+## 2026-12-13: M8 owner check
+
+- The owner ran the build of ef2396e on the GNOME Wayland desktop and
+  confirmed works item 10: the palette looks good. No details reported.
+
 ## 2026-12-13: M8 feature 1, project palette
 
 The owner asked for a key to open a shell in any project. New target T8

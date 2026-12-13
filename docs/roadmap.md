@@ -714,7 +714,8 @@ The target is small; this section is the record.
    automation methods that read the palette (open or not, the rows, the
    selected row); GUI tests with real key presses. Ghostty's palette as
    the source of the layout idea in `docs/credits.md`.
-2. Exit test, maintenance pass on the M8 changes.
+2. (done) Exit test, maintenance pass on the M8 changes. Results in the
+   devlog (2026-12-13, "M8 exit test and maintenance pass").
 
 ### Works list (confirmed by the owner, 2026-12-13)
 
@@ -743,7 +744,7 @@ The target is small; this section is the record.
    shortened with "…". With 200 projects all are listed and the list
    scrolls. With no projects the list is empty.
 9. The M1 to M7 works lists still hold.
-10. **Owner check:** the look on GNOME Wayland.
+10. **Owner check:** the look on GNOME Wayland. (Passed, 2026-12-13.)
 
 ## Backlog
 

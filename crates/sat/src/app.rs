@@ -439,7 +439,7 @@ impl App {
             });
     }
 
-    /// True while the edit dialog or a confirmation is open.
+    /// True while the edit dialog, a confirmation or the palette is open.
     fn dialog_open(&self) -> bool {
         self.alert.borrow().is_some()
             || self.edit.borrow().is_some()

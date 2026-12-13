@@ -120,3 +120,15 @@ of the window (capture phase) runs them, so they work with the focus in the
 sidebar too; the terminal view also runs them (`activate_action`), which is
 the path of `SendKeys`. While a confirmation dialog or the project edit
 dialog is open, the keys do nothing (ADR 0016).
+
+## Addendum: palette key (2026-12-13, M8)
+
+Ctrl+Shift+O (`AppShortcut::Palette`, action `win.palette`) opens the
+project palette (`palette.rs`), with the same exact-modifier rule; it
+never reaches the program. Ctrl+Shift+P stays free for a command palette
+later and goes to the program (as `CSI 112;6 u`: Ctrl+Shift with a letter
+has no legacy byte). While an `AdwDialog` is open, the window's key
+controller gets no keys, so a key controller on the palette dialog
+handles Ctrl+Shift+O (close), Escape, Up and Down. While the palette is
+open, the other window keys do nothing; while another dialog is open,
+Ctrl+Shift+O does nothing.
