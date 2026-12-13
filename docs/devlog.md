@@ -3,6 +3,14 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-13: M7 accepted
+
+- The owner accepted M7. T7 is done; M7 is closed.
+- `mouse.rs` `touchpad_amounts_add_up_to_whole_steps` left the
+  known-flaky list (docs/testing.md): it passed in both full runs of M7,
+  the condition that the M6 entry set.
+- Next: the owner chooses the next target.
+
 ## 2026-12-13: M7 exit test and maintenance pass
 
 A light version, agreed with the owner: the feature runs only during a

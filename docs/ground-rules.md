@@ -232,3 +232,4 @@ repository. Read them before you start work. The product requirements
 - Speed: fixed, one row every 15 ms (about 65 rows per second), as in
   Ghostty. The speed does not depend on the distance past the edge.
 - The M7 works list is confirmed (docs/roadmap.md).
+- M7 is accepted (T7 done, 2026-12-13).

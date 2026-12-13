@@ -796,16 +796,6 @@ failure until shown otherwise.
 
 Known flaky tests:
 
-- `mouse.rs` `touchpad_amounts_add_up_to_whole_steps` (on the list since
-  2026-12-10). Failed once in a full run at a 1-minute load of about 10,
-  never alone (3 of 3): the first wheel report was `^[[<65;1;1M` instead
-  of `^[[<65;5;3M`, so the view had not seen the XTEST motion to cell
-  (4, 2) when the `Scroll` call came. `Xtest::move_to` waits for an X
-  round trip and one frame; the view can get the motion in a later
-  frame. The fix (wait until the view has seen the pointer) is planned
-  for the M6 maintenance pass. The fix is in (`Xtest::move_into_view`);
-  the entry leaves the list after the full runs of the next milestone
-  pass, as for `dnd.rs`.
 - `new_project.rs` `the_button_opens_the_dialog_with_the_name_selected`
   (on the list since 2026-12-11; CI skips it, `ci_skip` in the justfile).
   Failed in the first CI run that got to the tests (4 CPUs): the name was
@@ -829,6 +819,16 @@ alone: the drag had started, but the drop target never saw a motion
 up the drag on X11). Fixed in the M4 maintenance pass (`drag_over` moves
 the pointer by one pixel while the hover is missing); it passed in all
 full runs of M5, several under high load.
+
+Removed from the list: `mouse.rs` `touchpad_amounts_add_up_to_whole_steps`
+(on the list from 2026-12-10 to 2026-12-13). It failed once in a full run
+at a 1-minute load of about 10, never alone (3 of 3): the first wheel
+report was `^[[<65;1;1M` instead of `^[[<65;5;3M`, so the view had not
+seen the XTEST motion to cell (4, 2) when the `Scroll` call came.
+`Xtest::move_to` waits for an X round trip and one frame; the view can get
+the motion in a later frame. Fixed in the M6 maintenance pass
+(`Xtest::move_into_view` waits until the view has stored the pointer); it
+passed in the M6 exit test and in both full runs of M7.
 
 Watched (not on the list): one run in ten of `cargo test -p sat --test
 mouse` failed in the M4 exit test, in an implementer's worktree; the

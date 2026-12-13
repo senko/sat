@@ -631,7 +631,7 @@ The target is small; this section is the record.
    - docs/config.md links to the file.
 4. The M1 to M5 works lists still hold.
 
-## M7: T7, selection autoscroll (in progress)
+## M7: T7, selection autoscroll (done, accepted by the owner 2026-12-13)
 
 ### Survey (done, 2026-12-12)
 
