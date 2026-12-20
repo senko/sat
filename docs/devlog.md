@@ -3,6 +3,48 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-20: M9 maintenance pass and exit-test gaps
+
+Two read-only reviewers went through the M9 diff (c1f947b..bea0192), one
+for sat-term and sat-core, one for the sat crate, and mapped the works
+list to its tests. No bugs. One implementer made the changes.
+
+- Behaviour change (works item 6): a selection across a placeholder image
+  copied U+10EEEE and its row and column marks into the clipboard (found
+  by the new test). `Screen::selected_text` and `Screen::plain_text` now
+  give one space per placeholder cell, as the frame draws it (ADR 0021
+  addendum). The table of marks is the protocol's list of 297 diacritics;
+  the orchestrator checked it code point by code point against kitty's
+  `rowcolumn-diacritics.txt`.
+- Maintenance: one base64 helper per test crate (there were four copies),
+  `fixture()` in sat-term's test helpers, `write_atomic` in the sat test
+  support (three copies of "write `.partial`, then rename"), the view's
+  `dispose` stops the animation timer (ADR 0014 addendum "Lifetimes"), a
+  flood test renamed to what it checks, doc fixes (architecture.md,
+  ADR 0006, the image module doc, a fixtures README).
+- New tests for works items that had none: `a=c` frame composition and
+  `a=q` with PNG and garbage (item 2); the cursor and the link underline
+  over an image (item 3); ED 2 and a reset in the GUI (item 5); a drag
+  across a placeholder image (item 6); the drawn pixels change between
+  animation frames (item 7); the stored pixels after an image flood stay
+  within the limit (item 12).
+- Review of the changes: no bugs. The animation pixel test polled with a
+  fixed 20 ms sleep; it now waits for the next frame of the window.
+- The full run failed once, in the M4 test `mouse.rs`
+  `a_program_that_keeps_running_keeps_the_mouse` (3 of 5 runs alone
+  failed, with the machine under load). Two races in the test, not in
+  sat: it waited for a `|` that an earlier step had left on the screen,
+  and it typed a command right after Ctrl+C, which the terminal driver
+  can flush. Fixed in the test; 10 of 10 runs passed under the same load
+  (docs/testing.md, "Flaky tests").
+- `gray` and `gray+alpha` pixel formats cannot come from a stream in
+  libghostty-vt 1.0.2 (it takes `f=24`, `f=32`, `f=100`); they stay, with
+  a comment.
+- Open: the throughput runs of works item 10 (release, Xvfb, CPU only).
+  The owner is using the machine; the runs wait until it is quiet.
+- Next: the throughput runs, then the owner check (pi on the desktop,
+  fractional scaling).
+
 ## 2026-12-20: M9 feature 2, images in the renderer
 
 sat now draws the images that programs send. Design: ADR 0021 addendum

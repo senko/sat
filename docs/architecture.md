@@ -27,7 +27,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
-| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`); M7 added the selection autoscroll tick. |
+| `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`); M7 added the selection autoscroll tick; M9 added inline images (`image`, `Frame::images`, `Screen::image_pixels`, `Screen::tick_animation`; the config key `image-storage-limit` in sat-core). |
 | `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. M7: the selection autoscroll timer (`view/pointer.rs`). M9: inline images in the renderer (`render/image.rs`), the animation timer, `Images`. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
@@ -261,14 +261,15 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52
   writes. The read watch runs below GTK's redraw priority, so the frame
   clock keeps its rate during a flood of output. A read that holds the
-  main thread 10 ms or more (an image decode) is logged at debug level. It also owns the shell's
-  `sat_term::activity::Activity` (ADR 0017, addendum "GUI"): it feeds it
-  the events, each read, and an observation of the foreground program
-  (`Session::program_running`, one `tcgetpgrp`) after each read and before
-  a hide, keeps one GLib timeout for `next_deadline`, and calls
-  `activity_changed` when the displayed state changes. `App` tells it when
-  it is shown or hidden (`Terminal::set_visible`) and passes the state to
-  `Sidebar::set_activity` (dot, CSS class, tooltip).
+  main thread 10 ms or more (an image decode) is logged at debug level.
+  It also owns the shell's `sat_term::activity::Activity` (ADR 0017,
+  addendum "GUI"): it feeds it the events, each read, and an observation
+  of the foreground program (`Session::program_running`, one `tcgetpgrp`)
+  after each read and before a hide, keeps one GLib timeout for
+  `next_deadline`, and calls `activity_changed` when the displayed state
+  changes. `App` tells it when it is shown or hidden
+  (`Terminal::set_visible`) and passes the state to `Sidebar::set_activity`
+  (dot, CSS class, tooltip).
 - Lifetimes ([ADR 0014](adr/0014-sidebar-and-shells.md) addendum
   "Lifetimes"): `App` owns the views, each view owns its terminal, the
   terminal owns its session and sources. Closures that GLib, GTK or the

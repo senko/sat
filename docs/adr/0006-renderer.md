@@ -37,8 +37,8 @@ branch `spike/m1-renderer` (not merged).
   fonts on the grid.
 - Backgrounds, underline and strikethrough are color rectangles, merged
   per run of equal color. The cursor is drawn last.
-- Cache: one render node per row, keyed by the libghostty-vt row ID, reused
-  when the row is not dirty.
+- Cache: one render node per row (two since M9, see the addendum), keyed
+  by the libghostty-vt row ID, reused when the row is not dirty.
 - Cell metrics come from Pango font metrics and are computed in device
   pixels, so that cells align at fractional scales.
 - Grapheme clustering (mode 2027) is on by default, as in Ghostty, so that

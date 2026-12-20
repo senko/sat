@@ -764,10 +764,18 @@ fn click_at_prompt(sat: &Sat, x: &Xtest<'_>, tag: &str) -> String {
     x.move_to(sat.cells(SHELL).center(10, 1));
     x.click_button(xtest::LEFT);
     sat.send_text(SHELL, "|");
-    sat.expect_text(SHELL, "|", WAIT);
-    let text = sat.screen_text(SHELL);
+    // Wait for the "|" after the marker, not for any "|": an earlier step
+    // of the test may have left one on the screen (`reports`), and then the
+    // screen could be read before the shell echoes the new one.
     let marker = format!("{tag}-42 ");
-    text.rsplit(&marker).next().unwrap_or_default().to_owned()
+    sat.wait_for(
+        "the typed | after the prompt",
+        |sat| {
+            let text = sat.screen_text(SHELL);
+            text.rsplit(&marker).next().unwrap_or_default().to_owned()
+        },
+        |after| after.contains('|'),
+    )
 }
 
 #[test]
@@ -809,10 +817,13 @@ fn a_program_that_keeps_running_keeps_the_mouse() {
     let got = reports(&sat, || x.click_button(xtest::LEFT));
     assert_eq!(got, [sgr(0, 5, 3, 'M'), sgr(0, 5, 3, 'm')].concat());
     expect_shape(&sat, ARROW);
-    // Ctrl+C ends it: back at the prompt, the mouse is off.
+    // Ctrl+C ends it: back at the prompt, the mouse is off. Wait for that
+    // before typing: the terminal driver flushes the input that it has not
+    // processed when it handles Ctrl+C, so a command sent right after it
+    // can be lost on a busy machine.
     sat.send_text(SHELL, "\x03");
-    sat.run_marked_inline(SHELL, "", "back");
     expect_shape(&sat, IBEAM);
+    sat.run_marked_inline(SHELL, "", "back");
     let after = click_at_prompt(&sat, &x, "back");
     assert!(after.trim_end().ends_with("$ |"), "{after:?}");
 }

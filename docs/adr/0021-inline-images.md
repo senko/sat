@@ -178,3 +178,16 @@ visible view's longest gap stayed at one frame interval for the first and
 **Known limits.** The double-line box-drawing characters fill their gaps
 with the cell background; that fill belongs to the text node, so over an
 image below the text it shows as background color.
+
+## Addendum (2026-12-20): selection of placeholder cells
+
+libghostty-vt 1.0.2 copies the stored text of a placeholder cell:
+U+10EEEE and its row and column marks. A drag across a placeholder
+image therefore put private-use characters and combining marks in the
+clipboard. `Screen::selected_text` and `Screen::plain_text` now give
+one space for each placeholder cell (`image::without_placeholders`), as
+the frame draws the cell, and trim the trailing blanks of a line that
+had placeholder cells. Cells under a normal placement hold ordinary
+text and copy as before: images are not copied. Tests: sat-term
+`images.rs` (also the hostile placeholder fixture) and the GUI drag
+test in `crates/sat/tests/images.rs`.

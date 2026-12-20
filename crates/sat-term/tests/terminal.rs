@@ -14,13 +14,13 @@ mod common;
 
 use std::time::Duration;
 
-use common::fixtures;
+use common::{fixture, fixtures};
 use sat_term::{
     Frame, MAX_IMAGE_PLACEMENTS, Mods, MouseAction, MouseButton, MouseEvent, Pointer, Screen,
 };
 
 fn replay(name: &str, cols: u16, rows: u16) -> Screen {
-    let bytes = std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture");
+    let bytes = fixture(&format!("pty/{name}"));
     let mut screen = Screen::new(cols, rows).expect("screen");
     screen.feed(&bytes);
     screen
@@ -302,7 +302,7 @@ fn image_floods_leave_a_working_image_path() {
         "kitty-zlib-bomb.bin",
         "kitty-media-requests.bin",
     ] {
-        let bytes = std::fs::read(fixtures().join("hostile/pty").join(name)).expect("read");
+        let bytes = fixture(&format!("hostile/pty/{name}"));
         let mut screen = Screen::new(80, 24).expect("screen");
         screen.resize(80, 24, 10, 20).expect("resize");
         screen.feed(&bytes);
@@ -322,21 +322,33 @@ fn image_floods_leave_a_working_image_path() {
 }
 
 #[test]
-fn a_placement_flood_hits_the_cap_not_the_screen() {
-    let bytes =
-        std::fs::read(fixtures().join("hostile/pty/kitty-placement-flood.bin")).expect("read");
+fn a_placement_flood_leaves_a_working_screen() {
+    let bytes = fixture("hostile/pty/kitty-placement-flood.bin");
+    let placements = bytes.windows(5).filter(|w| w == b"a=p,i").count();
+    assert!(
+        placements > MAX_IMAGE_PLACEMENTS,
+        "the fixture has {placements} placements"
+    );
     let mut screen = Screen::new(80, 24).expect("screen");
     screen.resize(80, 24, 10, 20).expect("resize");
     screen.feed(&bytes);
     let mut frame = Frame::default();
     screen.read_frame(&mut frame, |_, _| true).expect("read");
+    // Most placements scrolled away (the fixture moves the cursor and
+    // scrolls); the list is bounded and not empty. The cap itself is
+    // reached in `images.rs` (`the_image_list_has_a_cap`).
     assert_ne!(frame.images.len(), 0);
     assert!(frame.images.len() <= MAX_IMAGE_PLACEMENTS);
+    // The screen still works.
+    screen.feed(b"\x1bc\x1b[2J\x1b[Hok");
+    screen.read_frame(&mut frame, |_, _| true).expect("read");
+    assert_eq!(frame.images.len(), 0);
+    assert!(screen.plain_text().expect("text").starts_with("ok"));
 }
 
 #[test]
 fn mouse_mode_streams_leave_a_working_encoder() {
-    let bytes = std::fs::read(fixtures().join("hostile/pty/mouse-modes.bin")).expect("read");
+    let bytes = fixture("hostile/pty/mouse-modes.bin");
     for chunk in [bytes.len(), 4093, 7, 1] {
         let mut screen = Screen::new(80, 24).expect("screen");
         screen.resize(80, 24, 10, 20).expect("resize");
@@ -374,7 +386,7 @@ fn mouse_mode_streams_leave_a_working_encoder() {
 /// is applied before the next enable sequence.
 #[test]
 fn mouse_reset_at_every_split_point() {
-    let bytes = std::fs::read(fixtures().join("hostile/pty/mouse-modes.bin")).expect("read");
+    let bytes = fixture("hostile/pty/mouse-modes.bin");
     let head = bytes.get(..bytes.len().min(600)).unwrap_or(&[]);
     for split in 0..=head.len() {
         let mut screen = Screen::new(80, 24).expect("screen");
@@ -486,7 +498,7 @@ fn hostile_files_leave_valid_links() {
 
 #[test]
 fn osc8_garbage_leaves_the_good_links() {
-    let bytes = std::fs::read(fixtures().join("hostile/pty/osc8-garbage.bin")).expect("read");
+    let bytes = fixture("hostile/pty/osc8-garbage.bin");
     let mut screen = Screen::new(80, 24).expect("screen");
     screen.resize(80, 24, 10, 20).expect("resize");
     screen.feed(&bytes);

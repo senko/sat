@@ -51,26 +51,6 @@ impl Rig {
     }
 }
 
-fn b64(text: &str) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in text.as_bytes().chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                let index = usize::try_from((n >> (18 - 6 * i)) & 63).expect("6 bits");
-                out.push(char::from(T.get(index).copied().expect("index below 64")));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
-
 fn report(fields: &str) -> Vec<u8> {
     format!("\x1b]7501;{fields}\x1b\\").into_bytes()
 }
@@ -88,7 +68,7 @@ fn support_query_is_answered_before_da1() {
 #[test]
 fn working_then_done_with_message() {
     let mut rig = Rig::new(false);
-    let msg = b64("Building the project");
+    let msg = common::b64(b"Building the project");
     rig.feed(&report(&format!("state=working:progress=40:msg={msg}")));
     rig.settle();
     assert_eq!(rig.state(), Some(State::Working));

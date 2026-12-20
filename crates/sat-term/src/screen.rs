@@ -56,7 +56,7 @@ use crate::mouse::{MouseEncoder, MouseEvent};
 use crate::{
     Error,
     frame::{CursorShape, DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, Rgb, RowKey},
-    image::{DEFAULT_IMAGE_STORAGE_LIMIT, ImagePixels, PixelFormat},
+    image::{DEFAULT_IMAGE_STORAGE_LIMIT, ImagePixels, PixelFormat, without_placeholders},
     input::KeyEvent,
 };
 
@@ -1048,7 +1048,7 @@ impl Screen {
             .set_trim(true)?
             .set_selection(Some(selection))?;
         let bytes = formatter.format_alloc(None)?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        Ok(without_placeholders(&String::from_utf8_lossy(&bytes)))
     }
 }
 

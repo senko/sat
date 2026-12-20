@@ -16,8 +16,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{fixtures, frame_of};
-use sat_term::{ImageLayer, ImagePlacement, PixelFormat, Screen, ScreenOptions};
+use common::{b64, fixture, frame_of};
+use sat_term::{ImageLayer, ImagePlacement, PixelFormat, Pointer, Screen, ScreenOptions};
 
 const CELL_W: u32 = 10;
 const CELL_H: u32 = 20;
@@ -31,25 +31,6 @@ fn screen_with(cols: u16, rows: u16, options: ScreenOptions) -> Screen {
 
 fn screen() -> Screen {
     screen_with(80, 24, ScreenOptions::default())
-}
-
-fn b64(data: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for c in data.chunks(3) {
-        let b0 = u32::from(c[0]);
-        let b1 = u32::from(*c.get(1).unwrap_or(&0));
-        let b2 = u32::from(*c.get(2).unwrap_or(&0));
-        let n = (b0 << 16) | (b1 << 8) | b2;
-        for i in 0..4 {
-            if i <= c.len() {
-                out.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
 }
 
 /// One graphics command.
@@ -101,7 +82,11 @@ fn replies(screen: &mut Screen) -> String {
 }
 
 fn read_fixture(name: &str) -> Vec<u8> {
-    std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture")
+    fixture(&format!("pty/{name}"))
+}
+
+fn read_fixture_hostile(name: &str) -> Vec<u8> {
+    fixture(&format!("hostile/pty/{name}"))
 }
 
 /// Transmits a 2x2 RGB image as `id` and shows it (a=T) at the cursor.
@@ -1067,9 +1052,7 @@ fn animation_plays_with_the_clock_of_the_caller() {
     let next = s.tick_animation(t0).expect("an animation plays");
     assert_eq!(next, t0 + Duration::from_millis(100));
     assert_eq!(images(&mut s).len(), 1);
-    let mut frame = sat_term::Frame::default();
-    s.read_frame(&mut frame, |_, _| true).expect("read");
-    let g0 = frame.images[0].generation;
+    let g0 = frame_of(&mut s).images[0].generation;
     // Before the time: nothing changes.
     let next = s
         .tick_animation(t0 + Duration::from_millis(50))
@@ -1082,7 +1065,7 @@ fn animation_plays_with_the_clock_of_the_caller() {
         .expect("playing");
     assert_eq!(next, t0 + Duration::from_millis(200));
     assert!(s.needs_redraw(), "a new frame is a change");
-    s.read_frame(&mut frame, |_, _| true).expect("read");
+    let frame = frame_of(&mut s);
     assert_ne!(frame.images[0].generation, g0);
     let second = s.image_pixels(1).expect("pixels");
     assert_eq!(&second.data[0..3], &[0, 255, 0]);
@@ -1145,7 +1128,7 @@ fn screens_made_in_parallel_threads_all_decode_png() {
 
 #[test]
 fn a_png_bomb_is_refused_from_its_header() {
-    let bytes = std::fs::read(fixtures().join("hostile/pty/kitty-png-bomb.bin")).expect("read");
+    let bytes = fixture("hostile/pty/kitty-png-bomb.bin");
     let mut s = screen();
     // The PNG inflates to 100 MB and decodes to 400 MB; the header check
     // refuses it at once (without it: about a second of `feed`). The check
@@ -1158,11 +1141,150 @@ fn a_png_bomb_is_refused_from_its_header() {
 
 #[test]
 fn bad_pngs_get_error_replies() {
-    let bytes = std::fs::read(fixtures().join("hostile/pty/kitty-png-invalid.bin")).expect("read");
+    let bytes = fixture("hostile/pty/kitty-png-invalid.bin");
     let mut s = screen();
     s.feed(&bytes);
     let r = replies(&mut s);
     // q=1 hides OK and keeps errors: every reply is an error.
     assert!(r.matches("\x1b_G").count() >= 10, "{r:?}");
     assert!(!r.contains(";OK"), "{r:?}");
+}
+
+// ---- selection (works item 6: images are not copied) ----
+
+/// Drags from the first to the last cell of row `row`.
+fn select_row(s: &mut Screen, row: u16) {
+    let y = (f64::from(row) + 0.5) * f64::from(CELL_H);
+    let from = Pointer { x: 1.0, y };
+    let to = Pointer {
+        x: 79.0 * f64::from(CELL_W),
+        y,
+    };
+    s.selection_press(from, Duration::from_millis(1000))
+        .expect("press");
+    s.selection_drag(to).expect("drag");
+}
+
+#[test]
+fn selected_text_has_no_placeholder_marks() {
+    let mut s = screen();
+    s.feed(gfx("a=T,f=24,s=2,v=1,i=35,U=1,c=2,r=1,q=2", "/wAAAP8A").as_bytes());
+    s.feed(
+        b"A\x1b[38;5;35m\xf4\x8e\xbb\xae\xcc\x85\xcc\x85\xf4\x8e\xbb\xae\xcc\x85\xcc\x8d\x1b[0mB",
+    );
+    select_row(&mut s, 0);
+    let text = s.selected_text().expect("text").expect("a selection");
+    assert_eq!(text, "A  B");
+}
+
+#[test]
+fn selected_text_under_a_normal_image_is_the_text() {
+    let mut s = screen();
+    s.feed(b"under the image");
+    s.feed(b"\x1b[1;1H");
+    show_small(&mut s, 1, ",c=4,r=1,C=1");
+    assert_eq!(images(&mut s).len(), 1);
+    select_row(&mut s, 0);
+    assert_eq!(
+        s.selected_text().expect("text").as_deref(),
+        Some("under the image")
+    );
+}
+
+#[test]
+fn hostile_placeholder_output_selects_and_reads_as_text_without_placeholders() {
+    let mut s = screen();
+    s.feed(&read_fixture_hostile("kitty-placeholder-garbage.bin"));
+    for row in 0..24 {
+        select_row(&mut s, row);
+        let text = s.selected_text().expect("text").unwrap_or_default();
+        assert!(!text.contains('\u{10EEEE}'), "row {row}: {text:?}");
+    }
+    assert!(!s.plain_text().expect("plain").contains('\u{10EEEE}'));
+}
+
+#[test]
+fn after_the_image_flood_the_stored_pixels_are_within_the_limit() {
+    // 6000 one-pixel RGB images (3 bytes each, 18,000 bytes), half of them
+    // with the IDs 2, 4, ..., 6000 and half with image numbers (the engine
+    // picks their IDs: probe a wide range).
+    let limit = 6000;
+    let options = ScreenOptions {
+        image_storage_limit: limit,
+        ..ScreenOptions::default()
+    };
+    let mut s = screen_with(80, 24, options);
+    s.feed(&fixture("hostile/pty/kitty-image-flood.bin"));
+    let mut stored = 0u64;
+    let mut count = 0;
+    for id in 1..=100_000 {
+        if let Some(px) = s.image_pixels(id) {
+            stored += px.data.len() as u64;
+            count += 1;
+        }
+    }
+    assert!(count > 0, "some images are kept");
+    assert!(count < 6000, "the oldest were dropped: {count} kept");
+    assert!(stored <= limit, "{stored} bytes stored, limit {limit}");
+    // The newest image is kept.
+    assert!(s.image_pixels(6000).is_some());
+}
+
+#[test]
+fn a_composed_frame_has_the_pixels_of_the_source() {
+    let mut s = screen();
+    // Image 1, 2 x 1 pixels. Frame 1: red, red. Frame 2: green, blue.
+    s.feed(gfx("a=t,f=24,s=2,v=1,i=1,q=2", &b64(&[255, 0, 0, 255, 0, 0])).as_bytes());
+    s.feed(gfx("a=f,i=1,f=24,s=2,v=1,q=2", &b64(&[0, 255, 0, 0, 0, 255])).as_bytes());
+    let rgb_at = |s: &Screen, i: usize| {
+        let px = s.image_pixels(1).expect("pixels");
+        let n = px.format.bytes_per_pixel();
+        px.data[i * n..i * n + 3].to_vec()
+    };
+    assert_eq!(rgb_at(&s, 0), [255, 0, 0]);
+    // Frame 2 (r) onto frame 1 (c): the right pixel (X=1) to the left
+    // (x=0), overwriting (C=1).
+    s.feed(gfx0("a=c,i=1,c=1,r=2,x=0,y=0,w=1,h=1,X=1,Y=0,C=1").as_bytes());
+    assert_eq!(replies(&mut s), "\x1b_Gi=1;OK\x1b\\");
+    assert_eq!(rgb_at(&s, 0), [0, 0, 255], "the source pixel");
+    assert_eq!(rgb_at(&s, 1), [255, 0, 0], "the rest is unchanged");
+    // The change makes a new frame to draw.
+    assert!(s.needs_redraw());
+}
+
+#[test]
+fn composing_with_a_bad_rectangle_or_frame_is_an_error_reply() {
+    let mut s = screen();
+    s.feed(gfx("a=t,f=24,s=2,v=1,i=1,q=2", &b64(&[255, 0, 0, 255, 0, 0])).as_bytes());
+    s.feed(gfx("a=f,i=1,f=24,s=2,v=1,q=2", &b64(&[0, 255, 0, 0, 0, 255])).as_bytes());
+    let before = s.image_pixels(1).expect("pixels").data;
+    for keys in [
+        "a=c,i=1,c=1,r=2,w=5",         // too wide
+        "a=c,i=1,c=1,r=9",             // no such source frame
+        "a=c,i=1,c=7,r=2",             // no such destination frame
+        "a=c,i=77,c=1,r=2",            // no such image
+        "a=c,i=1,c=1,r=1,w=1,X=0,x=0", // overlapping, same frame
+    ] {
+        s.feed(gfx0(keys).as_bytes());
+        let reply = replies(&mut s);
+        assert!(reply.contains('E'), "{keys}: {reply:?}");
+        assert!(!reply.contains("OK"), "{keys}: {reply:?}");
+    }
+    assert_eq!(s.image_pixels(1).expect("pixels").data, before);
+}
+
+#[test]
+fn a_query_with_a_png_payload_is_answered_and_stores_nothing() {
+    let mut s = screen();
+    let png = read_fixture("pi-image-b.png");
+    s.feed(gfx("a=q,i=31,f=100,t=d", &b64(&png)).as_bytes());
+    assert_eq!(replies(&mut s), "\x1b_Gi=31;OK\x1b\\");
+    assert!(s.image_pixels(31).is_none());
+    assert_eq!(images(&mut s).len(), 0);
+    // A payload that is no PNG: an error, not OK.
+    s.feed(gfx("a=q,i=32,f=100,t=d", &b64(b"this is not a PNG file")).as_bytes());
+    let reply = replies(&mut s);
+    assert!(reply.starts_with("\x1b_Gi=32;E"), "{reply:?}");
+    assert!(!reply.contains("OK"));
+    assert!(s.image_pixels(32).is_none());
 }

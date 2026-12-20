@@ -155,8 +155,11 @@ placeholders (`U=1`, no glyph), relative placements, scrolling, the
 scrollback, resize, a new cell size, the alternate screen, clear and
 reset, the storage limit (a 2560×1440 image fits, the third evicts the
 first; limit 0), the refused media (also a FIFO that must not block),
-`needs_redraw`, the list cap, animation, and the PNG decoder set-up in
-parallel threads. The pi streams (`fixtures/pty/pi-*.bin`, README there)
+`needs_redraw`, the list cap, animation (also `a=c` composition, checked
+with `image_pixels`, and its error replies), `a=q` with a PNG payload,
+the text that a selection copies over placeholder cells and under an
+image, the stored pixels after the image flood (within the limit), and
+the PNG decoder set-up in parallel threads. The pi streams (`fixtures/pty/pi-*.bin`, README there)
 are made by pi's own encoder with `tools/make-image-fixtures.mjs`
 (node and the installed pi; the tests need neither).
 
@@ -179,7 +182,11 @@ animation timer runs only while an animation plays in the visible shell
 times); the `kitty-*` hostile streams `cat` in a visible and a hidden
 shell (through a reader loop, because the terminal's replies arrive on
 the shell's input) leave sat responsive and a third shell unchanged;
-`image-storage-limit = 0` shows nothing; argument errors. The tests
+`image-storage-limit = 0` shows nothing; argument errors; the pixels of
+the two animation frames show in screenshots; ED 2 and RIS remove the
+drawn images and their textures; a drag over placeholder cells copies
+spaces (`SelectionText`); the cursor and a link underline (Ctrl held)
+are drawn over an image above the text (screenshot pixels). The tests
 cd into `fixtures/pty` through a link `~/fx`, so that prompts stay
 short. `support/kitty.rs` makes the bytes: base64, graphics commands,
 RGBA data, PNGs (GDK's writer, no display needed), pi's stream format
@@ -905,7 +912,21 @@ the motion in a later frame. Fixed in the M6 maintenance pass
 (`Xtest::move_into_view` waits until the view has stored the pointer); it
 passed in the M6 exit test and in both full runs of M7.
 
-Watched (not on the list): one run in ten of `cargo test -p sat --test
+Fixed (never on the list): `mouse.rs`
+`a_program_that_keeps_running_keeps_the_mouse` failed in the M9 exit
+test's full run and in 3 of 5 runs alone, on a machine under load (the
+owner played a game). Two races in the test: `click_at_prompt` waited for
+any `|`, and an earlier step had left one on the screen, so it could read
+the screen before the shell echoed the new one (it now waits for the `|`
+after the marker); and the test typed a command right after Ctrl+C, which
+the terminal driver can flush when it handles the interrupt (the test now
+waits until the mouse is off, so the shell is back). 10 of 10 runs alone
+passed after the fix, under the same load.
+
+Watched (not on the list): `mouse.rs`
+`motion_without_a_button_is_reported_in_1003` failed once in a full run
+of M9 feature 1 (an implementer's worktree) and passed alone and in the
+next full run; the output was not kept. One run in ten of `cargo test -p sat --test
 mouse` failed in the M4 exit test, in an implementer's worktree; the
 output was not kept and the test is unknown. Not reproduced in 30 later
 runs, nor in the full runs and the repeated mouse run of M5. If a mouse

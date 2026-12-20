@@ -282,6 +282,9 @@ mod imp {
             if let Some(menu) = self.menu.take() {
                 menu.unparent();
             }
+            // The animation timeout goes with the view (ADR 0014,
+            // "Lifetimes").
+            self.obj().stop_animation();
         }
     }
 

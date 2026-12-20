@@ -14,7 +14,9 @@ use gtk::{gdk, glib, prelude::*};
 /// -1,073,741,824).
 pub(crate) const BELOW_BACKGROUND_Z: i32 = -1_073_741_825;
 
-/// Base64 (standard alphabet, with padding) of `data`.
+/// Base64 (standard alphabet, with padding) of `data`. The tests of this
+/// crate share this copy; `sat-term` keeps its own in `tests/common` (there
+/// is no shared test crate).
 pub(crate) fn b64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);

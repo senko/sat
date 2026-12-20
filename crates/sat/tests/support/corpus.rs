@@ -233,6 +233,22 @@ fn expected_len(size: usize) -> u64 {
     written as u64
 }
 
+/// Writes `path` through `write`, which gets a temporary name (`.partial`
+/// next to `path`); then renames it. A test that stops half-way leaves no
+/// short file under the final name.
+pub(crate) fn write_atomic_with(path: &Path, write: impl FnOnce(&Path)) {
+    let partial = path.with_extension("partial");
+    write(&partial);
+    std::fs::rename(&partial, path).expect("move the file into place");
+}
+
+/// Writes `bytes` to `path` atomically (see [`write_atomic_with`]).
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) {
+    write_atomic_with(path, |partial| {
+        std::fs::write(partial, bytes).expect("write the file");
+    });
+}
+
 /// The corpus file in `dir`: its name carries [`VERSION`] and the size. An
 /// existing file is reused when its size is the generated size; otherwise
 /// the file is written again (to a temporary name first, so that a test that
@@ -244,8 +260,8 @@ pub(crate) fn ensure(dir: &Path, size: usize) -> PathBuf {
     if std::fs::metadata(&path).is_ok_and(|m| m.len() == want) {
         return path;
     }
-    let partial = path.with_extension("partial");
-    generate(&partial, size).expect("write the corpus");
-    std::fs::rename(&partial, &path).expect("move the corpus into place");
+    write_atomic_with(&path, |partial| {
+        generate(partial, size).expect("write the corpus");
+    });
     path
 }

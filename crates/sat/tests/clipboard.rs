@@ -12,26 +12,7 @@ mod support;
 
 use std::time::{Duration, Instant};
 
-use support::{CLEAR, SHELL, Sat, VIEW, WAIT, golden};
-
-/// Base64 of `bytes` (for OSC 52).
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let b = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
-        let n = (b(0) << 16) | (b(1) << 8) | b(2);
-        for i in 0..4 {
-            if i <= chunk.len() {
-                let index = usize::try_from((n >> (18 - 6 * i)) & 63).expect("6 bits");
-                out.push(char::from(ALPHABET.get(index).copied().unwrap_or(b'=')));
-            } else {
-                out.push('=');
-            }
-        }
-    }
-    out
-}
+use support::{CLEAR, SHELL, Sat, VIEW, WAIT, golden, kitty};
 
 const TEXT: &str = "hello world foo.bar baz,qux (paren)\r\nsecond line here\r\nthird";
 
@@ -278,7 +259,7 @@ fn a_paste_of_20_mib_arrives_completely_without_blocking_the_ui() {
 fn osc_52_write_sets_the_clipboards() {
     let sat = Sat::start_showing("c-osc52", "");
     let write = |target: &str, text: &str| {
-        let seq = format!("\x1b]52;{target};{}\x07", base64(text.as_bytes()));
+        let seq = format!("\x1b]52;{target};{}\x07", kitty::b64(text.as_bytes()));
         sat.feed_output(SHELL, seq.as_bytes());
     };
     write("c", "from the program");
@@ -309,7 +290,7 @@ fn osc_52_read_gets_no_clipboard_content() {
     sat.expect_text(SHELL, "|marker|", WAIT);
     let text = sat.screen_text(SHELL);
     assert!(!text.contains(secret), "{text}");
-    assert!(!text.contains(&base64(secret.as_bytes())), "{text}");
+    assert!(!text.contains(&kitty::b64(secret.as_bytes())), "{text}");
     // The program got an empty clipboard (`cat -v` prints BEL as ^G).
     assert!(text.contains("^[]52;c;^G"), "{text}");
     assert!(!text.contains("SECRET"), "{text}");
@@ -418,7 +399,7 @@ fn golden_selection() {
 
 /// OSC 52 that writes `text` to `target`.
 fn osc_52(target: &str, text: &str) -> Vec<u8> {
-    format!("\x1b]52;{target};{}\x07", base64(text.as_bytes())).into_bytes()
+    format!("\x1b]52;{target};{}\x07", kitty::b64(text.as_bytes())).into_bytes()
 }
 
 /// No notification: neither sat's bookkeeping nor a label in the overlay.

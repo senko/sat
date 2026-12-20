@@ -19,8 +19,9 @@ use std::{
 use gtk::glib::prelude::*;
 
 use support::{
-    Images, SHELL, Sat, WAIT,
+    Images, SHELL, Sat, WAIT, golden,
     kitty::{self, BELOW_BACKGROUND_Z},
+    xtest::{Xtest, keysym},
 };
 
 /// A drawn image as the tests compare it: the image ID and the rectangle
@@ -391,6 +392,32 @@ fn the_animation_timer_runs_only_while_an_animation_plays_in_view() {
     sat.feed_output(SHELL, b"\r\nanimated: ");
     sat.feed_output(SHELL, kitty::animation(2, 4, 2).as_bytes());
     sat.wait_images(SHELL, "the timer", |i| i.animating && i.drawn.len() == 2);
+    // Works item 7: the drawn pixels change between frames. The image
+    // (4 x 2 cells) starts after "animated: " on row 1; its middle is red
+    // in frame 1 and green in frame 2. Take screenshots until both show.
+    let (cw, ch) = cell(&sat, SHELL);
+    let middle = (12 * cw as usize, 2 * ch as usize);
+    let mut seen = std::collections::BTreeSet::new();
+    for n in 0..200 {
+        let shot = sat.screenshot(SHELL, &format!("anim-{}", n % 2));
+        let (w, _, pixels) = golden::load_rgba(&shot);
+        let [r, g, b, _] = golden::pixel(&pixels, w, middle.0, middle.1);
+        seen.insert(match (r > 200, g > 200) {
+            (true, false) if b < 50 => "red",
+            (false, true) if b < 50 => "green",
+            _ => "other",
+        });
+        if seen.contains("red") && seen.contains("green") {
+            break;
+        }
+        // The animation timer queues a draw for each frame (every
+        // 100 ms): wait for the next frame of the window, not a fixed time.
+        sat.wait_frames(1);
+    }
+    assert!(
+        seen.contains("red") && seen.contains("green"),
+        "the animation frames were not both drawn: {seen:?}"
+    );
     sat.frame_stats(SHELL, true);
     sat.wait_for(
         "frames of the animation",
@@ -524,4 +551,129 @@ fn images_errors_are_dbus_errors() {
         (images.drawn.len(), images.textures, images.animating),
         (0, 0, false)
     );
+}
+
+// ---- works items 3, 5 and 6 in the GUI ----
+
+/// The diacritics of the first placeholder rows and columns (kitty's
+/// `rowcolumn-diacritics.txt`).
+const MARKS: [char; 4] = ['\u{305}', '\u{30d}', '\u{30e}', '\u{310}'];
+
+#[test]
+fn a_drag_over_a_placeholder_image_copies_spaces_for_its_cells() {
+    // Works item 6: images are not copied. A virtual placement of image 42
+    // (4 x 1 cells) shown by placeholder cells between text.
+    let sat = Sat::start_at_prompt("img-select");
+    let image = kitty::rgba(8, 8, |_, _| [200, 30, 30, 255]);
+    let mut content = kitty::show_rgba(42, 8, 8, &image, ",U=1,c=4,r=1");
+    content.push_str("\x1b[3;5Hleft \x1b[38;5;42m");
+    for col in MARKS {
+        content.extend(['\u{10EEEE}', MARKS[0], col]);
+    }
+    content.push_str("\x1b[39m right");
+    sat.show(&content);
+    sat.wait_images(SHELL, "the placeholder image", |i| !i.textured().is_empty());
+    // "left " is columns 4 to 8, the image 9 to 12, " right" 13 to 18.
+    sat.mouse_drag(SHELL, (4, 2), (18, 2));
+    let text = sat.selection_text(SHELL);
+    assert!(
+        !text.contains('\u{10EEEE}') && !text.contains('\u{305}'),
+        "{text:?}"
+    );
+    assert_eq!(text, format!("left{}right", " ".repeat(6)));
+    // Over the image alone: blanks only, and nothing is selected as text
+    // that is not on the screen.
+    sat.mouse_drag(SHELL, (9, 2), (12, 2));
+    assert_eq!(sat.selection_text(SHELL).trim(), "");
+}
+
+/// A solid blue image of `cols` x `rows` cells at the cursor, above the
+/// text (z = 1), without moving the cursor.
+fn blue_image_over_text(id: u32, cols: u32, rows: u32) -> String {
+    let blue = kitty::rgba(4, 4, |_, _| [0, 0, 255, 255]);
+    kitty::show_rgba(id, 4, 4, &blue, &format!(",c={cols},r={rows},z=1,C=1"))
+}
+
+#[test]
+fn the_cursor_and_the_link_underline_are_drawn_over_an_image_above_the_text() {
+    // Works item 3: the order of the layers puts the cursor and the link
+    // underline over an image above the text.
+    let sat = Sat::start_at_prompt("img-over");
+    sat.fit_view(SHELL, support::VIEW, 1, 240);
+    let target = "https://example.com/under";
+    let link = format!("\x1b]8;;{target}\x1b\\linktext\x1b]8;;\x1b\\");
+    // Link on row 5, columns 4 to 11. The image covers columns 2 to 19,
+    // rows 4 to 7. The block cursor is at column 12, row 6.
+    let content = format!(
+        "\x1b[6;5H{link}\x1b[5;3H{}\x1b[7;13H\x1b[2 q\x1b[?25h",
+        blue_image_over_text(7, 18, 4)
+    );
+    sat.show(&content);
+    sat.wait_images(SHELL, "the image", |i| i.textured().len() == 1);
+    let (cw, ch) = cell(&sat, SHELL);
+    let (cw, ch) = (cw as usize, ch as usize);
+    let blue = [0, 0, 255, 255];
+    let load = |name: &str| golden::load_rgba(&sat.screenshot(SHELL, name));
+    let (w, _, plain) = load("over-plain");
+    // The middle of a covered cell is the image, text under it is hidden.
+    let center =
+        |col: usize, row: usize| golden::pixel(&plain, w, col * cw + cw / 2, row * ch + ch / 2);
+    assert_eq!(center(6, 5), blue, "the image hides the link text");
+    assert_eq!(center(14, 6), blue);
+    // The cursor cell has pixels that are not the image; its neighbour has
+    // none.
+    let not_blue_in = |pixels: &[u8], col: usize, row: usize| {
+        (0..ch)
+            .flat_map(|y| (0..cw).map(move |x| (x, y)))
+            .filter(|&(x, y)| golden::pixel(pixels, w, col * cw + x, row * ch + y) != blue)
+            .count()
+    };
+    assert!(not_blue_in(&plain, 12, 6) > 0, "the cursor is drawn");
+    assert_eq!(not_blue_in(&plain, 13, 6), 0, "the neighbour of the cursor");
+    assert_eq!(not_blue_in(&plain, 6, 5), 0, "no underline yet");
+    // Ctrl over the link: the underline shows over the image, in the
+    // cells of the link and nowhere else.
+    let x = Xtest::connect(&sat);
+    x.move_to(sat.cells(SHELL).center(8, 5));
+    x.key_down(keysym::CONTROL_L);
+    sat.wait_link_hover(SHELL, target);
+    let (_, _, shown) = load("over-underline");
+    x.key_up(keysym::CONTROL_L);
+    sat.wait_link_hover(SHELL, "");
+    let mut changed = 0;
+    for (i, (a, b)) in plain.chunks(4).zip(shown.chunks(4)).enumerate() {
+        if a != b {
+            let (px, py) = (i % w, i / w);
+            assert!(
+                (4 * cw..12 * cw).contains(&px) && (5 * ch..6 * ch).contains(&py),
+                "pixel {px},{py} changed outside the link cells"
+            );
+            changed += 1;
+        }
+    }
+    assert!(changed >= 8 * cw, "{changed} pixels changed: no underline");
+}
+
+#[test]
+fn clearing_the_screen_and_a_reset_remove_the_drawn_images() {
+    // Works item 5: ED 2 and RIS.
+    let sat = Sat::start_at_prompt("img-clear");
+    let image = kitty::rgba(4, 4, |_, _| [0, 200, 0, 255]);
+    let place = |id| kitty::show_rgba(id, 4, 4, &image, ",c=3,r=2,C=1").into_bytes();
+    sat.show("x");
+    sat.feed_output(SHELL, &place(1));
+    sat.wait_images(SHELL, "an image and a texture", |i| {
+        i.textured().len() == 1 && i.textures == 1
+    });
+    sat.feed_output(SHELL, b"\x1b[2J");
+    expect_no_images(&sat, SHELL);
+    sat.feed_output(SHELL, &place(2));
+    sat.wait_images(SHELL, "an image again", |i| i.textured().len() == 1);
+    sat.feed_output(SHELL, b"\x1bc");
+    expect_no_images(&sat, SHELL);
+    // Images work after the reset.
+    sat.feed_output(SHELL, &place(3));
+    sat.wait_images(SHELL, "an image after the reset", |i| {
+        i.textured().len() == 1
+    });
 }

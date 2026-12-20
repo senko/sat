@@ -234,15 +234,20 @@ const WORDS_PER_LINE: u64 = 12;
 /// measures the parsing of the sequences and full link tables, not 1.4
 /// million stored links.
 fn osc8_file(dir: &Path, size: u64) -> PathBuf {
-    use std::fmt::Write as _;
-    use std::io::Write as _;
     std::fs::create_dir_all(dir).expect("create the corpus directory");
     let path = dir.join(format!("osc8-v{OSC8_VERSION}-{size}.txt"));
     if std::fs::metadata(&path).is_ok_and(|m| m.len() >= size) {
         return path;
     }
-    let partial = path.with_extension("partial");
-    let mut out = std::io::BufWriter::new(std::fs::File::create(&partial).expect("create"));
+    corpus::write_atomic_with(&path, |partial| write_osc8(partial, size));
+    path
+}
+
+/// Writes the stream of [`osc8_file`] to `partial`.
+fn write_osc8(partial: &Path, size: u64) {
+    use std::fmt::Write as _;
+    use std::io::Write as _;
+    let mut out = std::io::BufWriter::new(std::fs::File::create(partial).expect("create"));
     let (mut written, mut n) = (0_u64, 0_u64);
     let mut line = String::new();
     while written < size {
@@ -260,9 +265,6 @@ fn osc8_file(dir: &Path, size: u64) -> PathBuf {
         written += line.len() as u64;
     }
     out.flush().expect("flush the stream");
-    drop(out);
-    std::fs::rename(&partial, &path).expect("move the stream into place");
-    path
 }
 
 /// `cat`s `file` in the view of `sat` and checks the limits [`MAX_TOTAL`]
@@ -393,9 +395,7 @@ fn generated(name: &str, make: impl FnOnce() -> Vec<u8>) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("create the corpus directory");
     let path = dir.join(name);
     if !path.exists() {
-        let partial = path.with_extension("partial");
-        std::fs::write(&partial, make()).expect("write the stream");
-        std::fs::rename(&partial, &path).expect("move the stream into place");
+        corpus::write_atomic(&path, &make());
     }
     path.canonicalize().expect("canonicalize the stream path")
 }
