@@ -82,3 +82,11 @@ branch `spike/m1-renderer` (not merged).
   word: 5.7 ms.
 - Screenshots draw the widget's `snapshot()` directly (a
   `WidgetPaintable` gave an empty node before the window was mapped).
+
+## Addendum (2026-12-20): two nodes per row (M9 feature 2)
+
+Inline images can lie between the cell backgrounds and the text, so each
+cached row now has two nodes (backgrounds; text and decorations), drawn
+in two passes with the image layers between them. The cache rules are
+unchanged; the throughput did not change measurably. Details in ADR 0021,
+addendum "GUI".

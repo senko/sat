@@ -3,6 +3,53 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-20: M9 feature 2, images in the renderer
+
+sat now draws the images that programs send. Design: ADR 0021 addendum
+"GUI", ADR 0006 and ADR 0009 addenda.
+
+- Layers: each cached row is two nodes (backgrounds; text and
+  decorations), so that a frame draws the default background, images
+  below backgrounds, row backgrounds, images below text, row text, images
+  above text, the link underline, the cursor and the preedit. The cache
+  rules are unchanged.
+- Textures (`render/image.rs`): one cache per view, keyed by image ID and
+  generation, GDK memory textures in the four pixel formats with checked
+  sizes. Only images that reach the grid get a texture; a frame drops the
+  textures that it did not draw, and an unmap drops all of them. The
+  texture is scaled so that the source rectangle lands on the destination
+  (linear filter) and clipped to the destination and the grid; geometry
+  in 64-bit integers; a placement whose scaled texture would reach beyond
+  ±4,000,000 device pixels is skipped (cairo's fixed-point limit).
+- Animation: the draw ticks the screen's animations; one GLib timeout per
+  view queues the next frame (at least 8 ms later); none while nothing
+  plays or the view is unmapped.
+- New automation method `Images` (drawn images with their clipped
+  rectangles, the texture count, the animation timer). `terminal.rs` logs
+  PTY reads of 10 ms or more at debug level (the decode measurement
+  reads it).
+- Tests: unit tests for geometry and textures; 14 GUI tests in
+  `tests/images.rs` (pi's streams and scenario, scrolling and the
+  scrollback, font size and resize, the alternate screen with vim, hidden
+  shells, redraws without text changes, layers, the animation timer,
+  hostile streams in a visible and a hidden shell, limit 0); 8 goldens
+  that the owner confirmed (pi's image at scale 1 and 2, transparency,
+  below text, below backgrounds, placeholders, source rectangle and
+  offset, cut at the edges).
+- Throughput (release, Xvfb, cairo; measured by the implementer while
+  the machine was under load, 4 runs each): corpus 1.47 s mean before,
+  1.50 s after, gaps 33-50 ms; corpus with pi's image on the screen
+  1.41 s; 100 pi streams of 1920×1080 PNGs 0.55-0.62 s, longest gap
+  46 ms; one 2560×1440 PNG: no read of 10 ms or more for screenshot-like
+  content, 34.8 ms for noise (limit 100 ms). The exit test measures again
+  on a quiet machine.
+- Review: no bugs. Two robustness fixes: a frame that cannot be read now
+  drops the textures (it draws no image), and a frame skipped because the
+  terminal was busy re-arms the timer, so an animation does not stop.
+  New backlog items: an animation frame is a full copy and a new texture;
+  double-line box drawing hides an image below the text in its inner gap.
+- Next: M9 item 3, exit test and maintenance pass.
+
 ## 2026-12-20: M9 feature 1, images in sat-term
 
 `sat-term` now stores, lists and decodes kitty graphics images; the

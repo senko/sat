@@ -789,7 +789,7 @@ ground rules ("Decisions for M9").
    `fixtures/pty/README.md`). Hostile cases in `fixtures/hostile/pty/`.
    Tests with real bytes for each protocol item of the works list. A new
    ADR for the image design.
-2. **hard** Images in the renderer (`sat`). Each row as two cached nodes
+2. (done) **hard** Images in the renderer (`sat`). Each row as two cached nodes
    (backgrounds; text and decorations), so that the layers draw in order:
    images below backgrounds, row backgrounds, images below text, row
    text, images above text, link underline, cursor. A texture cache per
@@ -896,6 +896,12 @@ ground rules ("Decisions for M9").
   about 80 ms before libghostty-vt refuses it (sat checks only PNG
   headers). With more than 1,024 placements on the screen, which ones
   `Frame::images` leaves out is not defined (ADR 0021).
+- Images: each animation frame is a new image generation, so the renderer
+  copies the whole frame and makes a new texture for it (bounded by the
+  storage limit; costly only for large animations). Double-line
+  box-drawing characters fill their inner gap with the cell background in
+  the text layer, which hides an image below the text there (M9 feature
+  2).
 - An application icon (the desktop file uses the generic
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys

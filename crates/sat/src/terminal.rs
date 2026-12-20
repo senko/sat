@@ -670,8 +670,14 @@ fn check_waiters(shared: &Rc<Shared>) {
     }
 }
 
+/// A read (with the parsing of its bytes) that holds the main thread at
+/// least this long is logged at debug level (an image decode, for
+/// example; the throughput test reads it).
+const SLOW_READ: Duration = Duration::from_millis(10);
+
 /// Runs when the PTY is readable (or hung up).
 fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
+    let start = Instant::now();
     let (bytes, eof) = {
         let mut state = shared.state.borrow_mut();
         match state.session.read_available(READ_CHUNK) {
@@ -682,6 +688,14 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
             }
         }
     };
+    let took = start.elapsed();
+    if took >= SLOW_READ {
+        log::debug!(
+            "shell {}: slow read of {bytes} bytes: {:.1} ms",
+            shared.id,
+            took.as_secs_f64() * 1e3
+        );
+    }
     update_write_watch(shared);
     if bytes > 0 {
         note_output(shared, bytes);

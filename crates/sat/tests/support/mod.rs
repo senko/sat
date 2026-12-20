@@ -27,6 +27,7 @@
 
 pub(crate) mod corpus;
 pub(crate) mod golden;
+pub(crate) mod kitty;
 pub(crate) mod xtest;
 
 use std::{
@@ -719,6 +720,42 @@ pub(crate) struct LinkHover {
     /// Row, first column, last column (both inclusive).
     pub(crate) spans: Vec<(u16, u16, u16)>,
     pub(crate) tooltip: String,
+}
+
+/// One image of the last frame as `Images()` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DrawnImage {
+    pub(crate) id: u32,
+    /// `below-background`, `below-text` or `above-text`.
+    pub(crate) layer: String,
+    pub(crate) z: i32,
+    /// The destination after the cut at the grid, in device pixels from
+    /// the top left of the grid: x, y, width, height.
+    pub(crate) rect: (i32, i32, u32, u32),
+    /// A texture was drawn.
+    pub(crate) textured: bool,
+}
+
+/// The images of a view as `Images()` reports them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Images {
+    /// The images of the last drawn frame, in drawing order.
+    pub(crate) drawn: Vec<DrawnImage>,
+    /// The textures that the view keeps.
+    pub(crate) textures: u32,
+    /// The animation timer runs.
+    pub(crate) animating: bool,
+}
+
+impl Images {
+    /// The drawn images with a texture, as (id, rect).
+    pub(crate) fn textured(&self) -> Vec<(u32, (i32, i32, u32, u32))> {
+        self.drawn
+            .iter()
+            .filter(|d| d.textured)
+            .map(|d| (d.id, d.rect))
+            .collect()
+    }
 }
 
 /// The link menu as `LinkMenu()` reports it.
@@ -1499,6 +1536,48 @@ impl Sat {
             |sat| sat.pointer_shape(id),
             |shape| shape == want,
         );
+    }
+
+    /// `Images(id)`: the images of the last frame of the view of shell
+    /// `id`, its texture count and whether its animation timer runs.
+    pub(crate) fn images(&self, id: u64) -> Images {
+        self.try_images(id)
+            .unwrap_or_else(|e| panic!("Images({id}): {e}\nlog:\n{}", self.log()))
+    }
+
+    /// `Images(id)`, with the error.
+    pub(crate) fn try_images(&self, id: u64) -> Result<Images, glib::Error> {
+        type Row = (u32, String, i32, i32, i32, u32, u32, bool);
+        let reply = self.call("Images", Some(&(id,).to_variant()), CALL_TIMEOUT)?;
+        let (drawn, textures, animating) = reply
+            .get::<(Vec<Row>, u32, bool)>()
+            .expect("Images replies (a(usiiiuub)ub)");
+        let drawn = drawn
+            .into_iter()
+            .map(|(id, layer, z, x, y, w, h, textured)| DrawnImage {
+                id,
+                layer,
+                z,
+                rect: (x, y, w, h),
+                textured,
+            })
+            .collect();
+        Ok(Images {
+            drawn,
+            textures,
+            animating,
+        })
+    }
+
+    /// Waits until `done` holds for the images of the view of shell `id`
+    /// (they change only when the view draws), and returns them.
+    pub(crate) fn wait_images(
+        &self,
+        id: u64,
+        what: &str,
+        done: impl Fn(&Images) -> bool,
+    ) -> Images {
+        self.wait_for(what, |sat| sat.images(id), done)
     }
 
     /// `LinkHover(id)`: the link that the view of shell `id` shows under

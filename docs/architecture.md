@@ -28,7 +28,7 @@ encodes keyboard and mouse input with libghostty-vt's encoders.
 | Crate | Depends on GTK | Purpose | Status |
 |-------|----------------|---------|--------|
 | `sat-term` | no | Terminal sessions: libghostty-vt terminal state, the PTY and child process, terminal effects as events, key and paste encoding, selection; the fixture recorder `sat-record`. | M1; M2 added the foreground-program check, the reaping hand-over to the GUI and live-session counts; M3 added the activity state machine, the program status, prompt and reset events, `Session::program_running`, and the scripted and scrubbing modes of `sat-record`; M4 added mouse encoding (`mouse`, `Screen::encode_mouse`, `Session::send_mouse`) and the switch-off of mouse reporting; M5 added link finding and checking (`link`); M7 added the selection autoscroll tick. |
-| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. M7: the selection autoscroll timer (`view/pointer.rs`). |
+| `sat` | yes | The binary: application, window, sidebar, terminal widget (renderer and input), D-Bus automation interface. | M1: terminal widget and renderer, keyboard, selection and clipboard, scrolling, resize, font size, config, automation. M2: sidebar with projects and shells, many shells, saved state, shell keys, drag and drop. M3: activity dot on the shell rows. M4: mouse reports, the focus click and the pointer shape (`view/route.rs`, `view/pointer.rs`). M5: links: `opener.rs`, `view/link.rs`, the hover with its underline and hand, and the link menu. M7: the selection autoscroll timer (`view/pointer.rs`). M9: inline images in the renderer (`render/image.rs`), the animation timer, `Images`. |
 | `sat-core` | no | Config file (`config`), the projects model (`model`), the saved state (`state`), text rules (`text`). Depends on thiserror, log, serde and serde_json. | Config (M1); model, state and text rules (M2). |
 
 Crates that do not need GTK stay free of it, so that their tests run
@@ -260,7 +260,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   redraw callback runs after output that changed the screen
   (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52
   writes. The read watch runs below GTK's redraw priority, so the frame
-  clock keeps its rate during a flood of output. It also owns the shell's
+  clock keeps its rate during a flood of output. A read that holds the
+  main thread 10 ms or more (an image decode) is logged at debug level. It also owns the shell's
   `sat_term::activity::Activity` (ADR 0017, addendum "GUI"): it feeds it
   the events, each read, and an observation of the foreground program
   (`Session::program_running`, one `tcgetpgrp`) after each read and before
@@ -278,7 +279,10 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   counts sessions).
 - `view.rs`: `TerminalView`, a `gtk::Widget` subclass that draws one
   terminal (ADR 0006): grid at the top left, background fill, focus
-  (hollow cursor without it), screenshot to PNG. It takes the focus on a
+  (hollow cursor without it), screenshot to PNG. Images (ADR 0021,
+  addendum "GUI"): one GLib timeout redraws for the next animation frame
+  (at least 8 ms ahead) while the view is mapped; the unmap removes it
+  and drops the image textures. It takes the focus on a
   click and handles keys with an `EventControllerKey` and an
   `IMMulticontext`; the preedit text is drawn at the cursor.
 - Sizing: on each size allocation the view computes
@@ -362,9 +366,18 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `render/` ([ADR 0006](adr/0006-renderer.md)): the renderer builds
   render nodes in `snapshot()`: `model` (cell metrics in device pixels,
   color resolution, run merging), `text` (Pango glyph runs on the grid),
-  `boxdraw` (U+2500–U+259F in code), `mod` (one cached node per row, keyed
-  by the libghostty-vt row ID and reused while the row is not dirty;
-  decorations; the link underline and the cursor over the cached rows).
+  `boxdraw` (U+2500–U+259F in code), `mod` (two cached nodes per row,
+  backgrounds and text with decorations, keyed by the libghostty-vt row
+  ID and reused while the row is not dirty; the link underline and the
+  cursor over the cached rows), `image` ([ADR 0021](adr/0021-inline-images.md),
+  addendum "GUI": the texture cache per terminal, keyed by image ID and
+  generation, with memory textures only for images that a frame draws;
+  the destination of a placement and the scaled texture bounds, cut at
+  the grid). One frame draws the default background, images below the
+  backgrounds, the row backgrounds, images below the text, the row text,
+  images above the text, the link underline, the cursor and the preedit.
+  `Renderer::draw` first advances the image animations
+  (`Screen::tick_animation`) and returns the next frame time.
 - `settings.rs` ([ADR 0012](adr/0012-config-file.md), user reference
   [config.md](config.md)): sat reads `$XDG_CONFIG_HOME/sat/config` once in
   `main` (`settings::init`) and logs each diagnostic with `warn!`;

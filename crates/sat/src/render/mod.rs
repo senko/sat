@@ -1,14 +1,20 @@
 //! The terminal renderer (ADR 0006): turns a [`sat_term::Frame`] into GSK
 //! render nodes.
 //!
-//! Per row: background rectangles merged per color, text as glyph runs on
+//! Per row: background rectangles merged per color; text as glyph runs on
 //! the cell grid ([`text`]), then underline, strikethrough and overline as
-//! rectangles (curly underlines as a stroked path). Each row becomes one
-//! render node, cached by the row's identity and reused while the row is
-//! not dirty. The underline of the link under the pointer (ADR 0019) and
-//! the cursor are drawn last, outside the cache. Cell metrics are
-//! whole device pixels ([`model::CellMetrics`]). A change of the grid size
+//! rectangles (curly underlines as a stroked path). Each row becomes two
+//! render nodes (backgrounds; text and decorations), cached by the row's
+//! identity and reused while the row is not dirty. Cell metrics are whole
+//! device pixels ([`model::CellMetrics`]). A change of the grid size
 //! (resize) empties the cache.
+//!
+//! Order of one frame (ADR 0021, addendum "GUI"): the default background,
+//! images below the cell backgrounds, the row backgrounds, images below the
+//! text, the row text and decorations, images above the text, then outside
+//! the cache the underline of the link under the pointer (ADR 0019), the
+//! cursor and the preedit text. Images come from the frame's list
+//! ([`image`]); each draw first advances the screen's animations.
 //!
 //! Nothing here panics on program output: all indexing is checked, and a
 //! frame that cannot be read draws the background only.
@@ -19,17 +25,20 @@
 )]
 
 mod boxdraw;
+mod image;
 mod model;
 mod text;
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Instant};
 
 use gtk::{graphene, gsk, pango, prelude::*};
 use sat_term::{
-    Frame, Screen,
+    Frame, ImageLayer, Screen,
     frame::{Cell, CursorShape, Row, RowKey, Underline},
 };
 
+pub(crate) use image::{DrawnImage, layer_name};
+use image::{Geometry, Textures};
 pub(crate) use model::CellMetrics;
 use model::{DrawCell, FontValues, Line, Paint, Span, TextRun};
 use text::{Fonts, RowText, Shaper, TextEnv, rgba};
@@ -55,6 +64,18 @@ pub(crate) struct DrawParams<'a> {
     /// addendum "GUI (M5 feature 3b)"): underlined over the cached rows.
     /// Empty when there is none.
     pub(crate) link: &'a [sat_term::Span],
+    /// The time of the draw: the clock of the image animations.
+    pub(crate) now: Instant,
+}
+
+/// The cached nodes of one row, both at y = 0.
+#[derive(Clone, Default)]
+struct RowNodes {
+    /// The cell backgrounds (none when every cell has the default
+    /// background).
+    background: Option<gsk::RenderNode>,
+    /// The text and the decorations.
+    text: Option<gsk::RenderNode>,
 }
 
 /// Fonts and metrics for one font and scale.
@@ -77,12 +98,20 @@ pub(crate) struct Stats {
     pub(crate) reused: usize,
 }
 
-/// The renderer of one terminal: the row cache and reusable buffers.
+/// The renderer of one terminal: the row cache, the image textures and
+/// reusable buffers.
 #[derive(Default)]
 pub(crate) struct Renderer {
     frame: Frame,
-    cache: HashMap<RowKey, Option<gsk::RenderNode>>,
-    spare: HashMap<RowKey, Option<gsk::RenderNode>>,
+    cache: HashMap<RowKey, RowNodes>,
+    spare: HashMap<RowKey, RowNodes>,
+    /// The nodes of the rows of the current frame with their top edge in
+    /// logical pixels (cleared after each frame).
+    placed: Vec<(f32, RowNodes)>,
+    /// The textures of the images on the screen.
+    textures: Textures,
+    /// The images of the last frame (automation interface).
+    drawn: Vec<DrawnImage>,
     setup: Option<Setup>,
     shaper: Shaper,
     cells: Vec<DrawCell>,
@@ -173,14 +202,34 @@ impl Renderer {
         self.stats
     }
 
+    /// The images of the last frame, in drawing order.
+    pub(crate) fn drawn_images(&self) -> &[DrawnImage] {
+        &self.drawn
+    }
+
+    /// The number of image textures that the renderer keeps.
+    pub(crate) fn texture_count(&self) -> usize {
+        self.textures.len()
+    }
+
+    /// Drops all image textures (the view is not shown; works item 8: sat
+    /// keeps a copy only of the images on the screen).
+    pub(crate) fn release_images(&mut self) {
+        self.textures.clear();
+    }
+
     /// Draws the screen into `snapshot`: the background over the whole
-    /// widget, the rows from the top left, and the cursor.
+    /// widget, the rows and images from the top left in their layers, the
+    /// link underline, the cursor and the preedit text. First advances the
+    /// screen's image animations to `p.now`; returns the time of the next
+    /// animation frame (`None`: nothing plays).
     pub(crate) fn draw(
         &mut self,
         screen: &mut Screen,
         snapshot: &gtk::Snapshot,
         p: &DrawParams<'_>,
-    ) {
+    ) -> Option<Instant> {
+        let next_animation = screen.tick_animation(p.now);
         let metrics = self.metrics(p.pango, p.font, p.scale);
         // After a resize every row can differ (reflow, new width), and
         // libghostty-vt may keep row identities: rebuild all rows. Resizes
@@ -198,15 +247,50 @@ impl Renderer {
             &rgba(Paint::opaque(self.frame.background)),
             &graphene::Rect::new(0.0, 0.0, p.width, p.height),
         );
+        self.drawn.clear();
         if let Err(e) = read {
             log::debug!("cannot read the terminal frame: {e}");
             self.cache.clear();
-            return;
+            // This frame draws no image, so sat keeps no texture
+            // (works item 8).
+            self.textures.clear();
+            return next_animation;
         }
         self.stats = Stats::default();
         let frame = std::mem::take(&mut self.frame);
+        self.collect_rows(&frame, p.pango, &metrics);
+        self.textures.begin_frame();
+        self.draw_images(
+            screen,
+            snapshot,
+            &frame,
+            &metrics,
+            ImageLayer::BelowBackground,
+        );
+        for (top, nodes) in &self.placed {
+            append_at(snapshot, *top, nodes.background.as_ref());
+        }
+        self.draw_images(screen, snapshot, &frame, &metrics, ImageLayer::BelowText);
+        for (top, nodes) in &self.placed {
+            append_at(snapshot, *top, nodes.text.as_ref());
+        }
+        self.draw_images(screen, snapshot, &frame, &metrics, ImageLayer::AboveText);
+        self.textures.end_frame();
+        self.placed.clear();
+        draw_link_underline(snapshot, &frame, p.link, &metrics);
+        self.draw_cursor(snapshot, &frame, p, &metrics);
+        Self::draw_preedit(snapshot, &frame, p, &metrics);
+        self.frame = frame;
+        next_animation
+    }
+
+    /// Takes the nodes of each row of `frame` from the cache, or builds
+    /// them, into `self.placed`; the cache then holds exactly the rows of
+    /// this frame.
+    fn collect_rows(&mut self, frame: &Frame, pango: &pango::Context, metrics: &CellMetrics) {
         let mut spare = std::mem::take(&mut self.spare);
         spare.clear();
+        self.placed.clear();
         for (y, row) in frame.rows.iter().enumerate() {
             let Some(key) = row.key else { continue };
             let cached = if row.dirty {
@@ -214,28 +298,62 @@ impl Renderer {
             } else {
                 self.cache.remove(&key)
             };
-            let node = if let Some(node) = cached {
+            let nodes = if let Some(nodes) = cached {
                 self.stats.reused += 1;
-                node
+                nodes
             } else if row.has_cells {
                 self.stats.built += 1;
-                self.build_row(row, &frame, p.pango, &metrics)
+                self.build_row(row, frame, pango, metrics)
             } else {
-                None
+                RowNodes::default()
             };
-            if let Some(node) = &node {
-                snapshot.save();
-                snapshot.translate(&graphene::Point::new(0.0, metrics.y(y)));
-                snapshot.append_node(node);
-                snapshot.restore();
+            if nodes.background.is_some() || nodes.text.is_some() {
+                self.placed.push((metrics.y(y), nodes.clone()));
             }
-            spare.insert(key, node);
+            spare.insert(key, nodes);
         }
         self.spare = std::mem::replace(&mut self.cache, spare);
-        draw_link_underline(snapshot, &frame, p.link, &metrics);
-        self.draw_cursor(snapshot, &frame, p, &metrics);
-        Self::draw_preedit(snapshot, &frame, p, &metrics);
-        self.frame = frame;
+    }
+
+    /// Draws the images of `layer` in the frame's order (z within the
+    /// layer), each cut at its destination and at the grid, and records
+    /// them in `self.drawn`.
+    fn draw_images(
+        &mut self,
+        screen: &Screen,
+        snapshot: &gtk::Snapshot,
+        frame: &Frame,
+        m: &CellMetrics,
+        layer: ImageLayer,
+    ) {
+        let cell = (m.width, m.height);
+        let grid = (
+            i64::from(frame.cols) * i64::from(m.width),
+            frame.rows.len() as i64 * i64::from(m.height),
+        );
+        for placement in frame.images.iter().filter(|p| p.layer == layer) {
+            let mut drawn = DrawnImage {
+                id: placement.id,
+                layer,
+                z: placement.z,
+                rect: image::on_grid(placement, cell, grid).unwrap_or_default(),
+                textured: false,
+            };
+            // Only an image with something on the grid gets a texture.
+            if drawn.rect.width > 0
+                && let Some(texture) = self.textures.get(screen, placement)
+            {
+                let size = (
+                    texture.width().unsigned_abs(),
+                    texture.height().unsigned_abs(),
+                );
+                if let Some(geometry) = image::geometry(placement, cell, grid, size) {
+                    append_texture(snapshot, m, &texture, &geometry);
+                    drawn.textured = true;
+                }
+            }
+            self.drawn.push(drawn);
+        }
     }
 
     /// Draws the preedit text of an input method at the cursor: the
@@ -277,16 +395,17 @@ impl Renderer {
         snapshot.restore();
     }
 
-    /// Builds the render node of one row (at y = 0).
+    /// Builds the render nodes of one row (at y = 0): the backgrounds, and
+    /// the text with its decorations.
     fn build_row(
         &mut self,
         row: &Row,
         frame: &Frame,
         pango: &pango::Context,
         m: &CellMetrics,
-    ) -> Option<gsk::RenderNode> {
+    ) -> RowNodes {
         let Some(setup) = &self.setup else {
-            return None;
+            return RowNodes::default();
         };
         self.cells.clear();
         self.cells.extend(row.cells.iter().map(|c| {
@@ -300,11 +419,11 @@ impl Renderer {
         model::line_spans(&self.cells, &mut self.lines);
         model::text_runs(&self.cells, &mut self.runs);
 
-        let sub = gtk::Snapshot::new();
+        let back = gtk::Snapshot::new();
         let h = f64::from(m.height);
         let cw = f64::from(m.width);
         for span in &self.backgrounds {
-            sub.append_color(
+            back.append_color(
                 &rgba(Paint::opaque(span.value)),
                 &device_rect(
                     m,
@@ -315,6 +434,7 @@ impl Renderer {
                 ),
             );
         }
+        let sub = gtk::Snapshot::new();
         let text = RowText {
             text: &row.text,
             cells: &row.cells,
@@ -347,7 +467,10 @@ impl Renderer {
         for span in &self.lines {
             draw_line(&sub, m, span);
         }
-        sub.to_node()
+        RowNodes {
+            background: back.to_node(),
+            text: sub.to_node(),
+        }
     }
 
     /// Draws the cursor: filled block (with the text under it in the
@@ -479,6 +602,36 @@ impl Renderer {
             |_| false,
         );
     }
+}
+
+/// Appends a cached row node with its top edge at `top` (logical pixels).
+fn append_at(snapshot: &gtk::Snapshot, top: f32, node: Option<&gsk::RenderNode>) {
+    let Some(node) = node else { return };
+    snapshot.save();
+    snapshot.translate(&graphene::Point::new(0.0, top));
+    snapshot.append_node(node);
+    snapshot.restore();
+}
+
+/// Draws `texture` scaled to `g.bounds` with a linear filter, cut at
+/// `g.clip` (the destination on the grid).
+fn append_texture(
+    snapshot: &gtk::Snapshot,
+    m: &CellMetrics,
+    texture: &gtk::gdk::MemoryTexture,
+    g: &Geometry,
+) {
+    let clip = device_rect(
+        m,
+        g.clip.x as f64,
+        g.clip.y as f64,
+        g.clip.width as f64,
+        g.clip.height as f64,
+    );
+    let bounds = device_rect(m, g.bounds.x, g.bounds.y, g.bounds.width, g.bounds.height);
+    snapshot.push_clip(&clip);
+    snapshot.append_scaled_texture(texture, gsk::ScalingFilter::Linear, &bounds);
+    snapshot.pop();
 }
 
 /// The cells of `spans` that are inside a grid of `cols` x `rows`, as
@@ -800,6 +953,7 @@ mod tests {
                 height: 1080.0,
                 preedit: "",
                 link: &[],
+                now: Instant::now(),
             };
             let start = Instant::now();
             renderer.draw(&mut screen, &snapshot, &params);

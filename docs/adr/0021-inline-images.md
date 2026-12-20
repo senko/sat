@@ -1,7 +1,7 @@
 # ADR 0021: Inline images (kitty graphics protocol)
 
 Date: 2026-12-20. Status: accepted (the `sat-term` part, M9 feature 1; the
-renderer is feature 2).
+renderer, M9 feature 2, in the addendum "GUI").
 
 ## Context
 
@@ -108,3 +108,73 @@ last row.
   (ID, generation).
 - Not in this ADR: temporary files, sixel, iTerm2 images (libghostty-vt
   1.0.2 has neither).
+
+## Addendum (2026-12-20): GUI (M9 feature 2)
+
+**Layers.** Each cached row has two render nodes (`render::RowNodes`): the
+cell backgrounds, and the text with its decorations (box-drawing
+characters included). The cache rules stay: reuse while the row is not
+dirty, cleared when the grid, the font or the scale changes. One frame
+draws: the default background, images of the layer below the
+backgrounds, every row's background node, images below the text, every
+row's text node, images above the text, then outside the cache the link
+underline, the cursor and the preedit. Within a layer the order of
+`Frame::images` (z, stable) holds. Images are not cached as nodes: each
+frame appends one clip and one texture node per placement (at most
+`MAX_IMAGE_PLACEMENTS`).
+
+**Textures.** `render::image::Textures`, one per view (one view per
+terminal): image ID → (generation, `gdk::MemoryTexture`). A placement
+whose generation equals the cached one reuses the texture; otherwise
+`Screen::image_pixels` copies the pixels and the bytes move into a new
+memory texture (`R8g8b8`, `R8g8b8a8` with straight alpha, `G8`, `G8a8`;
+the stride is width × bytes per pixel, and a length that does not match
+is refused). Only placements that reach the grid get a texture. At the
+end of each frame the textures that it did not use are dropped, and an
+unmap drops all of them (works item 8: sat keeps a copy only of the
+images on the screen). A screenshot of a hidden view drops them at once.
+
+**Geometry.** In device pixels: x = col × cell width + offset_x,
+y = row × cell height + offset_y, size width × height (the engine's
+size, which follows the cell size); converted to logical pixels with the
+view's scale as the rest of the renderer. The whole texture is drawn,
+scaled by destination size / source size and moved so that the source
+rectangle lands on the destination, with a linear filter
+(`append_scaled_texture`), under a clip of the destination cut at the
+grid (columns × rows cells from the top left). A source width or height
+of 0 means "to the edge of the image". A placement whose scaled texture
+would reach beyond ±4,000,000 device pixels is skipped (cairo uses 24.8
+fixed-point coordinates); so is one without pixels (chunks still on the
+way). Rectangles are `i64`, so no value of the engine overflows.
+
+**Animation.** `Renderer::draw` calls `Screen::tick_animation(now)` before
+it reads the frame and returns the next frame time. The view keeps one
+GLib timeout for it (at least 8 ms after the draw; an earlier timeout
+stays and re-arms at its redraw). No timeout without a next time, and
+none while the view is unmapped (the unmap removes it). A hidden view
+does not draw (ADR 0014), so it neither ticks nor redraws for an
+animation; the engine's clock goes on, and the animation continues at
+the next draw after the map.
+
+**Redraws.** Output that changes images makes `Screen::needs_redraw` true,
+so the terminal's redraw callback queues a draw as for text: a new
+placement, a re-placement, a delete and a new animation frame each lead
+to a draw without any text change (GUI test).
+
+**Automation.** `Images(id)` (ADR 0009 addendum "Images") reports the
+images of the last drawn frame, the texture count and the timer.
+
+**Measurements** (release, Xvfb, cairo, 200x60, the owner's machine under
+load from other programs): the corpus throughput is unchanged by the
+two-node rows (4 runs each: base 1.40-1.58 s, mean 1.47 s; with images
+1.38-1.62 s, mean 1.50 s; longest gaps 33-50 ms in both). With pi's
+image on the screen at the start: 1.41 s, gap 49 ms. `cat` of 100 pi
+streams of different 1920x1080 PNGs: 0.55-0.62 s, longest gap 28-46 ms.
+A 2560x1440 PNG stream in a hidden shell: no read of 10 ms or more for a
+screenshot-like PNG (30 KB), 35 ms for random pixels (17 MB stream); the
+visible view's longest gap stayed at one frame interval for the first and
+36-50 ms for the second.
+
+**Known limits.** The double-line box-drawing characters fill their gaps
+with the cell background; that fill belongs to the text node, so over an
+image below the text it shows as background color.

@@ -24,6 +24,17 @@
 //! resting on the grid, so that the hover hit test runs for the changing
 //! screen, and a stream in which every word is a different OSC 8 link
 //! ([`osc8_file`]).
+//!
+//! M9 works item 10 (inline images), three more cases: the corpus with
+//! pi's image on the screen at the start (the limits of the first case);
+//! `cat` of 100 streams in pi's format of different 1920x1080 PNGs
+//! ([`image_streams_file`]) with no gap between draws over [`MAX_GAP`];
+//! and the main-thread time to receive and decode one 2560x1440 PNG: a
+//! hidden shell `cat`s the stream while the visible shell prints a line
+//! every 10 ms, and the longest gap between draws of the visible view must
+//! stay within [`MAX_DECODE`]. The main thread does nothing else then (the
+//! hidden view does not draw), so the gap bounds the time of the reads and
+//! the decode, plus up to one frame interval.
 
 mod support;
 
@@ -33,7 +44,7 @@ use std::{
 };
 
 use support::{
-    SHELL, Sat, corpus,
+    SHELL, Sat, corpus, kitty,
     xtest::{Xtest, keysym},
 };
 
@@ -45,6 +56,10 @@ const MAX_TOTAL: Duration = Duration::from_millis(3000);
 
 /// The longest gap between two draws while the corpus scrolls.
 const MAX_GAP: Duration = Duration::from_millis(150);
+
+/// The longest main-thread time to receive and decode one 2560x1440 PNG
+/// (M9 works item 10), measured as a gap between draws.
+const MAX_DECODE: Duration = Duration::from_millis(100);
 
 /// The longest time from Ctrl+C to the next output.
 const MAX_INTERRUPT: Duration = Duration::from_millis(500);
@@ -74,15 +89,17 @@ fn corpus_file() -> PathBuf {
 
 /// Starts sat with a view of exactly [`GRID`] cells.
 fn start(name: &str) -> Sat {
+    start_with_env(name, &[])
+}
+
+/// Like [`start`], with more environment variables.
+fn start_with_env(name: &str, extra_env: &[(&str, &str)]) -> Sat {
     // The harness's cairo renderer by default (stable numbers, ADR 0008
     // addendum); SAT_TEST_GSK_RENDERER=ngl measures GTK's GL renderer.
     let renderer = std::env::var("SAT_TEST_GSK_RENDERER").unwrap_or_else(|_| "cairo".into());
-    let sat = Sat::start_on_screen(
-        name,
-        &[("GSK_RENDERER", renderer.as_str())],
-        support::TEST_CONFIG,
-        SCREEN,
-    );
+    let mut env = vec![("GSK_RENDERER", renderer.as_str())];
+    env.extend_from_slice(extra_env);
+    let sat = Sat::start_on_screen(name, &env, support::TEST_CONFIG, SCREEN);
     sat.expect_text(SHELL, "$", WAIT);
     let (cw, ch, _, _) = sat.view_geometry(SHELL);
     sat.fit_view(SHELL, (GRID.0 * cw, GRID.1 * ch), 1, 0);
@@ -301,4 +318,240 @@ fn cat_of_an_osc8_stream_is_fast_and_smooth() {
         .expect("canonicalize the stream path");
     let sat = start("osc8");
     cat_and_check(&sat, &file, "throughput of an OSC 8 stream");
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn cat_of_the_corpus_with_an_image_on_the_screen_is_fast_and_smooth() {
+    let file = corpus_file();
+    let sat = start("image");
+    let pi = std::fs::read(support::fixtures().join("pty/pi-image.bin")).expect("fixture");
+    sat.feed_output(SHELL, &pi);
+    sat.wait_images(SHELL, "pi's image drawn", |i| i.textured().len() == 1);
+    cat_and_check(&sat, &file, "throughput with an image on the screen");
+}
+
+/// The version of the image streams; a change of the generator changes it.
+const IMAGES_VERSION: u32 = 1;
+
+/// The cells of an image in the image streams: pi's default width of 60
+/// columns, and the rows that a 16:9 image needs with 9x18 pixel cells.
+const PI_CELLS: (u32, u32) = (60, 17);
+
+/// One step of a 64-bit LCG (Knuth's MMIX constants).
+fn lcg(state: u64) -> u64 {
+    state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407)
+}
+
+/// A `w` x `h` image that looks like a screenshot of text: a dark
+/// background, lines of 18 px with "glyphs" (blocks of 7x12 pixels in 9x18
+/// cells, on or off by a hash of the cell and `seed`), a colored bar at the
+/// top. Compresses about as well as a real screenshot of a terminal.
+fn screenshot_png(w: u32, h: u32, seed: u64) -> Vec<u8> {
+    let palette = [
+        [220, 223, 228, 255],
+        [97, 175, 239, 255],
+        [152, 195, 121, 255],
+        [229, 192, 123, 255],
+        [224, 108, 117, 255],
+    ];
+    kitty::png(w, h, |x, y| {
+        if y < 24 {
+            return [60, 64, 72 + (seed % 64) as u8, 255];
+        }
+        let (col, row) = (u64::from(x / 9), u64::from(y / 18));
+        let line_len = lcg(row ^ seed.rotate_left(17)) % 200;
+        let on = col < line_len
+            && !lcg(col.wrapping_mul(31) ^ row.wrapping_mul(7919) ^ seed).is_multiple_of(5);
+        let (cx, cy) = (x % 9, y % 18);
+        if on && (1..8).contains(&cx) && (3..15).contains(&cy) {
+            let color = (lcg(row ^ seed) % palette.len() as u64) as usize;
+            palette.get(color).copied().unwrap_or([255; 4])
+        } else {
+            [40, 44, 52, 255]
+        }
+    })
+}
+
+/// A `w` x `h` image of random pixels (the worst case for PNG).
+fn noise_png(w: u32, h: u32) -> Vec<u8> {
+    let state = std::cell::Cell::new(0x5a7_1a6e_u64);
+    kitty::png(w, h, |_, _| {
+        let next = lcg(state.get());
+        state.set(next);
+        let b = next.to_be_bytes();
+        [b[0], b[1], b[2], 255]
+    })
+}
+
+/// Writes `name` in the corpus directory with `make` unless it exists;
+/// returns the absolute path.
+fn generated(name: &str, make: impl FnOnce() -> Vec<u8>) -> PathBuf {
+    let dir = corpus_dir();
+    std::fs::create_dir_all(&dir).expect("create the corpus directory");
+    let path = dir.join(name);
+    if !path.exists() {
+        let partial = path.with_extension("partial");
+        std::fs::write(&partial, make()).expect("write the stream");
+        std::fs::rename(&partial, &path).expect("move the stream into place");
+    }
+    path.canonicalize().expect("canonicalize the stream path")
+}
+
+/// 100 streams in pi's format (`kitty::pi_stream`), each a different
+/// 1920x1080 screenshot-like PNG with its own image ID, as pi writes them
+/// when a session shows many images. Generated once into `tmp/corpus/`.
+fn image_streams_file() -> PathBuf {
+    generated(
+        &format!("pi-images-v{IMAGES_VERSION}-1920x1080x100.bin"),
+        || {
+            let mut out = Vec::new();
+            for i in 1..=100_u32 {
+                out.extend_from_slice(format!("image {i}\r\n").as_bytes());
+                let png = screenshot_png(1920, 1080, u64::from(i));
+                out.extend(kitty::pi_stream(i, &png, PI_CELLS.0, PI_CELLS.1));
+            }
+            out
+        },
+    )
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn cat_of_100_pi_images_has_no_long_gap() {
+    let file = image_streams_file();
+    let sat = start("images");
+    sat.frame_stats(SHELL, true);
+    sat.send_text(
+        SHELL,
+        &format!(
+            "TIMEFORMAT='elapsed=%R'; time cat {}; echo finished-$((1+1))\n",
+            file.display()
+        ),
+    );
+    sat.expect_text(SHELL, "finished-2", CORPUS_WAIT);
+    let (frames, gap) = sat.frame_stats(SHELL, false);
+    let screen = sat.screen_text(SHELL);
+    let total = parse_elapsed(&screen)
+        .unwrap_or_else(|| panic!("no elapsed line on the screen:\n{screen}"));
+    // The last images are on the screen: they were decoded and drawn.
+    sat.wait_images(SHELL, "the last images drawn", |i| {
+        i.textured().iter().any(|(id, _)| *id == 100)
+    });
+    let size = std::fs::metadata(&file).map_or(0, |m| m.len());
+    println!(
+        "100 pi images (1920x1080, {:.1} MB of streams): cat {total:.3} s, {frames} frames, \
+         longest gap {gap:?}",
+        size as f64 / 1e6
+    );
+    assert!(
+        gap <= MAX_GAP,
+        "longest gap between draws {gap:?} (limit {MAX_GAP:?})"
+    );
+}
+
+/// The longest main-thread time of one PTY read in the lines of sat's log
+/// from byte `from` on (`slow read of N bytes: X ms`, logged at debug
+/// level from 10 ms; zero when no read took that long).
+fn longest_slow_read(log: &str, from: usize) -> Duration {
+    let ms = log
+        .get(from..)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("slow read of ")?;
+            let (_, ms) = rest.split_once(": ")?;
+            ms.strip_suffix(" ms")?.parse::<f64>().ok()
+        })
+        .fold(0.0, f64::max);
+    Duration::from_secs_f64(ms / 1e3)
+}
+
+/// While a hidden shell `cat`s `file` and the visible shell prints a line
+/// every 10 ms: the longest gap between draws of the visible view, and
+/// the longest PTY read (from sat's log).
+fn hidden_cat(sat: &Sat, hidden: u64, file: &Path, tag: &str) -> (Duration, Duration) {
+    let from = sat.log().len();
+    sat.frame_stats(SHELL, true);
+    sat.frame_stats(hidden, true);
+    sat.send_text(
+        hidden,
+        &format!("cat {}; echo {tag}-$((1+1))\n", file.display()),
+    );
+    sat.expect_text(hidden, &format!("{tag}-2"), CORPUS_WAIT);
+    let (frames, gap) = sat.frame_stats(SHELL, false);
+    let (hidden_frames, _) = sat.frame_stats(hidden, false);
+    assert!(frames > 0, "the visible view did not draw");
+    assert_eq!(hidden_frames, 0, "the hidden view drew");
+    (gap, longest_slow_read(&sat.log(), from))
+}
+
+#[test]
+fn slow_reads_are_read_from_the_log() {
+    let log = "x\n[.. DEBUG sat::terminal] shell 2: slow read of 65536 bytes: 12.5 ms\n\
+               [.. DEBUG sat::terminal] shell 2: slow read of 100 bytes: 40.0 ms\nother: 9 ms\n";
+    assert_eq!(longest_slow_read(log, 0), Duration::from_millis(40));
+    assert_eq!(longest_slow_read(log, log.len()), Duration::ZERO);
+    assert_eq!(longest_slow_read(log, log.len() + 5), Duration::ZERO);
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn receiving_and_decoding_a_screenshot_takes_little_main_thread_time() {
+    let screenshot = generated(
+        &format!("pi-screenshot-v{IMAGES_VERSION}-2560x1440.bin"),
+        || kitty::pi_stream(1, &screenshot_png(2560, 1440, 7), PI_CELLS.0, PI_CELLS.1),
+    );
+    let noise = generated(&format!("pi-noise-v{IMAGES_VERSION}-2560x1440.bin"), || {
+        kitty::pi_stream(2, &noise_png(2560, 1440), PI_CELLS.0, PI_CELLS.1)
+    });
+    // The debug lines of slow reads (`terminal.rs`).
+    let sat = start_with_env("decode", &[("RUST_LOG", "info,sat::terminal=debug")]);
+    let project = sat.projects()[0].id;
+    let hidden = sat.new_shell(project);
+    sat.expect_text(hidden, "$", WAIT);
+    sat.show_shell(SHELL);
+    sat.send_text(SHELL, "while :; do echo tick-$((1+1)); sleep 0.01; done\n");
+    sat.expect_text(SHELL, "tick-2", WAIT);
+    // The baseline: the same loop without a stream.
+    sat.frame_stats(SHELL, true);
+    std::thread::sleep(Duration::from_millis(500));
+    let (_, idle) = sat.frame_stats(SHELL, false);
+    let (gap, read) = hidden_cat(&sat, hidden, &screenshot, "shot");
+    let (noise_gap, noise_read) = hidden_cat(&sat, hidden, &noise, "noise");
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len()) as f64 / 1e6;
+    println!(
+        "2560x1440 PNG in a hidden shell: screenshot-like ({:.2} MB stream): longest read \
+         {read:?} (0: under 10 ms), longest gap of the visible view {gap:?}; noise \
+         ({:.1} MB): longest read {noise_read:?}, gap {noise_gap:?}; without a stream: \
+         gap {idle:?}",
+        size(&screenshot),
+        size(&noise)
+    );
+    assert!(
+        read <= MAX_DECODE && gap <= MAX_DECODE,
+        "receiving and decoding took a read of {read:?} and a gap of {gap:?} \
+         (limit {MAX_DECODE:?})"
+    );
+    // Both images were decoded and stored: shown, the hidden shell draws
+    // them.
+    sat.show_shell(hidden);
+    sat.wait_images(hidden, "both screenshots drawn", |i| {
+        i.textured().len() == 2
+    });
+    sat.show_shell(SHELL);
+    // The same screenshot in the visible shell: decode, texture and draw.
+    sat.send_text(SHELL, "\x03");
+    sat.expect_text(SHELL, "$", WAIT);
+    sat.frame_stats(SHELL, true);
+    sat.send_text(
+        SHELL,
+        &format!("clear; cat {}; echo seen-$((1+1))\n", screenshot.display()),
+    );
+    sat.expect_text(SHELL, "seen-2", WAIT);
+    sat.wait_images(SHELL, "the screenshot drawn", |i| i.textured().len() == 1);
+    let (_, visible_gap) = sat.frame_stats(SHELL, false);
+    println!("the same in the visible shell: longest gap {visible_gap:?}");
 }

@@ -158,8 +158,33 @@ first; limit 0), the refused media (also a FIFO that must not block),
 `needs_redraw`, the list cap, animation, and the PNG decoder set-up in
 parallel threads. The pi streams (`fixtures/pty/pi-*.bin`, README there)
 are made by pi's own encoder with `tools/make-image-fixtures.mjs`
-(node and the installed pi; the tests need neither). Golden screenshots
-and GUI tests of images belong to the renderer feature.
+(node and the installed pi; the tests need neither).
+
+GUI tests of images: `crates/sat/tests/images.rs` (M9 feature 2; ADR
+0021 addendum "GUI"). They read what the view drew with `Images` (ADR
+0009 addendum "Images"): per image of the last frame its layer, z, the
+destination cut at the grid in device pixels and whether a texture was
+drawn; the texture count; whether the animation timer runs. The list
+changes only when the view draws, so `Sat::wait_images` (a poll every
+20 ms) also waits for the draw. Cases: pi's stream through the shell
+(`cat`) at its cells; pi's scenario stages (re-place, crop, deletes);
+output that scrolls the image up and off (the texture goes), Shift+PgUp
+and the wheel bring it back; Ctrl+= and a narrower view keep it at its
+cell with the new cell size; vim (alternate screen) hides it until it
+ends; a hidden shell receives an image, does not draw, draws it when
+shown and drops its texture when hidden again; a new placement, a
+re-placement and deletes alone lead to a draw; the layer order; the
+animation timer runs only while an animation plays in the visible shell
+(one sleep of 300 ms: a hidden view must not draw within three frame
+times); the `kitty-*` hostile streams `cat` in a visible and a hidden
+shell (through a reader loop, because the terminal's replies arrive on
+the shell's input) leave sat responsive and a third shell unchanged;
+`image-storage-limit = 0` shows nothing; argument errors. The tests
+cd into `fixtures/pty` through a link `~/fx`, so that prompts stay
+short. `support/kitty.rs` makes the bytes: base64, graphics commands,
+RGBA data, PNGs (GDK's writer, no display needed), pi's stream format
+(`pi_stream`, checked byte for byte against `pi-image.bin`) and an
+animation.
 
 ## Hostile inputs
 
@@ -685,6 +710,14 @@ the owner confirms the new images). Cases: text attributes and colors
 (scale 1 and 2), wide characters and emoji, box drawing (scale 1 and 2),
 cursor shapes (filled block, bar, underline, hollow block without focus),
 a selection, other colors from the config file (`config-colors`).
+Images (M9): pi's image (`image-pi`, scale 1 and 2), an image with
+transparency over colored text (`image-transparency`), an image below
+the text (`image-below-text`: over the cell backgrounds, under the
+glyphs), an image below the cell backgrounds (`image-below-background`),
+a Unicode placeholder image (`image-placeholder`), a source rectangle,
+1:1 and with a cell offset (`image-source-offset`), an image cut at the
+right and bottom edges of the grid (`image-cut-edges`). Each also checks
+the `Images` report.
 
 Fonts: the harness sets `FONTCONFIG_FILE` to
 `crates/sat/tests/fonts/fonts.conf`, which loads only DejaVu Sans Mono
@@ -796,8 +829,21 @@ every word starts a different OSC 8 link (about 1.4 million links;
 generated into `tmp/corpus/osc8-v1-<size>.txt` and reused). libghostty-vt
 stores at most about 2,000 different links per page and drops the rest
 (ADR 0019), so this case measures the parsing of the sequences and full
-link tables, not 1.4 million stored links. Run one with a name
-filter after `--test-threads=1`, for example `ctrl_held` or `osc8`. The
+link tables, not 1.4 million stored links. Three cases for M9 works
+item 10 (images): `cat_of_the_corpus_with_an_image_on_the_screen_...`
+(pi's image drawn first; the limits of the first case);
+`cat_of_100_pi_images_has_no_long_gap` (100 streams in pi's format of
+different screenshot-like 1920x1080 PNGs, generated with GDK's PNG
+writer into `tmp/corpus/pi-images-v1-1920x1080x100.bin` and reused; no
+gap over 150 ms; the last image must be drawn); and
+`receiving_and_decoding_a_screenshot_takes_little_main_thread_time`: a
+hidden shell `cat`s one 2560x1440 PNG stream (screenshot-like, and one of
+random pixels for information) while the visible shell prints a line
+every 10 ms. sat logs every PTY read that holds the main thread 10 ms or
+more (`RUST_LOG=sat::terminal=debug`); the longest such read and the
+longest gap between draws of the visible view must stay within 100 ms.
+Run one with a name filter after `--test-threads=1`, for example
+`ctrl_held`, `osc8` or `pi_images`. The
 test uses the cairo renderer;
 `SAT_TEST_GSK_RENDERER=ngl` selects GTK's GL renderer (ADR 0008
 addendum).

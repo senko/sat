@@ -23,6 +23,7 @@ use sat_core::model::{Half, Row, ShellId};
 use crate::{
     app::App,
     clipboard, live,
+    render::layer_name,
     sidebar::{self, RowInfo},
     terminal::Terminal,
     view::TerminalView,
@@ -129,6 +130,12 @@ const INTROSPECTION_XML: &str = r#"
       <arg direction="in" name="reset" type="b"/>
       <arg direction="out" name="frames" type="t"/>
       <arg direction="out" name="longest_gap_us" type="t"/>
+    </method>
+    <method name="Images">
+      <arg direction="in" name="id" type="t"/>
+      <arg direction="out" name="images" type="a(usiiiuub)"/>
+      <arg direction="out" name="textures" type="u"/>
+      <arg direction="out" name="animating" type="b"/>
     </method>
     <method name="FontSize">
       <arg direction="in" name="id" type="t"/>
@@ -407,6 +414,7 @@ fn handle_call(
             invocation.return_value(Some(&(shown, visible).to_variant()));
         }
         "FrameStats" => frame_stats(target, params, invocation),
+        "Images" => images(target, params, invocation),
         "GridSize"
         | "ViewGeometry"
         | "FontSize"
@@ -879,6 +887,46 @@ fn frame_stats(target: &Target, params: &glib::Variant, invocation: gio::DBusMet
             });
         },
     );
+}
+
+/// One image of `Images`: ID, layer, z, x, y, width, height, textured.
+type ImageRow = (u32, String, i32, i32, i32, u32, u32, bool);
+
+/// `Images(id)`: the images of the last frame that the view of shell `id`
+/// drew, in drawing order, each as (image ID, layer, z-index, x, y, width,
+/// height, textured): the destination after the cut at the grid in device
+/// pixels from the top left of the grid (zero size when nothing of it is
+/// on the grid) and whether a texture was drawn; then the number of image
+/// textures that the view keeps and whether its animation timer runs
+/// (ADR 0009, addendum "Images").
+fn images(target: &Target, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    with_args(params, invocation, |(id,): (u64,), invocation| {
+        with_view(target, id, invocation, |view, invocation| {
+            let Some((drawn, textures, animating)) = view.image_info() else {
+                return invocation.return_dbus_error(ERR_FAILED, "the view is drawing");
+            };
+            let clamp =
+                |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+            let size = |v: i64| u32::try_from(v.max(0)).unwrap_or(u32::MAX);
+            let images: Vec<ImageRow> = drawn
+                .iter()
+                .map(|d| {
+                    (
+                        d.id,
+                        layer_name(d.layer).to_owned(),
+                        d.z,
+                        clamp(d.rect.x),
+                        clamp(d.rect.y),
+                        size(d.rect.width),
+                        size(d.rect.height),
+                        d.textured,
+                    )
+                })
+                .collect();
+            let textures = u32::try_from(textures).unwrap_or(u32::MAX);
+            invocation.return_value(Some(&(images, textures, animating).to_variant()));
+        });
+    });
 }
 
 /// `SetFocus(id, focused)`.

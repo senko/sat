@@ -1,7 +1,7 @@
-//! Renderer tests: golden screenshots (works items 2 and 13) and other
-//! checks of what the terminal widget draws. Each golden case clears the
-//! screen, feeds escape sequences with `FeedOutput`, takes a `Screenshot`
-//! and compares it with `tests/golden/<name>.png` (see
+//! Renderer tests: golden screenshots (works items 2 and 13; M9 images)
+//! and other checks of what the terminal widget draws. Each golden case
+//! clears the screen, feeds escape sequences with `FeedOutput`, takes a
+//! `Screenshot` and compares it with `tests/golden/<name>.png` (see
 //! `support/golden.rs` for the workflow).
 
 mod support;
@@ -10,7 +10,10 @@ use std::fmt::Write as _;
 
 use gtk::glib::prelude::*;
 
-use support::{SHELL, Sat, VIEW, WAIT, golden};
+use support::{
+    SHELL, Sat, VIEW, WAIT, golden,
+    kitty::{self, BELOW_BACKGROUND_Z},
+};
 
 /// Starts sat, waits for the prompt (so that the shell writes nothing
 /// more), and feeds `content` after a clear screen.
@@ -232,6 +235,221 @@ fn golden_cursor_styles() {
         sat.feed_output(SHELL, format!("{seq}\x1b[1;1H\x1b[?25h").as_bytes());
         golden::check(name, &sat.screenshot(SHELL, name));
     }
+}
+
+/// The stream of `fixtures/pty/pi-image.bin` ("before", pi's image of
+/// 20 x 5 cells, "after").
+fn pi_image() -> String {
+    let bytes = std::fs::read(support::fixtures().join("pty/pi-image.bin")).expect("fixture");
+    String::from_utf8(bytes).expect("the fixture is ASCII")
+}
+
+/// Lines of colored text, with cell backgrounds in the middle of each
+/// line, to put images over and under.
+fn colored_lines(rows: usize) -> String {
+    let mut s = String::new();
+    for row in 0..rows {
+        let fg = 31 + row % 7;
+        let bg = 41 + (row + 3) % 7;
+        let _ = write!(
+            s,
+            "\x1b[1;{fg}m{row:02} The quick brown fox \x1b[{bg};97m jumps over \x1b[0;{fg}m \
+             the lazy dog, 0123456789 \x1b[0m\r\n"
+        );
+    }
+    s
+}
+
+/// A `w` x `h` RGBA test pattern: a hue gradient from left to right, darker
+/// towards the bottom, with a white grid line every 16 pixels; `alpha(x, y)`
+/// gives the alpha.
+fn pattern(w: u32, h: u32, alpha: impl Fn(u32, u32) -> u8) -> Vec<u8> {
+    kitty::rgba(w, h, |x, y| {
+        if x % 16 == 0 || y % 16 == 0 {
+            return [255, 255, 255, alpha(x, y)];
+        }
+        let t = x * 255 / w.max(2).saturating_sub(1);
+        let shade = 255 - y * 128 / h.max(1);
+        [
+            (t * shade / 255) as u8,
+            ((255 - t) * shade / 255) as u8,
+            (128 * shade / 255) as u8,
+            alpha(x, y),
+        ]
+    })
+}
+
+#[test]
+fn golden_pi_image() {
+    let sat = show("g-pi", &[], &pi_image());
+    golden::check("image-pi", &sat.screenshot(SHELL, "image-pi"));
+    let images = sat.images(SHELL);
+    assert_eq!(images.textured().len(), 1, "{images:?}");
+}
+
+#[test]
+fn golden_pi_image_at_scale_two() {
+    let sat = show("g-pi2", &[("GDK_SCALE", "2")], &pi_image());
+    golden::check("image-pi-scale2", &sat.screenshot(SHELL, "image-pi-scale2"));
+    // At scale 2 the cells, and so the image, have twice the device pixels.
+    let (cw, ch, ..) = sat.view_geometry(SHELL);
+    let images = sat.images(SHELL);
+    assert_eq!(
+        images.textured(),
+        [(1234, (0, ch as i32, 20 * cw, 5 * ch))],
+        "{images:?}"
+    );
+}
+
+#[test]
+fn golden_transparent_image_over_text() {
+    // Transparent at the left, opaque at the right, over colored text.
+    let image = pattern(120, 60, |x, _| (x * 255 / 119) as u8);
+    let content = format!(
+        "{}\x1b[2;5H{}\x1b[12;1H",
+        colored_lines(10),
+        kitty::show_rgba(1, 120, 60, &image, ",c=60,r=7,C=1")
+    );
+    let sat = show("g-alpha", &[], &content);
+    golden::check(
+        "image-transparency",
+        &sat.screenshot(SHELL, "image-transparency"),
+    );
+}
+
+#[test]
+fn golden_image_below_text() {
+    // z < 0 (works item 3): the image is over the cell backgrounds and
+    // under the text.
+    let image = pattern(160, 80, |_, _| 255);
+    let content = format!(
+        "{}\x1b[2;5H{}\x1b[12;1H",
+        colored_lines(10),
+        kitty::show_rgba(1, 160, 80, &image, ",c=60,r=7,z=-5,C=1")
+    );
+    let sat = show("g-below-text", &[], &content);
+    golden::check(
+        "image-below-text",
+        &sat.screenshot(SHELL, "image-below-text"),
+    );
+    let images = sat.images(SHELL);
+    assert_eq!(images.drawn[0].layer, "below-text", "{images:?}");
+}
+
+#[test]
+fn golden_image_below_backgrounds() {
+    // The cell backgrounds cover the image; the default background does
+    // not.
+    let image = pattern(160, 80, |_, _| 255);
+    let content = format!(
+        "{}\x1b[2;5H{}\x1b[12;1H",
+        colored_lines(10),
+        kitty::show_rgba(
+            1,
+            160,
+            80,
+            &image,
+            &format!(",c=60,r=7,z={BELOW_BACKGROUND_Z},C=1")
+        )
+    );
+    let sat = show("g-below-bg", &[], &content);
+    golden::check(
+        "image-below-background",
+        &sat.screenshot(SHELL, "image-below-background"),
+    );
+    let images = sat.images(SHELL);
+    assert_eq!(images.drawn[0].layer, "below-background", "{images:?}");
+}
+
+/// The combining marks that number the rows and columns of placeholder
+/// cells (the first entries of kitty's `rowcolumn-diacritics.txt`).
+const DIACRITICS: [char; 8] = [
+    '\u{305}', '\u{30d}', '\u{30e}', '\u{310}', '\u{312}', '\u{33d}', '\u{33e}', '\u{33f}',
+];
+
+#[test]
+fn golden_placeholder_image() {
+    // A virtual placement (U=1) of image 42 in 8 x 4 cells, shown by
+    // placeholder cells (U+10EEEE with row and column marks, the image ID
+    // in the foreground color) between text, with a cell background
+    // around them.
+    let image = pattern(64, 64, |_, _| 255);
+    let mut content = kitty::show_rgba(42, 64, 64, &image, ",U=1,c=8,r=4");
+    for (row, row_mark) in DIACRITICS.iter().take(4).enumerate() {
+        let _ = write!(content, "\x1b[{};3Hleft \x1b[44m \x1b[38;5;42m", row + 2);
+        for col_mark in DIACRITICS {
+            let _ = write!(content, "\u{10EEEE}{row_mark}{col_mark}");
+        }
+        content.push_str("\x1b[39m \x1b[0m right");
+    }
+    content.push_str("\x1b[8;1H");
+    let sat = show("g-placeholder", &[], &content);
+    golden::check(
+        "image-placeholder",
+        &sat.screenshot(SHELL, "image-placeholder"),
+    );
+    // libghostty-vt lists one placement per row of placeholder cells; all
+    // use the one texture.
+    let (cw, ch, ..) = sat.view_geometry(SHELL);
+    let images = sat.images(SHELL);
+    let rows: Vec<_> = (1..=4)
+        .map(|row| (42, (8 * cw as i32, row * ch as i32, 8 * cw, ch)))
+        .collect();
+    assert_eq!(images.textured(), rows, "{images:?}");
+    assert_eq!(images.textures, 1, "{images:?}");
+}
+
+#[test]
+fn golden_source_rectangle_and_cell_offset() {
+    // Four quadrants of 32 x 32 pixels: red, green, blue, white.
+    let image = kitty::rgba(64, 64, |x, y| match (x < 32, y < 32) {
+        (true, true) => [220, 40, 40, 255],
+        (false, true) => [40, 200, 40, 255],
+        (true, false) => [40, 80, 230, 255],
+        (false, false) => [240, 240, 240, 255],
+    });
+    let data = kitty::b64(&image);
+    let content = format!(
+        "\x1b[2;3Hwhole, 1:1:\x1b[2;30Hgreen quadrant, 6x3 cells:\x1b[2;60Hoffset 4,6 px:\
+         \x1b[3;3H{}\x1b[3;30H{}\x1b[3;60H{}\x1b[12;1H",
+        kitty::gfx("a=T,f=32,s=64,v=64,i=1,C=1,q=2", &data),
+        // The source rectangle covers the green quadrant and 8 pixels of
+        // the white one below it.
+        kitty::gfx(
+            "a=T,f=32,s=64,v=64,i=2,x=32,y=0,w=32,h=40,c=6,r=3,C=1,q=2",
+            &data
+        ),
+        kitty::gfx("a=T,f=32,s=64,v=64,i=3,X=4,Y=6,C=1,q=2", &data),
+    );
+    let sat = show("g-source", &[], &content);
+    golden::check(
+        "image-source-offset",
+        &sat.screenshot(SHELL, "image-source-offset"),
+    );
+}
+
+#[test]
+fn golden_image_cut_at_the_edges() {
+    // From 10 columns left of the last one and 3 rows above the last row,
+    // an image of 20 x 8 cells reaches past the right and bottom edges.
+    let image = pattern(160, 80, |_, _| 255);
+    let content = format!(
+        "\x1b[999;1Hbottom left\x1b[999;999H\x1b[10D\x1b[3A{}\x1b[1;1Htop left",
+        kitty::show_rgba(1, 160, 80, &image, ",c=20,r=8,C=1")
+    );
+    let sat = show("g-edges", &[], &content);
+    golden::check("image-cut-edges", &sat.screenshot(SHELL, "image-cut-edges"));
+    let (cols, rows) = sat.grid_size(SHELL);
+    let (cw, ch, ..) = sat.view_geometry(SHELL);
+    let (cols, rows) = (u32::from(cols), u32::from(rows));
+    let images = sat.images(SHELL);
+    let x = (cols - 11) * cw;
+    let y = (rows - 4) * ch;
+    assert_eq!(
+        images.textured(),
+        [(1, (x as i32, y as i32, cols * cw - x, rows * ch - y))],
+        "cut to the grid: {images:?}"
+    );
 }
 
 #[test]

@@ -42,6 +42,14 @@
 //! theirs. The change queues a resize, which measures the new cells and
 //! fits the grid.
 //!
+//! Images (ADR 0021, addendum "GUI"): each draw advances the screen's
+//! image animations to the time of the draw; when one plays, the view
+//! keeps one GLib timeout that queues the redraw of its next frame (at
+//! least [`MIN_ANIMATION_DELAY`] later). An unmap removes the timeout and
+//! drops the renderer's image textures, so a hidden view neither redraws
+//! for an animation nor keeps copies of images (ADR 0014: hidden views do
+//! not draw). The next draw after the map builds what it needs.
+//!
 //! Pointer input (mouse reports, the focus click, the pointer shape,
 //! selection, copy and paste, middle-click paste, Ctrl+click on a link):
 //! see [`pointer`] and [`route`]. Links under the pointer while Ctrl is
@@ -70,7 +78,7 @@ use crate::{
     clipboard::Kind,
     font,
     input::{self, FontSizeChange, Input, Shortcut},
-    render::CellMetrics,
+    render::{CellMetrics, DrawnImage},
     terminal::{StartSize, Terminal},
 };
 use sat_term::{Action, Key, KeyEvent, Mods, MouseAction, ScrollPosition};
@@ -239,6 +247,9 @@ mod imp {
         pub(super) autoscroll: RefCell<Option<glib::SourceId>>,
         /// Draw times for the automation interface's `FrameStats`.
         pub(super) frames: Cell<super::FrameStats>,
+        /// The timeout that redraws for the next frame of an image
+        /// animation, and its time; only while the view is mapped.
+        pub(super) animation: RefCell<Option<(glib::SourceId, Instant)>>,
         /// Counts this view in `live::VIEWS` (set at construction).
         pub(super) live: OnceCell<crate::live::Token>,
     }
@@ -330,6 +341,13 @@ mod imp {
             // The pointer is not over a hidden view: no link shows.
             self.inside.set(false);
             obj.refresh_hover(false);
+            // A hidden view keeps no image textures and plays no
+            // animation (works items 7 and 8); the next draw after the
+            // map builds what it needs.
+            obj.stop_animation();
+            if let Ok(mut renderer) = self.renderer.try_borrow_mut() {
+                renderer.release_images();
+            }
             self.parent_unmap();
         }
 
@@ -372,10 +390,24 @@ mod imp {
                 height,
                 preedit: &preedit,
                 link: hover.as_ref().map_or(&[], |h| h.link.spans.as_slice()),
+                now: start,
             };
             let drawn = terminal.with_screen(|screen| renderer.draw(screen, snapshot, &params));
-            if drawn.is_none() {
+            let Some(next_animation) = drawn else {
                 log::debug!("terminal busy; frame skipped");
+                // Try again shortly: the skipped draw may have been the
+                // one that the animation timer asked for, and that timer
+                // is gone now. A draw with nothing playing arms no timer.
+                if obj.is_mapped() {
+                    obj.schedule_animation(Some(start), start);
+                }
+                return;
+            };
+            if obj.is_mapped() {
+                obj.schedule_animation(next_animation, start);
+            } else {
+                // A screenshot of a hidden view: it keeps nothing.
+                renderer.release_images();
             }
             let stats = renderer.stats();
             log::trace!(
@@ -448,6 +480,11 @@ impl Default for FrameStats {
         Self::reset(Instant::now())
     }
 }
+
+/// The shortest delay of the redraw for the next animation frame (ADR
+/// 0021, addendum "GUI"): a program cannot make sat redraw more often than
+/// about 120 times a second (the frame clock limits it further).
+const MIN_ANIMATION_DELAY: Duration = Duration::from_millis(8);
 
 /// The natural size of the view in columns and rows: what the window asks
 /// for at first, before the user resizes it.
@@ -839,6 +876,56 @@ impl TerminalView {
         }
         let micros = u64::try_from(stats.longest.as_micros()).unwrap_or(u64::MAX);
         (stats.frames, micros)
+    }
+
+    /// Keeps one timeout that redraws at `next` (the next frame of an image
+    /// animation, from the draw at `now`), not sooner than
+    /// [`MIN_ANIMATION_DELAY`]; `None` removes it. An earlier timeout
+    /// stays: its redraw arms the next one.
+    fn schedule_animation(&self, next: Option<Instant>, now: Instant) {
+        let Some(next) = next else {
+            self.stop_animation();
+            return;
+        };
+        let at = next.max(now + MIN_ANIMATION_DELAY);
+        let slot = &self.imp().animation;
+        if slot
+            .borrow()
+            .as_ref()
+            .is_some_and(|(_, armed)| *armed <= at)
+        {
+            return;
+        }
+        self.stop_animation();
+        let weak = self.downgrade();
+        let id = glib::timeout_add_local_once(at.saturating_duration_since(now), move || {
+            if let Some(view) = weak.upgrade() {
+                // GLib removes a once-source itself after the callback.
+                view.imp().animation.replace(None);
+                view.queue_draw();
+            }
+        });
+        slot.replace(Some((id, at)));
+    }
+
+    /// Removes the animation timeout, if there is one.
+    fn stop_animation(&self) {
+        if let Some((id, _)) = self.imp().animation.take() {
+            id.remove();
+        }
+    }
+
+    /// The images of the last drawn frame, the number of image textures
+    /// that the view keeps, and whether the animation timeout runs. For
+    /// the automation interface.
+    pub(crate) fn image_info(&self) -> Option<(Vec<DrawnImage>, usize, bool)> {
+        let imp = self.imp();
+        let renderer = imp.renderer.try_borrow().ok()?;
+        Some((
+            renderer.drawn_images().to_vec(),
+            renderer.texture_count(),
+            imp.animation.borrow().is_some(),
+        ))
     }
 
     /// The font size in points. For the automation interface.

@@ -374,3 +374,23 @@ view methods.
   `<Ctrl><Shift>o`. `LiveDialogs` counts the palette.
 - Tests use real keys and clicks (XTest) and read the result with
   `PaletteState` (`crates/sat/tests/palette.rs`).
+
+## Addendum (2026-12-20): Images (M9 feature 2)
+
+- `Images(t id) -> (a(usiiiuub) images, u textures, b animating)`: the
+  images of the last frame that the view of shell `id` drew, in drawing
+  order. Each: image ID, layer (`below-background`, `below-text`,
+  `above-text`), z-index, and the destination after the cut at the grid
+  in device pixels from the top left of the grid (x, y, width, height;
+  zero size when nothing of it is on the grid), and whether a texture was
+  drawn (false when the image has no pixels). Then the number of image
+  textures that the view keeps, and whether its animation timer runs.
+  A view that never drew an image reports an empty list, 0 and false.
+- The list changes only when the view draws, so a changed list proves a
+  draw. The texture count and the timer are current (an unmap drops the
+  textures and the timer at once).
+- Errors: `UnknownShell` for an ID that names no shell, `InvalidArgs` for
+  arguments of the wrong type, `Failed` while the view is drawing (not
+  reachable from D-Bus in practice).
+- Tests: `crates/sat/tests/images.rs` (works items of M9), and the
+  checks of the image goldens and throughput cases.
