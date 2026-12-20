@@ -14,6 +14,7 @@
 pub mod activity;
 pub mod env;
 pub mod frame;
+pub mod image;
 pub mod input;
 pub mod link;
 pub mod mouse;
@@ -26,6 +27,10 @@ mod terminfo;
 mod testutil;
 
 pub use frame::Frame;
+pub use image::{
+    DEFAULT_IMAGE_STORAGE_LIMIT, ImageLayer, ImagePixels, ImagePlacement, MAX_IMAGE_PLACEMENTS,
+    PixelFormat, init,
+};
 pub use input::{Action, Key, KeyEvent, Mods};
 pub use link::{Link, LinkKind, Refused, Span, check_open, display_target, local_host_name};
 pub use mouse::{MouseAction, MouseButton, MouseEvent};
@@ -71,6 +76,7 @@ pub enum Error {
 
 /// Returns the version of the libghostty-vt library, for example "1.0.2".
 pub fn engine_version() -> String {
+    init();
     libghostty_vt::build_info::version_string()
         .to_string_lossy()
         .into_owned()

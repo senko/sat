@@ -114,6 +114,7 @@ pub(crate) struct MouseEncoder {
 impl MouseEncoder {
     /// Creates the encoder with the per-cell motion dedupe on.
     pub(crate) fn new() -> Result<Self, Error> {
+        crate::init();
         let mut encoder = Encoder::new()?;
         encoder.set_track_last_cell(true);
         Ok(Self {

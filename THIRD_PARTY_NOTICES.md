@@ -19,6 +19,7 @@ contains, list the symbol families of `libghostty-vt.a` with `nm` (in
 | [rustix](https://crates.io/crates/rustix) | 1.1.x | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | System calls (non-blocking mode, poll). |
 | [serde](https://crates.io/crates/serde), serde_core, serde_derive | 1.0.x | MIT OR Apache-2.0 | The saved state (ADR 0013). |
 | [serde_json](https://crates.io/crates/serde_json), itoa, memchr, zmij | 1.0.x, 1.0.x, 2.x, 1.0.x | MIT OR Apache-2.0; itoa MIT OR Apache-2.0; memchr Unlicense OR MIT; zmij MIT | JSON for the saved state (ADR 0013); itoa, memchr and zmij are its dependencies. |
+| [png](https://crates.io/crates/png), [flate2](https://crates.io/crates/flate2), [miniz_oxide](https://crates.io/crates/miniz_oxide) (0.8.9 and 0.9.1), [zlib-rs](https://crates.io/crates/zlib-rs), [crc32fast](https://crates.io/crates/crc32fast), [fdeflate](https://crates.io/crates/fdeflate), [adler2](https://crates.io/crates/adler2), [simd-adler32](https://crates.io/crates/simd-adler32), [cfg-if](https://crates.io/crates/cfg-if) | 0.18.1, 1.1.11, see left, 0.6.10, 1.5.6, 0.3.7, 2.0.1, 0.3.10, 1.0.5 | png, flate2, crc32fast, fdeflate, cfg-if MIT OR Apache-2.0; miniz_oxide MIT OR Zlib OR Apache-2.0; zlib-rs Zlib; adler2 0BSD OR MIT OR Apache-2.0; simd-adler32 MIT | PNG decoder for inline images (ADR 0021): the `png` feature of libghostty-vt's bindings. |
 | Other Rust crates from crates.io | see `Cargo.lock` | see `deny.toml` (permissive licenses only) | `cargo deny check licenses` lists them. |
 
 ## Linked dynamically (system libraries)

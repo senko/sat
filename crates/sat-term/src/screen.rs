@@ -31,6 +31,8 @@
 //! libghostty-vt aborts the process when a callback panics. The callbacks
 //! here do not index, unwrap or allocate without bound.
 
+use std::time::{Duration, Instant};
+
 use libghostty_vt::{
     Terminal,
     effect::{
@@ -54,6 +56,7 @@ use crate::mouse::{MouseEncoder, MouseEvent};
 use crate::{
     Error,
     frame::{CursorShape, DEFAULT_BACKGROUND, DEFAULT_FOREGROUND, Frame, Reader, Rgb, RowKey},
+    image::{DEFAULT_IMAGE_STORAGE_LIMIT, ImagePixels, PixelFormat},
     input::KeyEvent,
 };
 
@@ -129,6 +132,10 @@ pub struct ScreenOptions {
     /// "reset cursor style"). The config file offers `Block`, `Bar` and
     /// `Underline` only.
     pub cursor_shape: CursorShape,
+    /// Bytes of decoded images that each screen (primary and alternate)
+    /// keeps; the engine deletes the oldest images above it. `0` turns
+    /// the kitty graphics protocol off.
+    pub image_storage_limit: u64,
 }
 
 impl Default for ScreenOptions {
@@ -139,6 +146,7 @@ impl Default for ScreenOptions {
             background: None,
             palette: Vec::new(),
             cursor_shape: CursorShape::Block,
+            image_storage_limit: DEFAULT_IMAGE_STORAGE_LIMIT,
         }
     }
 }
@@ -533,6 +541,12 @@ pub struct Screen {
     /// The digest of the selected text when the selection was made (see
     /// [`Screen::selection_touched_by_output`]).
     pub(crate) selection_digest: Option<u64>,
+    /// The time of the first animation tick; the engine's clock counts
+    /// milliseconds from it.
+    animation_epoch: Option<Instant>,
+    /// The last time that went to the engine, in milliseconds (the clock
+    /// must not go back).
+    animation_ms: u64,
 }
 
 impl Screen {
@@ -548,6 +562,8 @@ impl Screen {
 
     /// Like [`Screen::new`], with `options`.
     pub fn with_options(cols: u16, rows: u16, options: ScreenOptions) -> Result<Self, Error> {
+        crate::init();
+        crate::image::note_storage_limit(options.image_storage_limit);
         let mut terminal = Terminal::new(cols, rows)?;
         let lines = options.scrollback_lines;
         terminal
@@ -572,6 +588,8 @@ impl Screen {
             reader: Reader::new()?,
             gesture: Gesture::new()?,
             selection_digest: None,
+            animation_epoch: None,
+            animation_ms: 0,
         })
     }
 
@@ -609,6 +627,15 @@ impl Screen {
                 options.background.unwrap_or(DEFAULT_BACKGROUND).into(),
             ))?
             .set_default_cursor_style(Some(options.cursor_shape.into()))?;
+        // Images come only through the stream: the file, temporary file
+        // and shared memory media stay off (ADR 0021). The engine opens a
+        // named file with a blocking call, and sat runs every terminal on
+        // one thread.
+        terminal
+            .set_kitty_image_storage_limit(Some(options.image_storage_limit))?
+            .set_kitty_image_from_file_allowed(false)?
+            .set_kitty_image_temp_file_dir(None)?
+            .set_kitty_image_from_shared_mem_allowed(false)?;
         if !options.palette.is_empty() {
             let mut palette = libghostty_vt::color::Palette::default();
             for (index, color) in options.palette {
@@ -804,6 +831,52 @@ impl Screen {
     /// counts as a change.
     pub fn needs_redraw(&mut self) -> bool {
         self.reader.changed(&self.terminal).unwrap_or(true)
+    }
+
+    /// Copies the decoded pixels of the image `id` on the active screen.
+    /// `None` when there is no such image, when its pixels have not all
+    /// arrived (chunks still on the way), or when the size of the data
+    /// does not match `width * height * bytes per pixel`.
+    pub fn image_pixels(&self, id: u32) -> Option<ImagePixels> {
+        let graphics = self.terminal.kitty_graphics().ok()?;
+        let image = graphics.image(id)?;
+        let format = PixelFormat::from_vt(image.format().ok()?)?;
+        let (width, height) = (image.width().ok()?, image.height().ok()?);
+        let data = image.data().ok()??;
+        let expected = usize::try_from(width)
+            .ok()?
+            .checked_mul(usize::try_from(height).ok()?)?
+            .checked_mul(format.bytes_per_pixel())?;
+        if data.len() != expected {
+            return None;
+        }
+        Some(ImagePixels {
+            generation: image.generation().ok()?,
+            width,
+            height,
+            format,
+            data: data.to_vec(),
+        })
+    }
+
+    /// Advances the animations of the active screen to `now` and returns
+    /// the time of the next frame, or `None` when nothing plays. The
+    /// caller owns the clock: the screen never reads it. The first call
+    /// sets the epoch; the engine's millisecond clock never goes back,
+    /// also when `now` does. An animated frame changes the image
+    /// generation, so [`Screen::needs_redraw`] reports it.
+    pub fn tick_animation(&mut self, now: Instant) -> Option<Instant> {
+        let epoch = *self.animation_epoch.get_or_insert(now);
+        let ms = u64::try_from(now.saturating_duration_since(epoch).as_millis())
+            .unwrap_or(u64::MAX)
+            .max(self.animation_ms);
+        self.animation_ms = ms;
+        let mut graphics = self.terminal.kitty_graphics().ok()?;
+        let next = graphics.tick_animation(ms).ok()??;
+        // The engine's next time is on our clock; never earlier than now.
+        epoch
+            .checked_add(Duration::from_millis(next))
+            .map(|t| t.max(now))
     }
 
     /// Fills `frame` with the visible screen, and marks the screen as

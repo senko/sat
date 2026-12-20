@@ -87,6 +87,17 @@ without a display (ground rules, requirement 14).
   the config file, ADR 0012); without them the colors are #ffffff on
   #282c34 with libghostty-vt's palette. The `sat` crate does not use the
   libghostty-vt API.
+- `image` ([ADR 0021](adr/0021-inline-images.md)): the kitty graphics
+  protocol as plain data. `sat_term::init()` installs the PNG decoder
+  (before any libghostty-vt call; `main` and every constructor call it).
+  `ScreenOptions::image_storage_limit` (default 32 MB per screen; the
+  file, temporary file and shared memory media are off).
+  `Frame::images`: the placements on the viewport in drawing order, read
+  only when the render state's placement generation changed, at most
+  `MAX_IMAGE_PLACEMENTS`. `Screen::image_pixels(id)`: an owned copy of an
+  image's decoded pixels. `Screen::tick_animation(now)`: plays animations
+  with the caller's clock and returns the next frame time. Cells of
+  placeholder images have no text. `needs_redraw` includes image changes.
 - `Session::feed`: output as if the child wrote it (automation).
 - Scrollback and viewport: `Screen` owns the scrollback (`ScreenOptions`,
   default 10,000 lines; the engine gets the line count + 10 % and a byte

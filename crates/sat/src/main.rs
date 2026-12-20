@@ -37,6 +37,9 @@ pub(crate) fn fail() {
 }
 
 fn main() -> glib::ExitCode {
+    // Before any call into libghostty-vt: it takes the PNG decoder only
+    // then (ADR 0021).
+    sat_term::init();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     log::info!(
         "sat {}, libghostty-vt {}",

@@ -9,6 +9,26 @@ lines: cols, rows, term, command, date). Made by `sat-record`
 own `expect` and `send` text) and only replaces absolute paths; the manual
 search (below) covers it.
 
+- `pi-image.bin`, `pi-image-a.png`, `pi-image-b.png`,
+  `pi-scenario-N-*.bin`: byte streams that pi's own image encoder
+  (`@earendil-works/pi-tui` 1.10.0, `terminal-image.js`: `renderImage`,
+  `getKittyImagePlacement`, `cropKittyImageLine`, `deleteKittyImage`,
+  `deleteAllKittyPlacements`, `deleteAllKittyImages`) writes, for a
+  terminal with 9x18 pixel cells and a maximum of 20 columns. Made by
+  `node tools/make-image-fixtures.mjs [path of terminal-image.js]`
+  (deterministic; the script also writes the two PNGs, 96x48 and 40x40
+  RGBA, from a formula and a fixed LCG; no timestamps). No real pi session
+  was recorded (owner decision, M9). The tests do not need node or pi.
+  - `pi-image.bin`: `before`, one image as pi's Image component writes it
+    (sequence with `C=1` on the first line, chunks of 4096 characters,
+    then rows-1 empty lines; image ID 1234, 20x5 cells), `after`.
+  - `pi-scenario-1-show.bin` to `-7-delete-all.bin`: stages that the test
+    feeds in order: both images (A 20x5 cells, B ID 77 6x3 cells); pi's
+    redraw (delete all placements, then `a=p` for both); A cropped (`y`,
+    `h`, `r`) as a new transmission; the cropped placement again; all
+    placements deleted; A placed again and B deleted; all images deleted.
+    pi-tui's `cropKittyImageLine` changes only a line that holds
+    payload data (it needs a `;`), so the crop stage sends A again.
 - `ls-color.bin`: `ls --color=always -lgo` in a directory with fixed files.
 - `claude-code-trust.bin`: Claude Code 2.1.340 (model haiku, 100x30, TERM
   xterm-ghostty): the folder-trust prompt (OSC 7501 `blocked`,

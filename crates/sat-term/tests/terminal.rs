@@ -15,7 +15,9 @@ mod common;
 use std::time::Duration;
 
 use common::fixtures;
-use sat_term::{Frame, Mods, MouseAction, MouseButton, MouseEvent, Pointer, Screen};
+use sat_term::{
+    Frame, MAX_IMAGE_PLACEMENTS, Mods, MouseAction, MouseButton, MouseEvent, Pointer, Screen,
+};
 
 fn replay(name: &str, cols: u16, rows: u16) -> Screen {
     let bytes = std::fs::read(fixtures().join("pty").join(name)).expect("read the fixture");
@@ -104,11 +106,53 @@ fn encode_mouse_everywhere(screen: &mut Screen, what: &str) {
     }
 }
 
+/// Checks the image list of a frame and reads the pixels of every listed
+/// image (as the renderer does): the list is within its cap and in drawing
+/// order, every listed image has pixels whose size matches, and the source
+/// rectangle lies inside the image.
+fn check_images(screen: &Screen, frame: &Frame, what: &str) {
+    let list = &frame.images;
+    assert!(
+        list.len() <= MAX_IMAGE_PLACEMENTS,
+        "{what}: {} images",
+        list.len()
+    );
+    assert!(
+        list.windows(2)
+            .all(|w| w.first().map(|p| (p.layer, p.z)) <= w.get(1).map(|p| (p.layer, p.z))),
+        "{what}: not in drawing order"
+    );
+    let mut seen = std::collections::HashSet::new();
+    for p in list {
+        if !seen.insert((p.id, p.generation)) {
+            continue;
+        }
+        let pixels = screen
+            .image_pixels(p.id)
+            .unwrap_or_else(|| panic!("{what}: image {} is listed but has no pixels", p.id));
+        assert_eq!(
+            pixels.data.len(),
+            pixels.width as usize * pixels.height as usize * pixels.format.bytes_per_pixel(),
+            "{what}"
+        );
+        assert_eq!(pixels.generation, p.generation, "{what}");
+        assert!(
+            u64::from(p.src_x) + u64::from(p.src_width) <= u64::from(pixels.width)
+                && u64::from(p.src_y) + u64::from(p.src_height) <= u64::from(pixels.height),
+            "{what}: source rectangle {p:?} outside {}x{}",
+            pixels.width,
+            pixels.height
+        );
+    }
+}
+
 /// Feeds `bytes` in one piece and in small chunks, then exercises the
 /// screen: nothing panics, text and events can be read.
 fn feed_and_check(bytes: &[u8], what: &str) {
     for chunk in [bytes.len().max(1), 4093, 7] {
         let mut screen = Screen::new(80, 24).expect("screen");
+        // The cell size that images need (without it the engine draws none).
+        screen.resize(80, 24, 10, 20).expect("resize");
         let mut frame = Frame::default();
         for piece in bytes.chunks(chunk) {
             screen.feed(piece);
@@ -120,6 +164,7 @@ fn feed_and_check(bytes: &[u8], what: &str) {
                 screen
                     .read_frame(&mut frame, |_, _| true)
                     .unwrap_or_else(|e| panic!("{what}: read_frame: {e}"));
+                check_images(&screen, &frame, what);
             }
         }
         screen
@@ -174,6 +219,119 @@ fn feed_and_check(bytes: &[u8], what: &str) {
         let _ = screen.take_events();
         let _ = screen.take_replies();
     }
+}
+
+/// Each hostile file leaves valid images and a working screen: the image list
+/// and the pixels of every listed image are readable at the end, scrolled up,
+/// after a resize with another cell size, on the alternate screen and after
+/// animation ticks; each file takes a bounded time.
+#[test]
+fn hostile_files_leave_valid_images() {
+    let dir = fixtures().join("hostile/pty");
+    let mut kitty_files = 0;
+    for entry in std::fs::read_dir(&dir).expect("hostile directory") {
+        let path = entry.expect("directory entry").path();
+        if path.extension().is_none_or(|e| e != "bin") {
+            continue;
+        }
+        let what = path.display().to_string();
+        let bytes = std::fs::read(&path).expect("read");
+        let started = std::time::Instant::now();
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        for piece in bytes.chunks(4093) {
+            screen.feed(piece);
+        }
+        let check = |screen: &mut Screen| {
+            let mut frame = Frame::default();
+            screen
+                .read_frame(&mut frame, |_, _| true)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            check_images(screen, &frame, &what);
+            frame.images.len()
+        };
+        let at_end = check(&mut screen);
+        let t0 = std::time::Instant::now();
+        for step in 0..5u64 {
+            let _ = screen.tick_animation(t0 + Duration::from_millis(step * 700));
+            check(&mut screen);
+        }
+        screen.scroll_to_top();
+        check(&mut screen);
+        screen.scroll_rows(9);
+        check(&mut screen);
+        screen.scroll_to_bottom();
+        screen.resize(33, 7, 7, 13).expect("resize");
+        check(&mut screen);
+        screen.resize(200, 60, 0, 0).expect("resize");
+        check(&mut screen);
+        screen.resize(80, 24, 10, 20).expect("resize");
+        screen.feed(b"\x1b[?1049h");
+        check(&mut screen);
+        screen.feed(&bytes);
+        check(&mut screen);
+        screen.feed(b"\x1b[?1049l\x1bc");
+        assert_eq!(check(&mut screen), 0, "{what}: a reset removes the images");
+        if what.contains("kitty-") {
+            kitty_files += 1;
+            // Whatever the stream held, the cap holds and the time is
+            // bounded (the largest streams are bombs of 100 MB and more).
+            assert!(at_end <= MAX_IMAGE_PLACEMENTS, "{what}");
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{what}: {:?}",
+                started.elapsed()
+            );
+        }
+    }
+    assert!(kitty_files >= 12, "only {kitty_files} kitty files");
+}
+
+/// The flood files leave a list at its cap or below, and a working screen
+/// that shows a new image at once.
+#[test]
+fn image_floods_leave_a_working_image_path() {
+    for name in [
+        "kitty-image-flood.bin",
+        "kitty-placement-flood.bin",
+        "kitty-delete-flood.bin",
+        "kitty-animation-flood.bin",
+        "kitty-placeholder-garbage.bin",
+        "kitty-chunks-unfinished.bin",
+        "kitty-png-bomb.bin",
+        "kitty-zlib-bomb.bin",
+        "kitty-media-requests.bin",
+    ] {
+        let bytes = std::fs::read(fixtures().join("hostile/pty").join(name)).expect("read");
+        let mut screen = Screen::new(80, 24).expect("screen");
+        screen.resize(80, 24, 10, 20).expect("resize");
+        screen.feed(&bytes);
+        // End any open sequence, start clean, then use the path again.
+        screen.feed(b"\x18\x1b\\\x1bc");
+        let _ = screen.take_replies();
+        screen.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=4242,q=2;AAAA\x1b\\");
+        let mut frame = Frame::default();
+        screen.read_frame(&mut frame, |_, _| true).expect(name);
+        assert!(
+            frame.images.iter().any(|p| p.id == 4242),
+            "{name}: {:?}",
+            frame.images
+        );
+        assert!(screen.image_pixels(4242).is_some(), "{name}");
+    }
+}
+
+#[test]
+fn a_placement_flood_hits_the_cap_not_the_screen() {
+    let bytes =
+        std::fs::read(fixtures().join("hostile/pty/kitty-placement-flood.bin")).expect("read");
+    let mut screen = Screen::new(80, 24).expect("screen");
+    screen.resize(80, 24, 10, 20).expect("resize");
+    screen.feed(&bytes);
+    let mut frame = Frame::default();
+    screen.read_frame(&mut frame, |_, _| true).expect("read");
+    assert_ne!(frame.images.len(), 0);
+    assert!(frame.images.len() <= MAX_IMAGE_PLACEMENTS);
 }
 
 #[test]

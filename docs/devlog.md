@@ -3,6 +3,52 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-20: M9 feature 1, images in sat-term
+
+`sat-term` now stores, lists and decodes kitty graphics images; the
+renderer (feature 2) does not draw them yet. Design: ADR 0021.
+
+- PNG: the bindings' `png` feature and `RustPngDecoder` (10 new MIT or
+  Apache-2.0 crates, `THIRD_PARTY_NOTICES.md`). The bindings accept the
+  decoder only before any other libghostty-vt call, so `sat_term::init()`
+  runs first in `main` and in every sat-term constructor that creates an
+  engine object. A wrapper refuses a PNG from its header when its RGBA
+  pixels cannot fit in the storage limit: a 130 KB PNG that claims
+  10,000×10,000 pixels otherwise cost about 0.9 s of `feed`.
+- `image-storage-limit` (bytes, default 32,000,000, 0 turns images off) in
+  the config file, `config.md` and `config.example`. File, temporary file
+  and shared memory transfer are off.
+- `Frame::images`: the placements to draw (image ID and generation,
+  layer, z, cell, offset, size, source rectangle), read only when the
+  engine's placement generation changes, in drawing order, at most 1,024.
+  `Screen::image_pixels` copies the pixels of one image;
+  `Screen::tick_animation` takes the caller's `Instant`. `needs_redraw`
+  reports image changes. Cells of placeholder images (U+10EEEE) have no
+  text.
+- Fixtures: `tools/make-image-fixtures.mjs` imports pi's own encoder
+  (pi-tui 1.10.0) and writes `fixtures/pty/pi-image.bin` and a scenario
+  of seven streams (show, re-place, crop, delete); the reviewer
+  regenerated them byte for byte. 12 new hostile files
+  (`fixtures/hostile/pty/kitty-*.bin`).
+- Tests: 44 in `crates/sat-term/tests/images.rs` (every protocol item of
+  works item 2, pi's streams, scrolling, scrollback, resize, the
+  alternate screen, clear and reset, the limit, the media, placeholders,
+  animation), 3 new hostile tests in `terminal.rs`, unit tests.
+- Engine behaviour pinned in tests: with limit 0 the engine sends no reply
+  at all, so a detection query gets no answer; ED 2 and a reset delete
+  placements, ED 3 does not; a new transmission of an image ID drops the
+  old placements.
+- Review: no bugs; two test fixes. An always-true assertion is removed,
+  and the PNG bomb test no longer has a time limit (a unit test checks the
+  header rule instead). While writing that unit test, the orchestrator
+  found that the header check multiplied width × height × 4 without an
+  overflow check (sizes near 2^32 wrapped in release builds); it is now
+  checked. The engine's own limit had still applied.
+- Open: an `o=z` zlib bomb of 100 MB costs about 80 ms before the engine
+  refuses it; above 1,024 placements, which ones are left out is not
+  defined.
+- Next: M9 feature 2, images in the renderer.
+
 ## 2026-12-20: M9 survey, plan and works list
 
 The owner asked for the kitty graphics protocol, so that pi and other

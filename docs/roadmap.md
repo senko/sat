@@ -773,7 +773,7 @@ ground rules ("Decisions for M9").
 
 ### Plan (ordered)
 
-1. Images in `sat-term` (no GTK), with the config key. The `png` feature
+1. (done) Images in `sat-term` (no GTK), with the config key. The `png` feature
    and `RustPngDecoder`, installed once per process (ADR 0004 check,
    `THIRD_PARTY_NOTICES.md`). `ScreenOptions` gets the storage limit; the
    key `image-storage-limit` in `sat-core` (bytes, default 32 MB, 0 turns
@@ -892,6 +892,10 @@ ground rules ("Decisions for M9").
   protocol (faster for a local `kitten icat`), once libghostty-vt opens
   the file without blocking: today a FIFO with the right name freezes
   sat's main thread (m9-survey.md, spike 2). Report it upstream.
+- Images: a zlib-compressed (`o=z`) stream that inflates to 100 MB costs
+  about 80 ms before libghostty-vt refuses it (sat checks only PNG
+  headers). With more than 1,024 placements on the screen, which ones
+  `Frame::images` leaves out is not defined (ADR 0021).
 - An application icon (the desktop file uses the generic
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys

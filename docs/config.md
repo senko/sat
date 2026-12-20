@@ -47,6 +47,7 @@ key = "value in quotes"
 | `palette` | `N=#rrggbb`: sets entry N (0 to 255) of the 256-color palette. Entries 0 to 15 are the ANSI colors. | The palette of libghostty-vt: for 0 to 15 a Tomorrow Night set (for example 1 = `#cc6666`), for 16 to 255 the xterm color cube and gray ramp. |
 | `cursor-style` | `block`, `bar` or `underline`. | `block` |
 | `scrollback-lines` | Lines of scrollback: a whole number from 0 to 1000000. 0 turns scrollback off. | 10000 |
+| `image-storage-limit` | Bytes of decoded images that each screen keeps (kitty graphics protocol): a whole number from 0 to 4294967296. 0 turns images off. | 32000000 |
 | `link-command` | A program and its arguments that opens a link, for example `firefox --private-window %s`. `%s` is the link. | GNOME's default application for the link. |
 
 Notes:
@@ -67,6 +68,14 @@ Notes:
   terminal really holds: about 640 bytes per line at 80 columns, and sat
   allows at most 4 KiB per line, so the ceiling for one terminal is
   `scrollback-lines` × 4 KiB (40 MiB at the default, 4 GiB at 1000000).
+- `image-storage-limit` counts decoded pixels (width × height × 4 for
+  most images), not the size of the image file. A 2560×1440 image needs
+  14.7 MB. When a screen is over the limit, the oldest images are
+  deleted. The main and the alternate screen each have the limit. Memory
+  is used only when a program sends images. sat takes image data only
+  from the terminal stream; the file, temporary file and shared memory
+  media get an error reply. (Ghostty's key has the same name and
+  meaning; its default is 320000000.)
 - `link-command`: sat runs the program directly, without a shell. `%s`
   in a word becomes the link, as one argument: spaces, quotes, `$` or `;`
   in the link have no effect. `--url=%s` works. Without `%s` sat adds the

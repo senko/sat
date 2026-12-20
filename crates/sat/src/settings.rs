@@ -32,6 +32,9 @@ impl Settings {
         if let Some(lines) = config.scrollback_lines {
             screen.scrollback_lines = lines;
         }
+        if let Some(bytes) = config.image_storage_limit {
+            screen.image_storage_limit = bytes;
+        }
         let color = |c: config::Rgb| Rgb::new(c.r, c.g, c.b);
         screen.foreground = config.foreground.map(color);
         screen.background = config.background.map(color);
@@ -153,6 +156,7 @@ mod tests {
             palette,
             cursor_style,
             scrollback_lines,
+            image_storage_limit,
             link_command,
         } = config;
         // Keys whose default is a value: the key line shows the default.
@@ -162,6 +166,8 @@ mod tests {
         assert!(cursor_style.is_some());
         assert_eq!(s.screen.cursor_shape, defaults.cursor_shape);
         assert_eq!(scrollback_lines, Some(defaults.scrollback_lines));
+        assert_eq!(image_storage_limit, Some(defaults.image_storage_limit));
+        assert_eq!(s.screen.image_storage_limit, defaults.image_storage_limit);
         // Keys whose default comes from GNOME, libghostty-vt or GIO: the
         // key line is an example.
         assert!(font_family.is_some() && font_size.is_some());

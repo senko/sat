@@ -39,6 +39,11 @@
 # Lines of scrollback per terminal, 0 to 1000000. 0 turns scrollback off.
 #scrollback-lines = 10000
 
+# Bytes of decoded images (kitty graphics protocol) that each screen keeps,
+# 0 to 4294967296. 0 turns images off. Above the limit the oldest images
+# are deleted.
+#image-storage-limit = 32000000
+
 # The program that opens links (Ctrl+click, "Open Link"). %s is the link;
 # without %s, sat adds the link at the end. sat runs the program directly,
 # without a shell. Default: GNOME's default application for the link.

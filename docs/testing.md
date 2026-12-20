@@ -143,6 +143,24 @@ events shows where the reports act (needs you during the trust prompt,
 done after the turn); the idle notification (OSC 777) gives needs you in
 both.
 
+## Image tests
+
+`crates/sat-term/tests/images.rs` (no display; ADR 0021) feeds real
+kitty graphics bytes to a `Screen` and reads the result as the renderer
+does (`Frame::images`, `Screen::image_pixels`, `Screen::tick_animation`
+with fake `Instant`s). Cases: the detection query, replies and `q`, the
+formats (RGB, RGBA, PNG, `o=z`), chunks, the actions `a=t/T/p/d/q`, every
+delete target, `c`/`r`, `x`/`y`/`w`/`h`, `X`/`Y`, `C`, `z` layers,
+placeholders (`U=1`, no glyph), relative placements, scrolling, the
+scrollback, resize, a new cell size, the alternate screen, clear and
+reset, the storage limit (a 2560×1440 image fits, the third evicts the
+first; limit 0), the refused media (also a FIFO that must not block),
+`needs_redraw`, the list cap, animation, and the PNG decoder set-up in
+parallel threads. The pi streams (`fixtures/pty/pi-*.bin`, README there)
+are made by pi's own encoder with `tools/make-image-fixtures.mjs`
+(node and the installed pi; the tests need neither). Golden screenshots
+and GUI tests of images belong to the renderer feature.
+
 ## Hostile inputs
 
 Program output, config files and the saved state file are untrusted input:
@@ -163,6 +181,17 @@ holds malformed inputs; each feature that reads such input adds cases.
   `crates/sat-term/tests/activity.rs` feeds each file through a `Screen`
   into an `Activity` (fake clock) and checks that the record count stays
   at or under 256.
+  Images (ADR 0021): `terminal.rs` also reads the image list and the
+  pixels of every listed image after each redraw
+  (`check_images`: the cap, the drawing order, pixel sizes, source
+  rectangles), and `hostile_files_leave_valid_images` replays each file
+  with a cell size, with animation ticks, scrolled, at other sizes, on
+  the alternate screen and after a reset, with a time bound for the
+  `kitty-*` files (PNG and zlib bombs, dimensions over the limits,
+  unfinished chunks, floods of images, placements, deletes and animation
+  frames, placeholder garbage, file, temporary file and shared memory
+  requests). The files are made by `tools/make-image-fixtures.mjs`
+  (deterministic; `kitty-graphics-garbage.bin` is by hand).
 - `fixtures/hostile/config/*.conf` (see its README; stored byte for byte,
   `-text` in `.gitattributes`) and generated oversized inputs:
   `crates/sat-core/tests/hostile.rs` parses each within a time bound.

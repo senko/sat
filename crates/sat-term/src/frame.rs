@@ -12,13 +12,16 @@
 
 use libghostty_vt::{
     RenderState,
-    render::{CellIteration, CellIterator, Dirty, RowId, RowIterator},
+    render::{CellIteration, CellIterator, Dirty, ImageIterator, RowId, RowIterator},
     screen::{Cell as RawCell, CellContentTag, CellWide},
     style::{StyleColor, Underline as VtUnderline},
     terminal::CursorStyle,
 };
 
-use crate::Error;
+use crate::{
+    Error,
+    image::{ImagePlacement, MAX_IMAGE_PLACEMENTS, PLACEHOLDER, read_placements},
+};
 
 /// The foreground color when the configuration sets none (Ghostty's
 /// default).
@@ -225,6 +228,14 @@ pub struct Frame {
     pub cursor: Cursor,
     /// The rows of the viewport, top to bottom.
     pub rows: Vec<Row>,
+    /// The image placements on the viewport in drawing order (layer, then
+    /// z-index), at most [`MAX_IMAGE_PLACEMENTS`]. libghostty-vt reads
+    /// them again only when `images_generation` is out of date; otherwise
+    /// the list of the previous frame stays.
+    pub images: Vec<ImagePlacement>,
+    /// The render state generation that `images` was read at; `None` for
+    /// a frame that was never read.
+    pub images_generation: Option<u64>,
 }
 
 /// The render state and the iterators that read it, kept between frames.
@@ -233,6 +244,12 @@ pub(crate) struct Reader {
     rows: RowIterator<'static>,
     cells: CellIterator<'static>,
     grapheme: String,
+    images: ImageIterator<'static>,
+    /// The image list generation of the last frame that
+    /// [`Reader::read`] produced.
+    last_images: Option<u64>,
+    /// The warning about a capped image list was logged.
+    cap_logged: bool,
     /// The cursor of the last frame that [`Reader::read`] produced.
     last_cursor: Option<Cursor>,
     /// The default colors (foreground, background) of that frame.
@@ -291,11 +308,15 @@ pub(crate) fn truncate_at_char(s: &mut String, max: usize) {
 
 impl Reader {
     pub(crate) fn new() -> Result<Self, Error> {
+        crate::init();
         Ok(Self {
             state: RenderState::new()?,
             rows: RowIterator::new()?,
             cells: CellIterator::new()?,
             grapheme: String::new(),
+            images: ImageIterator::new()?,
+            last_images: None,
+            cap_logged: false,
             last_cursor: None,
             last_defaults: None,
         })
@@ -309,6 +330,10 @@ impl Reader {
     ) -> Result<bool, Error> {
         let snap = self.state.update(terminal)?;
         if snap.dirty()? != Dirty::Clean {
+            return Ok(true);
+        }
+        // A new image, a moved one, new pixels (an animation frame).
+        if self.last_images != Some(snap.image_placements_generation()?) {
             return Ok(true);
         }
         let colors = snap.colors()?;
@@ -365,6 +390,19 @@ impl Reader {
             }
         }
         frame.rows.truncate(count);
+        let generation = snap.image_placements_generation()?;
+        if frame.images_generation != Some(generation) {
+            let capped = read_placements(&mut self.images, &snap, &mut frame.images)?;
+            frame.images_generation = Some(generation);
+            if capped && !self.cap_logged {
+                self.cap_logged = true;
+                log::warn!(
+                    "more than {MAX_IMAGE_PLACEMENTS} image placements on the screen: \
+                     the rest are not drawn"
+                );
+            }
+        }
+        self.last_images = Some(generation);
         snap.clean()?;
         self.last_cursor = Some(cursor);
         self.last_defaults = Some(defaults);
@@ -440,6 +478,11 @@ fn push_cell_text(
         // whatever the engine does.
         if grapheme.contains(char::is_control) {
             grapheme.retain(|c| !c.is_control());
+        }
+        // A cell of a placeholder image (kitty graphics, U=1) shows the
+        // image, not the placeholder character or its marks.
+        if grapheme.starts_with(PLACEHOLDER) {
+            grapheme.clear();
         }
         if !grapheme.is_empty() {
             out.text.push_str(grapheme);

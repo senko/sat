@@ -42,6 +42,9 @@ pub const FONT_SIZE_RANGE: (f32, f32) = (1.0, 200.0);
 /// The largest `scrollback-lines` value.
 pub const MAX_SCROLLBACK_LINES: usize = 1_000_000;
 
+/// The largest `image-storage-limit` value, in bytes (4 GiB).
+pub const MAX_IMAGE_STORAGE_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+
 /// An sRGB color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Rgb {
@@ -83,6 +86,9 @@ pub struct Config {
     pub cursor_style: Option<CursorStyle>,
     /// `scrollback-lines`: 0 to [`MAX_SCROLLBACK_LINES`].
     pub scrollback_lines: Option<usize>,
+    /// `image-storage-limit`: bytes of decoded images per screen, 0 to
+    /// [`MAX_IMAGE_STORAGE_LIMIT`]. 0 turns images off.
+    pub image_storage_limit: Option<u64>,
     /// `link-command`: the program that opens links instead of the GNOME
     /// default application.
     pub link_command: Option<LinkCommand>,
@@ -362,6 +368,7 @@ const FONT_SIZE_EXPECTED: &str = "a number of points from 1 to 200";
 const COLOR_EXPECTED: &str = "#rrggbb or rrggbb";
 const CURSOR_EXPECTED: &str = "block, bar or underline";
 const SCROLLBACK_EXPECTED: &str = "a number of lines from 0 to 1000000";
+const IMAGE_STORAGE_EXPECTED: &str = "a number of bytes from 0 to 4294967296";
 const LINK_COMMAND_EXPECTED: &str = "a program and arguments; %s is the link, not in the program";
 const PALETTE_EXPECTED: &str = "N=#rrggbb with N from 0 to 255";
 
@@ -396,6 +403,14 @@ fn apply_line(config: &mut Config, line: &str) -> Result<(), DiagnosticKind> {
                 value,
                 parse_scrollback,
                 SCROLLBACK_EXPECTED,
+            )?;
+        }
+        "image-storage-limit" => {
+            config.image_storage_limit = parse_value(
+                "image-storage-limit",
+                value,
+                parse_image_storage_limit,
+                IMAGE_STORAGE_EXPECTED,
             )?;
         }
         "link-command" => {
@@ -489,6 +504,13 @@ fn parse_scrollback(value: &str) -> Option<usize> {
         return None;
     }
     value.parse().ok().filter(|&n| n <= MAX_SCROLLBACK_LINES)
+}
+
+fn parse_image_storage_limit(value: &str) -> Option<u64> {
+    if !value.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok().filter(|&n| n <= MAX_IMAGE_STORAGE_LIMIT)
 }
 
 /// Parses `N=#rrggbb`.
@@ -621,6 +643,27 @@ mod tests {
             let (c, d) = bad_lines(format!("scrollback-lines = {v}").as_bytes());
             assert_eq!(c.scrollback_lines, None, "{v}");
             assert!(is_bad_value(&d, "scrollback-lines"), "{v}");
+        }
+    }
+
+    #[test]
+    fn image_storage_limit() {
+        assert_eq!(ok("image-storage-limit = 0").image_storage_limit, Some(0));
+        assert_eq!(
+            ok("image-storage-limit = 4294967296").image_storage_limit,
+            Some(MAX_IMAGE_STORAGE_LIMIT)
+        );
+        for v in [
+            "4294967297",
+            "-1",
+            "+5",
+            "1.5",
+            "99999999999999999999999",
+            "big",
+        ] {
+            let (c, d) = bad_lines(format!("image-storage-limit = {v}").as_bytes());
+            assert_eq!(c.image_storage_limit, None, "{v}");
+            assert!(is_bad_value(&d, "image-storage-limit"), "{v}");
         }
     }
 
