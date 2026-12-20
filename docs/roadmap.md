@@ -746,6 +746,134 @@ The target is small; this section is the record.
 9. The M1 to M7 works lists still hold.
 10. **Owner check:** the look on GNOME Wayland. (Passed, 2026-12-13.)
 
+## M9: T9, inline images
+
+### Survey (done, 2026-12-20)
+
+Record: [m9-survey.md](m9-survey.md); the owner's choices are in the
+ground rules ("Decisions for M9").
+
+- libghostty-vt 1.0.2 implements the kitty graphics protocol and has it
+  on by default: storage per screen, placements (at the cursor, Unicode
+  placeholders, relative), deletes, replies and animation. The render
+  state lists what to draw (layer, z-index, cell, offset, size, source
+  rectangle); the storage gives decoded pixels. It has no PNG decoder:
+  the bindings have one (`RustPngDecoder`, feature `png`, 10 MIT or
+  Apache-2.0 crates).
+- pi 1.10.0 picks the kitty protocol for `TERM=xterm-ghostty`, so it
+  already sends images to sat. sat stores none (no PNG decoder) and draws
+  none (no image layer).
+- The default storage limit (10 MB per screen) is smaller than one
+  decoded 2560×1440 screenshot (14.7 MB). Such a stream took 19 ms of
+  `vt_write`.
+- The temporary file medium blocks on a FIFO and would freeze sat's main
+  thread; the owner chose the stream only.
+- The layer "below text" needs the row backgrounds and the row text as
+  separate render nodes.
+
+### Plan (ordered)
+
+1. Images in `sat-term` (no GTK), with the config key. The `png` feature
+   and `RustPngDecoder`, installed once per process (ADR 0004 check,
+   `THIRD_PARTY_NOTICES.md`). `ScreenOptions` gets the storage limit; the
+   key `image-storage-limit` in `sat-core` (bytes, default 32 MB, 0 turns
+   images off; config.md, config.example). The file, temporary file and
+   shared memory media stay off. `Frame` gets the image list (read again
+   only when its generation changed): image ID and generation, layer,
+   z-index, cell, offset, size, source rectangle. A `Screen` method copies
+   the pixels of one image (ID, generation, size, format). An animation
+   tick with an explicit clock that returns the next frame time.
+   `needs_redraw` counts image changes. Cells with the placeholder
+   character U+10EEEE have no text in the frame. Fixtures: streams made
+   with pi's own encoder (a script in `tools/`; pi-tui 1.10.0 named in
+   `fixtures/pty/README.md`). Hostile cases in `fixtures/hostile/pty/`.
+   Tests with real bytes for each protocol item of the works list. A new
+   ADR for the image design.
+2. **hard** Images in the renderer (`sat`). Each row as two cached nodes
+   (backgrounds; text and decorations), so that the layers draw in order:
+   images below backgrounds, row backgrounds, images below text, row
+   text, images above text, link underline, cursor. A texture cache per
+   terminal keyed by image ID and generation (GDK memory textures in the
+   four formats); textures that a frame does not draw are dropped. Scaled
+   texture nodes with a linear filter, clipped to the grid. A timer for
+   the next animation frame while the view is visible. An automation
+   method that lists the drawn images. Golden screenshots (scale 1 and
+   2), GUI tests for each works item, the throughput cases with images.
+3. Exit test, maintenance pass on the M9 changes.
+
+### Works list (confirmed by the owner, 2026-12-20)
+
+1. pi shows images with no setting (it detects sat by
+   `TERM=xterm-ghostty`): an image appears at its place in pi's output,
+   scaled to the cells that pi asks for. pi's re-placements (`a=p`),
+   crops (`y`, `h`, `r`) and deletes (`a=d`) work. Tests use byte streams
+   made with pi's own image encoder (pi-tui 1.10.0) and a golden
+   screenshot (owner decision: no recording of a real pi session). pi
+   with real images on the desktop: **owner check**.
+2. Protocol (implemented by libghostty-vt 1.0.2; sat turns it on and
+   draws it): data in the stream (`t=d`), also in chunks (`m=1`); PNG
+   (`f=100`), RGB (`f=24`) and RGBA (`f=32`), also zlib-compressed
+   (`o=z`); the actions transmit (`a=t`), transmit and show (`a=T`), put
+   (`a=p`), delete (`a=d`, all targets), query (`a=q`) and animation
+   (`a=f`, `a=a`, `a=c`). Placement at the cursor, with a size in cells
+   (`c`, `r`), a source rectangle (`x`, `y`, `w`, `h`), an offset in the
+   cell (`X`, `Y`), with or without cursor movement (`C`) and a z-index
+   (`z`); Unicode placeholders (`U=1`, as tmux uses them); placements
+   relative to another one (`P`, `Q`, `H`, `V`). The program gets `OK` or
+   an error code, unless it asks for no reply (`q`). The detection
+   queries of chafa, timg, yazi and `kitten icat` get `OK`.
+3. Layers: an image with z ≥ 0 is drawn over the text; with z < 0, under
+   the text and over the cell backgrounds; with z < −1,073,741,824, under
+   the cell backgrounds (and over the default background). In a layer,
+   lower z first. Transparent parts of an image show what is under them.
+   The cursor and the link underline stay on top.
+4. Size: without a size in cells, one image pixel is one device pixel;
+   with `c` and `r`, the image is scaled to fill those cells, smoothed
+   (linear filter). An image that reaches past the right or bottom edge
+   is cut at the edge of the grid. At 200 % the image is drawn at device
+   resolution (golden with `GDK_SCALE=2`). Fractional scaling: **owner
+   check**.
+5. Images move with the text: when output scrolls, in the scrollback
+   (wheel, Shift+PgUp and Shift+PgDn), after a resize (reflow) and after a
+   font size change (the size in cells follows the new cells). Clearing
+   the screen and a reset remove images by the protocol's rules, as
+   libghostty-vt applies them. The main and the alternate screen have
+   separate images: a full-screen program (vim, less) does not show the
+   shell's images, and they are back after it ends.
+6. A cell of a placeholder image shows the image, not a glyph of the
+   placeholder character. Selection and copy work as before; images are
+   not copied.
+7. Animation (owner decision: in M9): an animated image plays in the
+   visible shell at the frame times that the program sets. A hidden
+   shell has no animation timer and does not redraw; the animation goes
+   on when the shell is shown. No timer runs when nothing plays.
+8. Memory: each screen keeps at most `image-storage-limit` bytes of
+   decoded images (new config key; default 32 MB, about two 2560×1440
+   screenshots; owner decision). Above it, libghostty-vt deletes the
+   oldest images first. `image-storage-limit = 0` turns images off (the
+   program gets an error and nothing is stored). sat keeps its own copy
+   (a texture) only of images on the screen. A value that sat cannot use
+   gives a config warning, and the default applies.
+9. Media (owner decision): only data in the stream. A file, a temporary
+   file or shared memory gets an error reply, so clients that try them
+   first (`kitten icat`) fall back to the stream. Temporary files are in
+   the backlog (the survey's FIFO finding).
+10. Speed: receiving and decoding a 2560×1440 PNG takes at most 100 ms of
+    sat's main thread (release build). The M1 throughput limits still
+    hold, also with an image on the screen at the start, and a `cat` of
+    100 pi image streams of 1920×1080 PNGs has no gap between frames over
+    150 ms (Xvfb).
+11. Hidden shells receive and keep images like other output; they show
+    when the shell is shown.
+12. Hostile input: broken PNGs, PNG bombs, sizes over the limits,
+    unfinished chunk sequences, floods of images, placements and
+    deletes, bad placeholders and animation floods cause no panic and no
+    hang, keep memory within the limits, and do not affect other shells;
+    the hostile-input set passes.
+13. Not in M9: sixel and iTerm2 images (libghostty-vt 1.0.2 has neither),
+    the file, temporary file and shared memory media.
+14. The M1 to M8 works lists still hold.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others
@@ -760,7 +888,10 @@ The target is small; this section is the record.
   (1,000,000 lines allows a 4 GB byte limit).
 - Search in the scrollback.
 - Moving shells between projects (product requirement 5).
-- Kitty graphics (images) in the renderer.
+- Images (after M9): the temporary file medium of the kitty graphics
+  protocol (faster for a local `kitten icat`), once libghostty-vt opens
+  the file without blocking: today a FIFO with the right name freezes
+  sat's main thread (m9-survey.md, spike 2). Report it upstream.
 - An application icon (the desktop file uses the generic
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys
@@ -814,7 +945,7 @@ The target is small; this section is the record.
   bidi and invisible control characters from titles before showing them.
 - `Session` has no kill helper: a child that ignores SIGHUP stays a zombie
   until sat exits, unless the GUI's child watch reaps it.
-- Effects not registered yet: color scheme query, kitty graphics.
+- Effects not registered yet: color scheme query.
 - Selection: Shift+click to extend; rectangle selection; whether output that changes
   only the colors of selected cells should clear the selection (now it
   stays); a

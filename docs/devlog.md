@@ -3,6 +3,30 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-20: M9 survey, plan and works list
+
+The owner asked for the kitty graphics protocol, so that pi and other
+programs show images. New target T9 and milestone M9. Record:
+[m9-survey.md](m9-survey.md).
+
+- libghostty-vt 1.0.2 implements the whole protocol and lists what to
+  draw; sat adds a PNG decoder (the bindings' `RustPngDecoder`, feature
+  `png`), a storage limit, and the drawing in three layers.
+- pi 1.10.0 already sends images to sat (it detects `xterm-ghostty`);
+  today sat stores none and draws none.
+- Two spikes (code in the git-ignored `tmp/m9/`): pi's bytes from pi's own
+  encoder are stored and listed as expected once a decoder is installed;
+  a 2560×1440 screenshot is over the default 10 MB limit; the temporary
+  file medium blocks on a FIFO, which would freeze sat's main thread.
+- The owner chose a 32 MB limit per screen (`image-storage-limit`), the
+  stream only (after the FIFO finding), animation in M9, and fixtures from
+  pi's encoder instead of a recording of a real pi session (ground rules,
+  "Decisions for M9").
+- Plan and works list in the roadmap; the owner confirmed the works list.
+  The backlog item "Kitty graphics (images) in the renderer" is replaced
+  by the M9 plan; a new backlog item keeps the temporary file medium.
+- Next: M9 feature 1, images in `sat-term`.
+
 ## 2026-12-13: M8 accepted
 
 - The owner accepted M8. T8 is done; M8 is closed.

@@ -251,3 +251,19 @@ repository. Read them before you start work. The product requirements
 - The new shell gets the keyboard focus at once.
 - The M8 works list is confirmed (docs/roadmap.md).
 - M8 is accepted (T8 done, 2026-12-13).
+
+## Decisions for M9 (2026-12-20)
+
+- T9, inline images (targets.md): the kitty graphics protocol, so that
+  pi and other clients show images in the window.
+- After the survey ([m9-survey.md](m9-survey.md)), the owner chose:
+  - Storage limit: 32 MB of decoded images per screen by default, with
+    the config key `image-storage-limit` (Ghostty's name).
+  - Media: only data in the stream. The owner first chose the stream and
+    temporary files, as Ghostty; the survey then found that a temporary
+    file that is a FIFO freezes the whole window, and the owner chose the
+    stream only. Temporary files are in the backlog.
+  - Animation is part of M9.
+  - Tests use byte streams made with pi's own image encoder; no recording
+    of a real pi session. Real pi is an owner check.
+- The M9 works list is confirmed (docs/roadmap.md).
