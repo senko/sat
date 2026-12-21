@@ -3,6 +3,45 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-21: M9 exit test, throughput runs
+
+Works item 10 and the M1 to M8 throughput limits (works item 14), on
+f4beceb plus the test fix below, release, Xvfb, cairo renderer, three
+runs:
+
+| Case (limit: 3.0 s, gap 150 ms) | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| 100 MB corpus | 1.63 s, 34 ms | 1.40 s, 33 ms | 1.41 s, 33 ms |
+| Corpus, image on the screen | 1.76 s, 50 ms | 1.49 s, 34 ms | 1.31 s, 34 ms |
+| Corpus, Ctrl held over a link | 1.55 s, 33 ms | 1.61 s, 19 ms | 1.23 s, 33 ms |
+| 100 MB OSC 8 stream | 1.72 s, 18 ms | 1.47 s, 18 ms | 1.40 s, 19 ms |
+| 100 pi images, 1920x1080 (gap only) | 0.69 s, 47 ms | 0.58 s, 40 ms | 0.62 s, 48 ms |
+
+- 2560x1440 PNG in a hidden shell (limit: 100 ms for the longest read
+  and for the longest gap of the visible view): screenshot-like, longest
+  read under 10, 13.3 and 10.6 ms, gap 16.1, 16.4 and 16.0 ms; random
+  pixels (information), read 32.3, 34.7 and 35.0 ms, gap 38.8, 41.0 and
+  45.6 ms. The same screenshot in the visible shell: gap 13.9, 12.0 and
+  17.4 ms.
+- Hidden flood: visible view longest gap 18.6, 18.4 and 19.0 ms; hidden
+  view 0 frames. Ctrl+C to the next output: 0.60 to 0.66 ms.
+- The corpus times are higher than in M8 (1.07 to 1.10 s). A Rust build
+  of another project ran on the machine during these runs. The first
+  run of the day, without it, gave 1.12 s for the corpus and 1.18 s with
+  an image on the screen. The implementer's A/B run of M9 feature 2 (same
+  machine, same load before and after) gave 1.47 s before and 1.50 s
+  after. M9 does not change the corpus time.
+- Test fix: the first run failed in
+  `receiving_and_decoding_a_screenshot_takes_little_main_thread_time`,
+  "the visible view did not draw". The screenshot stream is 30 KB: on a
+  quiet machine the hidden shell's `cat` ends before the visible view
+  draws again, and the measurement window ended with the text. The test
+  now waits for the next draw of the visible view after the text, so the
+  gap always includes the read. Not a fault in sat.
+- `just check` on the final code: 804 tests pass, no failure.
+- Next: the owner check (pi with real images on the desktop, fractional
+  scaling), then M9 acceptance.
+
 ## 2026-12-20: M9 maintenance pass and exit-test gaps
 
 Two read-only reviewers went through the M9 diff (c1f947b..bea0192), one

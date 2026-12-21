@@ -799,9 +799,9 @@ ground rules ("Decisions for M9").
    the next animation frame while the view is visible. An automation
    method that lists the drawn images. Golden screenshots (scale 1 and
    2), GUI tests for each works item, the throughput cases with images.
-3. Exit test, maintenance pass on the M9 changes. (Maintenance pass and
-   the tests for the works items done; the throughput runs of works item
-   10 wait for a quiet machine, owner's request.)
+3. (done) Exit test, maintenance pass on the M9 changes. The throughput
+   runs of works item 10 passed (devlog, 2026-12-21). Open: the owner
+   checks of works items 1 and 4.
 
 ### Works list (confirmed by the owner, 2026-12-20)
 

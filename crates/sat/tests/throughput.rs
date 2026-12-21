@@ -481,9 +481,16 @@ fn hidden_cat(sat: &Sat, hidden: u64, file: &Path, tag: &str) -> (Duration, Dura
         &format!("cat {}; echo {tag}-$((1+1))\n", file.display()),
     );
     sat.expect_text(hidden, &format!("{tag}-2"), CORPUS_WAIT);
-    let (frames, gap) = sat.frame_stats(SHELL, false);
+    // The text can show up before the visible view draws again after the
+    // read (a small stream on a fast machine: no draw at all in the
+    // window). The gap of the read ends at that draw: wait for it.
+    let (seen, _) = sat.frame_stats(SHELL, false);
+    let (_, gap) = sat.wait_for(
+        "the next draw of the visible view",
+        |sat| sat.frame_stats(SHELL, false),
+        |(frames, _)| *frames > seen,
+    );
     let (hidden_frames, _) = sat.frame_stats(hidden, false);
-    assert!(frames > 0, "the visible view did not draw");
     assert_eq!(hidden_frames, 0, "the hidden view drew");
     (gap, longest_slow_read(&sat.log(), from))
 }
