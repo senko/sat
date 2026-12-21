@@ -267,3 +267,4 @@ repository. Read them before you start work. The product requirements
   - Tests use byte streams made with pi's own image encoder; no recording
     of a real pi session. Real pi is an owner check.
 - The M9 works list is confirmed (docs/roadmap.md).
+- M9 is accepted (T9 done, 2026-12-21).

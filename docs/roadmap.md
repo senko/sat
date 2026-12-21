@@ -746,7 +746,7 @@ The target is small; this section is the record.
 9. The M1 to M7 works lists still hold.
 10. **Owner check:** the look on GNOME Wayland. (Passed, 2026-12-13.)
 
-## M9: T9, inline images
+## M9: T9, inline images (done, accepted by the owner 2026-12-21)
 
 ### Survey (done, 2026-12-20)
 
@@ -800,8 +800,8 @@ ground rules ("Decisions for M9").
    method that lists the drawn images. Golden screenshots (scale 1 and
    2), GUI tests for each works item, the throughput cases with images.
 3. (done) Exit test, maintenance pass on the M9 changes. The throughput
-   runs of works item 10 passed (devlog, 2026-12-21). Open: the owner
-   checks of works items 1 and 4.
+   runs of works item 10 passed (devlog, 2026-12-21). The owner checks
+   of works items 1 and 4 passed (2026-12-21).
 
 ### Works list (confirmed by the owner, 2026-12-20)
 
@@ -811,7 +811,8 @@ ground rules ("Decisions for M9").
    crops (`y`, `h`, `r`) and deletes (`a=d`) work. Tests use byte streams
    made with pi's own image encoder (pi-tui 1.10.0) and a golden
    screenshot (owner decision: no recording of a real pi session). pi
-   with real images on the desktop: **owner check**.
+   with real images on the desktop: **owner check**. (Passed,
+   2026-12-21.)
 2. Protocol (implemented by libghostty-vt 1.0.2; sat turns it on and
    draws it): data in the stream (`t=d`), also in chunks (`m=1`); PNG
    (`f=100`), RGB (`f=24`) and RGBA (`f=32`), also zlib-compressed
@@ -834,7 +835,7 @@ ground rules ("Decisions for M9").
    (linear filter). An image that reaches past the right or bottom edge
    is cut at the edge of the grid. At 200 % the image is drawn at device
    resolution (golden with `GDK_SCALE=2`). Fractional scaling: **owner
-   check**.
+   check**. (Passed, 2026-12-21.)
 5. Images move with the text: when output scrolls, in the scrollback
    (wheel, Shift+PgUp and Shift+PgDn), after a resize (reflow) and after a
    font size change (the size in cells follows the new cells). Clearing

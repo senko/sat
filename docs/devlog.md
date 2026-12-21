@@ -3,6 +3,17 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-21: M9 accepted
+
+- The owner ran the build of eaa1dd6 on the GNOME Wayland desktop and
+  confirmed works items 1 (pi with real images) and 4 (fractional
+  scaling). No details reported.
+- The owner accepted M9. T9 is done; M9 is closed.
+- Open in the backlog: the temporary-file medium (libghostty-vt opens
+  the file with a blocking `open()`, so a FIFO freezes sat); report it
+  upstream.
+- Next: the owner chooses the next target.
+
 ## 2026-12-21: M9 exit test, throughput runs
 
 Works item 10 and the M1 to M8 throughput limits (works item 14), on
