@@ -17,7 +17,10 @@
 use std::{
     collections::VecDeque,
     ffi::{OsStr, OsString},
-    os::fd::{AsFd, BorrowedFd},
+    os::{
+        fd::{AsFd, BorrowedFd},
+        unix::ffi::OsStrExt as _,
+    },
     path::{Path, PathBuf},
     process::{Child, ExitStatus},
     sync::atomic::{AtomicUsize, Ordering},
@@ -57,7 +60,7 @@ const MAX_DEFERRED_INPUT: usize = MAX_PASTE_BYTES + 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct SessionOptions {
     /// The program. `None` means the user's shell: `$SHELL`, else the shell
-    /// in `/etc/passwd`, else `/bin/bash` (non-login, no arguments).
+    /// in `/etc/passwd`, else `/bin/bash` (non-login, with `args`).
     pub program: Option<OsString>,
     /// Arguments of the program.
     pub args: Vec<OsString>,
@@ -80,6 +83,21 @@ pub struct SessionOptions {
     pub term: Option<String>,
     /// The settings of the screen (scrollback, colors, cursor).
     pub screen: ScreenOptions,
+}
+
+impl SessionOptions {
+    /// Makes the user's shell run `command` instead of showing a prompt:
+    /// `<shell> -i -c <command>`. The shell is interactive, so that it reads
+    /// its startup file (`~/.bashrc`): the aliases, functions and variables
+    /// of the prompt work in `command`. The session ends when the command
+    /// ends. bash, zsh, fish and dash take these options. For a simple
+    /// command (and the last one of a list), bash replaces itself with the
+    /// program, so the program is the session leader and
+    /// [`Session::foreground_job`] finds no job.
+    pub fn run_in_shell(&mut self, command: &str) {
+        self.program = None;
+        self.args = vec!["-i".into(), "-c".into(), command.into()];
+    }
 }
 
 impl Default for SessionOptions {
@@ -123,8 +141,10 @@ pub struct Session {
     // Declared before `child`: it is closed first, then `Reaper` tries to reap.
     pty: pty_process::blocking::Pty,
     child: Reaper,
-    /// The program that runs on the PTY (as resolved at the start).
+    /// The program that runs on the PTY (as resolved at the start), and its
+    /// arguments.
     program: OsString,
+    args: Vec<OsString>,
     screen: Screen,
     pending: VecDeque<u8>,
     /// The rest of a paste, and input that came after it. Moves into
@@ -176,6 +196,13 @@ fn io_err(what: &'static str, errno: Errno) -> Error {
 
 fn pixels(cells: u16, cell_px: u32) -> u16 {
     u16::try_from(u32::from(cells).saturating_mul(cell_px)).unwrap_or(u16::MAX)
+}
+
+/// The name of a process (`/proc/<pid>/comm`), empty when unreadable.
+fn process_name(pid: u32) -> String {
+    std::fs::read_to_string(format!("/proc/{pid}/comm"))
+        .map(|s| s.trim_end().to_owned())
+        .unwrap_or_default()
 }
 
 /// The home directory: `HOME` of the environment, else the one of the
@@ -281,6 +308,7 @@ impl Session {
                 on_drop: true,
             },
             program,
+            args: options.args,
             screen,
             pending: VecDeque::new(),
             deferred: VecDeque::new(),
@@ -314,10 +342,16 @@ impl Session {
     #[must_use]
     pub fn foreground_job(&self) -> Option<(u32, String)> {
         let pgid = self.foreground_job_pgid()?;
-        let name = std::fs::read_to_string(format!("/proc/{pgid}/comm"))
-            .map(|s| s.trim_end().to_owned())
-            .unwrap_or_default();
-        Some((pgid, name))
+        Some((pgid, process_name(pgid)))
+    }
+
+    /// The name of the child process now (`/proc/<pid>/comm`, empty when
+    /// unreadable). Not always the name of [`Session::program`]: a shell
+    /// that runs a command can replace itself with the command's program
+    /// ([`SessionOptions::run_in_shell`]).
+    #[must_use]
+    pub fn child_name(&self) -> String {
+        process_name(self.pid())
     }
 
     /// True when a program other than the shell runs in the foreground
@@ -333,6 +367,26 @@ impl Session {
         let pgrp = rustix::termios::tcgetpgrp(self.fd()).ok()?;
         let pgid = u32::try_from(pgrp.as_raw_nonzero().get()).ok()?;
         (pgid != self.pid()).then_some(pgid)
+    }
+
+    /// True when the child has replaced itself with another program (`exec`)
+    /// since the start: its command line (`/proc/<pid>/cmdline`,
+    /// `proc_pid_cmdline(5)`) does not end with the arguments that the
+    /// session gave it. The program is not compared: `$SHELL` can be a
+    /// script that starts the shell with the same arguments. False when the
+    /// command line is not readable, and after the end of the child; always
+    /// false for a session without arguments.
+    #[must_use]
+    pub fn child_replaced(&self) -> bool {
+        // Each argument ends with a NUL. The first NUL here is the end of
+        // the argument before them.
+        let mut given = vec![0];
+        for arg in &self.args {
+            given.extend_from_slice(arg.as_bytes());
+            given.push(0);
+        }
+        std::fs::read(format!("/proc/{}/cmdline", self.pid()))
+            .is_ok_and(|now| !now.is_empty() && !now.ends_with(&given))
     }
 
     /// The program that the session started (`$SHELL`, the passwd shell,

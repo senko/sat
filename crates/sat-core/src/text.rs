@@ -1,5 +1,6 @@
 //! Text rules for strings that sat shows and saves: terminal titles and
-//! project names (one character filter for both), project directories.
+//! project names (one character filter for both), project directories and
+//! project commands.
 
 /// The most characters of a project name.
 pub const MAX_NAME_CHARS: usize = 200;
@@ -7,6 +8,9 @@ pub const MAX_NAME_CHARS: usize = 200;
 /// The most characters of a project directory (the usual `PATH_MAX` is
 /// 4096 bytes).
 pub const MAX_DIR_CHARS: usize = 4096;
+
+/// The most characters of a project command.
+pub const MAX_COMMAND_CHARS: usize = 4096;
 
 /// The name of a new project (product requirement 3).
 pub const DEFAULT_PROJECT_NAME: &str = "New Project";
@@ -56,6 +60,18 @@ pub fn clean_dir(raw: &str) -> Option<String> {
     ok.then(|| raw.to_owned())
 }
 
+/// Trims and checks a project command, one command line for the user's
+/// shell. An empty result means "no command" (the project runs the shell).
+/// `None` for a command that sat cannot use: with a character of
+/// [`is_hidden_or_control`] (a line break, a tab, a bidi control: what runs
+/// would not be what the user sees) or longer than [`MAX_COMMAND_CHARS`].
+pub fn clean_command(raw: &str) -> Option<String> {
+    let command = raw.trim();
+    let ok =
+        !command.chars().any(is_hidden_or_control) && command.chars().count() <= MAX_COMMAND_CHARS;
+    ok.then(|| command.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,5 +111,28 @@ mod tests {
         assert_eq!(clean_dir("/a\0b"), None);
         assert_eq!(clean_dir(&"x".repeat(MAX_DIR_CHARS + 1)), None);
         assert!(clean_dir(&"x".repeat(MAX_DIR_CHARS)).is_some());
+    }
+
+    #[test]
+    fn commands() {
+        let line = r#"FOO="a b" ssh -t host 'cd /srv && exec bash' | cat ✓"#;
+        assert_eq!(clean_command(line).as_deref(), Some(line));
+        assert_eq!(clean_command("  htop \t\n").as_deref(), Some("htop"));
+        // No command.
+        for empty in ["", "   ", "\t\n"] {
+            assert_eq!(clean_command(empty).as_deref(), Some(""), "{empty:?}");
+        }
+        for bad in [
+            "a\nb",
+            "a\tb",
+            "a\0b",
+            "a\x1b[31m",
+            "a\u{202e}b",
+            "\u{200b}",
+        ] {
+            assert_eq!(clean_command(bad), None, "{bad:?}");
+        }
+        assert_eq!(clean_command(&"x".repeat(MAX_COMMAND_CHARS + 1)), None);
+        assert!(clean_command(&"é".repeat(MAX_COMMAND_CHARS)).is_some());
     }
 }

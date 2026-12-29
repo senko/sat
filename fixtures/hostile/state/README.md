@@ -9,7 +9,7 @@ table with the expected result for each file; a new file needs an entry.
 
 The test also generates the inputs that are too large to keep in git: a
 2 MiB file, a file with 100,000 nested arrays, 1500 projects, a 900 KB
-project name, a name of a million control characters.
+project name, a name of a million control characters, a 900 KB command.
 
 | File | Case | Result |
 |------|------|--------|
@@ -36,3 +36,5 @@ project name, a name of a million control characters.
 | `duplicate-ids.json` | the same ID three times | loaded, duplicates dropped |
 | `max-id.json` | ID 2^64-1 | loaded |
 | `unknown-fields.json` | unknown fields at both levels | loaded |
+| `wrong-type-command.json` | `command` is an array | rejected |
+| `bad-commands.json` | line break, ESC, NUL and bidi control in commands; spaces around one | loaded, the four unusable commands cleared |

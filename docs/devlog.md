@@ -3,6 +3,51 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-29: M10 feature 1, project command
+
+The owner asked for a command per project that runs instead of the default
+shell (for example ssh). New target T10 and milestone M10; the owner
+confirmed the works list with one change: a dialog after a command that
+ended in less than 5 seconds, not a tab that stays open (ground rules,
+"Decisions for M10").
+
+- `sat-core`: `Project::command`, `text::clean_command`, the optional
+  state field `command` (version stays 1), two hostile state files.
+- `sat-term`: `SessionOptions::run_in_shell` starts
+  `<shell> -i -c <command>`; `Session::child_name`. Measured with bash
+  5.2: an alias of `~/.bashrc` needs `-i`; bash replaces itself with the
+  command, so `foreground_job` finds no job.
+- `sat`: the entry "Command" in the edit dialog; the close question always
+  comes for a command; `app/command_end.rs` shows the notice and queues
+  it behind an open dialog. `Terminal` reports the exit status and the
+  run time (`Ended`); for a command it waits up to 1 s for the status
+  when the PTY closes first.
+- `App::ask` and the notice share `App::show_alert`.
+- The review found two bugs, both fixed: the notice could stand over
+  another tab, so that the output of the ended one was not visible; and in
+  a list (`a && b`) the end of `a` counted as "back at the prompt", which
+  switched the mouse off for `b` (and showed "done" in a hidden tab).
+- The owner tried it and asked for two text changes: the entry is called
+  "Command (default: shell)", and the notice has the command on a line of
+  its own ("The process", the command, "ended in ...").
+- A second review (`/code-review`, at the owner's request) found six more
+  problems, all reproduced. Five are fixed: a command ran in the home
+  directory when the project's directory did not exist (now it does not
+  start, and a message says so); a Return typed for another tab closed the
+  notice unread (now the notice ignores input for its first second in that
+  case); without animations the notice came between the palette and its new
+  tab; a shell at the end of a list (`ssh host; bash`) kept the mouse mode
+  of the program before it; a script as `$SHELL` made sat think that the
+  shell had replaced itself. The sixth is a documented limit: Ctrl+Z in a
+  pipeline or in a program that is not the last of a list (ADR 0007).
+- The toast code moved from `clipboard.rs` to `toast.rs`.
+- Tests: `tests/project_command.rs` (17 GUI tests), five session tests,
+  unit tests. Checked on pictures of the window: the message of a refused
+  ssh connection is readable behind the notice.
+- All check steps pass on the final code: 832 tests, no failure. They ran
+  in three parallel lanes (67 s).
+- Next: exit test and maintenance pass of M10, then the owner check.
+
 ## 2026-12-21: M9 accepted
 
 - The owner ran the build of eaa1dd6 on the GNOME Wayland desktop and

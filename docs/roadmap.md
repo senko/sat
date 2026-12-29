@@ -877,6 +877,75 @@ ground rules ("Decisions for M9").
     the file, temporary file and shared memory media.
 14. The M1 to M8 works lists still hold.
 
+## M10: T10, project command (in progress)
+
+The owner's request (2026-12-28): a project can have a command that runs
+instead of the default shell. Empty (the default) means the behaviour of
+today. The command can be any program; `ssh` to another machine is one
+example.
+
+### Survey (done, 2026-12-28)
+
+The target is small; this section is the record.
+
+- `SessionOptions` already takes a program and arguments. `App::new_shell`
+  is the only place that starts shells (the "+" button, Ctrl+Shift+T, the
+  palette, the new-project flow).
+- The state file can get an optional field without a new version
+  (ADR 0013). An older sat ignores it, and drops it at its next save.
+- Measured on a PTY with bash 5.2: `bash -c` does not know the aliases of
+  `~/.bashrc` (status 127); `bash -i -c` does. For a single command, and
+  for the last one of an `a && b` list, bash replaces itself with the
+  program (`exec`) in both forms.
+- So the program has the process group of the session leader, and
+  `Session::foreground_job` finds no job: with today's rule, sat would
+  close such a tab without a question.
+- sat closes a tab as soon as its process ends. A command that fails at
+  its start (`ssh` with connection refused, a program that does not
+  exist) ended after 0.05 s: its error message would not be readable.
+
+### Plan (ordered)
+
+1. (done) The command in `sat-core` (model, state file, text rules,
+   hostile state files), in the edit dialog, and at the start of a
+   session; the close question; the notice after a command that ended
+   soon. GUI tests with local commands (no network, no ssh). Addenda to
+   ADR 0007, 0013, 0014 and 0016.
+2. Exit test, maintenance pass on the M10 changes.
+
+### Works list (confirmed by the owner, 2026-12-29)
+
+1. The edit dialog has a third entry, "Command", under the start
+   directory. It is empty by default. It is saved with the project and is
+   back after a restart. State files without the field load as before.
+2. With an empty command (also only spaces), everything is as today.
+3. With a command, every new tab of the project runs it instead of the
+   shell: the "+" button, Ctrl+Shift+T, the palette, and the first tab of
+   a new project. It starts in the project's start directory.
+4. The command runs as if typed at the prompt of the user's shell
+   (`$SHELL -i -c <command>`): arguments, quotes, variables, pipes, `&&`,
+   and the aliases, functions and `PATH` of `~/.bashrc` work. It can be
+   any program: a full-screen program, another shell, a server, `ssh`.
+5. A change of the command applies to new tabs. Open tabs stay.
+6. The tab shows the command until the program sets a title.
+7. When the command ends, the tab closes, as for a shell. If the command
+   ran for less than 5 seconds, a dialog first says "The process ...
+   ended in ... with exit code ...", whatever the exit code is. The tab
+   stays behind the dialog, with its output, until the dialog closes.
+8. Closing a tab while its command runs always asks first, as for a
+   program that runs in a shell today. sat cannot see whether the command
+   is idle.
+9. A command that sat cannot use (a control character such as a line
+   break, more than 4096 characters) blocks Save in the dialog. In the
+   state file it is dropped with a warning; the project stays.
+   Added after the code review: a command does not start when the
+   project's directory does not exist; a message says so. (A shell starts
+   in the home directory, as before.)
+10. Not in M10: a second command per project, a plain shell in a project
+    that has a command, the command in the palette rows, a restart key.
+11. The M1 to M9 works lists still hold.
+12. **Owner check:** daily use with the owner's own commands.
+
 ## Backlog
 
 - Keybindings for a new shell, the next and previous tab, and others

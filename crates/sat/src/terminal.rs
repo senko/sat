@@ -9,6 +9,11 @@
 //! - A child watch. GLib reaps the child; the code never calls
 //!   `Session::try_wait`.
 //!
+//! The child is the user's shell, or the command of a project in that shell
+//! ([`Terminal::start`], ADR 0007 addendum "project command"). For a
+//! command the owner also learns how it ended and after what time
+//! ([`Ended`]).
+//!
 //! The module has no widgets. The owner of a [`Terminal`] passes callbacks
 //! ([`Callbacks`]) for the title, for the end of the shell and for a
 //! clipboard write of the program; the widget that draws the screen sets a
@@ -40,8 +45,9 @@
 
 use std::{
     cell::{Cell, RefCell},
-    os::fd::AsRawFd,
+    os::{fd::AsRawFd, unix::process::ExitStatusExt as _},
     path::{Path, PathBuf},
+    process::ExitStatus,
     rc::{Rc, Weak},
     time::{Duration, Instant},
 };
@@ -60,6 +66,23 @@ const READ_CHUNK: usize = 64 * 1024;
 /// After the child exited: at most this many reads of [`READ_CHUNK`] to
 /// get the output that is still in the PTY (64 × 64 KiB = 4 MiB).
 const MAX_DRAIN_READS: usize = 64;
+
+/// How long a command whose PTY is closed may take to exit, until sat
+/// reports its end without an exit status. A process closes its files a
+/// moment before its parent can read the status; only a program that closes
+/// its terminal and goes on takes longer.
+const EXIT_STATUS_WAIT: Duration = Duration::from_secs(1);
+
+/// How a shell or a command ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Ended {
+    /// The exit status. `None` when the PTY closed first: always possible
+    /// for a shell; for a command only when it did not exit within
+    /// [`EXIT_STATUS_WAIT`].
+    pub(crate) status: Option<ExitStatus>,
+    /// The time from the start to the end.
+    pub(crate) after: Duration,
+}
 
 /// The size of a new terminal: columns, rows and the cell size in device
 /// pixels. The view sizes the terminal at each allocation
@@ -105,7 +128,7 @@ pub(crate) struct Callbacks {
     /// program set an empty title).
     pub(crate) title_changed: TitleFn,
     /// The shell ended (the PTY closed, or the child exited). Called once.
-    pub(crate) exited: Box<dyn Fn()>,
+    pub(crate) exited: Box<dyn Fn(Ended)>,
     /// The program wrote a clipboard (OSC 52). The text is untrusted and
     /// not empty, at most `sat_term::MAX_CLIPBOARD_BYTES`.
     pub(crate) clipboard_write: ClipboardWriteFn,
@@ -135,8 +158,26 @@ struct Waiter {
     timeout: Option<SourceId>,
 }
 
+/// What the child of the session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Child {
+    /// The user's shell, with a prompt.
+    Shell,
+    /// The shell that sat started for a project's command. It has no prompt,
+    /// so the end of one of its programs means nothing (the next one of a
+    /// list follows).
+    CommandShell,
+    /// The (last) program of a project's command, with which that shell
+    /// replaced itself. It can be a shell with a prompt.
+    Command,
+}
+
 struct State {
     session: Session,
+    child: Child,
+    started: Instant,
+    /// When the PTY of a command closed, if it did before the exit.
+    closed: Option<Instant>,
     read_watch: Option<SourceId>,
     write_watch: Option<SourceId>,
     child_watch: Option<SourceId>,
@@ -215,22 +256,30 @@ impl Drop for State {
 
 impl Terminal {
     /// Starts the user's shell in `cwd` at `size`, and attaches it to the
-    /// main loop of the calling thread. A `cwd` that is not a directory
-    /// gives the home directory (`sat_term::Session::spawn`).
+    /// main loop of the calling thread. With a `command`, the shell runs it
+    /// and ends with it (`SessionOptions::run_in_shell`). A `cwd` that is
+    /// not a directory gives the home directory
+    /// (`sat_term::Session::spawn`).
     pub(crate) fn start(
         id: ShellId,
         cwd: PathBuf,
+        command: Option<&str>,
         size: StartSize,
         callbacks: Callbacks,
     ) -> Result<Self, sat_term::Error> {
-        let mut session = Session::spawn(SessionOptions {
+        let mut options = SessionOptions {
             cwd: Some(cwd),
             cols: size.cols,
             rows: size.rows,
             cell_px: size.cell_px,
             screen: crate::settings::get().screen.clone(),
             ..SessionOptions::default()
-        })?;
+        };
+        if let Some(command) = command {
+            options.run_in_shell(command);
+        }
+        let started = Instant::now();
+        let mut session = Session::spawn(options)?;
         // The child watch below reaps the child, also after the terminal
         // is dropped.
         session.leave_reaping_to_caller();
@@ -240,6 +289,13 @@ impl Terminal {
             id,
             state: RefCell::new(State {
                 session,
+                child: if command.is_some() {
+                    Child::CommandShell
+                } else {
+                    Child::Shell
+                },
+                started,
+                closed: None,
                 read_watch: None,
                 write_watch: None,
                 child_watch: None,
@@ -283,7 +339,7 @@ impl Terminal {
                     // a lower priority): read the last output first, so
                     // that it reaches the screen and the waiters.
                     drain_output(&shared);
-                    finish(&shared);
+                    finish(&shared, Some(ExitStatus::from_raw(status)));
                 }
             },
         );
@@ -303,6 +359,7 @@ impl Terminal {
     pub(crate) fn set_visible(&self, visible: bool) {
         {
             let mut state = self.shared.state.borrow_mut();
+            note_last_program(&mut state);
             observe_program(&mut state, Instant::now());
             state.activity.set_visible(visible);
         }
@@ -324,16 +381,22 @@ impl Terminal {
         self.shared.state.borrow().exited
     }
 
-    /// The name of the program that runs in the foreground of the shell's
-    /// terminal when it is not the shell itself (`Session::foreground_job`),
-    /// cleaned for display; `None` at the prompt or after the end. An
-    /// unreadable name becomes "A program".
-    pub(crate) fn foreground_program(&self) -> Option<String> {
+    /// The name of the program that a close of the terminal would end,
+    /// cleaned for display: the program in the foreground when it is not the
+    /// shell itself (`Session::foreground_job`), and for a project's command
+    /// always the command's program (sat cannot see whether it is idle).
+    /// `None` at the prompt of a shell and after the end. An unreadable name
+    /// becomes "A program".
+    pub(crate) fn running_program(&self) -> Option<String> {
         let state = self.shared.state.borrow();
         if state.exited {
             return None;
         }
-        let (_, name) = state.session.foreground_job()?;
+        let name = match state.session.foreground_job() {
+            Some((_, name)) => name,
+            None if state.child != Child::Shell => state.session.child_name(),
+            None => return None,
+        };
         let name = sat_core::text::strip_hidden(&name, MAX_TITLE_CHARS);
         let name = name.trim();
         Some(if name.is_empty() {
@@ -680,6 +743,7 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
     let start = Instant::now();
     let (bytes, eof) = {
         let mut state = shared.state.borrow_mut();
+        note_last_program(&mut state);
         match state.session.read_available(READ_CHUNK) {
             Ok(outcome) => (outcome.bytes, outcome.eof),
             Err(e) => {
@@ -703,8 +767,17 @@ fn on_readable(shared: &Rc<Shared>) -> glib::ControlFlow {
     }
     if eof {
         // Returning `Break` destroys this source.
-        shared.state.borrow_mut().read_watch = None;
-        finish(shared);
+        let is_command = {
+            let mut state = shared.state.borrow_mut();
+            state.read_watch = None;
+            state.closed = Some(Instant::now());
+            state.child != Child::Shell
+        };
+        if is_command {
+            finish_without_status_later(shared);
+        } else {
+            finish(shared, None);
+        }
         return glib::ControlFlow::Break;
     }
     glib::ControlFlow::Continue
@@ -754,9 +827,10 @@ fn note_output(shared: &Rc<Shared>, bytes: usize) {
 /// Feeds the tracker with the foreground state (one `tcgetpgrp` call);
 /// nothing after the end of the shell. When the program has ended (the
 /// shell is back at its prompt), switches mouse reporting off (works item
-/// 6); the caller then runs [`check_mouse`].
+/// 6); the caller then runs [`check_mouse`]. While the shell of a command
+/// runs a list, it observes nothing ([`Child::CommandShell`]).
 fn observe_program(state: &mut State, now: Instant) {
-    if state.exited {
+    if state.exited || state.child == Child::CommandShell {
         return;
     }
     let running = state.session.program_running();
@@ -770,6 +844,24 @@ fn observe_program(state: &mut State, now: Instant) {
         }
         screen.disable_mouse_reporting();
     }
+}
+
+/// Checks whether the shell of a command has replaced itself with the last
+/// program of the command (one read in `/proc`). The earlier programs of a
+/// list have ended then: what they left goes, as at a prompt (mouse
+/// reporting, working and blocked records; for example `ssh host; bash`
+/// after the connection dropped).
+///
+/// Call it before a read, not after it: what the screen has now comes from
+/// the earlier programs, and the next output can come from the last one,
+/// which keeps the mouse that it asks for.
+fn note_last_program(state: &mut State) {
+    if state.exited || state.child != Child::CommandShell || !state.session.child_replaced() {
+        return;
+    }
+    state.child = Child::Command;
+    state.activity.remove_live_records();
+    state.session.screen_mut().disable_mouse_reporting();
 }
 
 /// Runs the callback of [`Terminal::set_mouse_changed`] when
@@ -855,6 +947,7 @@ fn arm_activity_timer(
             let mut state = shared.state.borrow_mut();
             // GLib removes a once-source itself after the callback.
             state.activity_timer = None;
+            note_last_program(&mut state);
             observe_program(&mut state, Instant::now());
         }
         refresh_activity(&shared);
@@ -934,9 +1027,21 @@ fn update_write_watch(shared: &Rc<Shared>) {
     state.write_watch = Some(source);
 }
 
-/// The shell ended: fails the waiters and tells the owner, once.
-fn finish(shared: &Rc<Shared>) {
-    let ids: Vec<u64> = {
+/// The PTY of a command closed: its child watch reports the end with the
+/// exit status, usually at once. If it does not within
+/// [`EXIT_STATUS_WAIT`], the end is reported without one.
+fn finish_without_status_later(shared: &Rc<Shared>) {
+    let weak = Rc::downgrade(shared);
+    glib::timeout_add_local_once(EXIT_STATUS_WAIT, move || {
+        if let Some(shared) = weak.upgrade() {
+            finish(&shared, None);
+        }
+    });
+}
+
+/// The shell or command ended: fails the waiters and tells the owner, once.
+fn finish(shared: &Rc<Shared>, status: Option<ExitStatus>) {
+    let (ids, after) = {
         let mut state = shared.state.borrow_mut();
         if state.exited {
             return;
@@ -945,12 +1050,16 @@ fn finish(shared: &Rc<Shared>) {
         if let Some((timer, _)) = state.activity_timer.take() {
             timer.remove();
         }
-        state.waiters.iter().map(|w| w.id).collect()
+        let ids: Vec<u64> = state.waiters.iter().map(|w| w.id).collect();
+        let end = state.closed.unwrap_or_else(Instant::now);
+        (ids, end.saturating_duration_since(state.started))
     };
     for id in ids {
         resolve_waiter(shared, id, false);
     }
-    (shared.callbacks.exited)();
+    // An ended shell has no activity state (its row can stay for a while).
+    refresh_activity(shared);
+    (shared.callbacks.exited)(Ended { status, after });
 }
 
 #[cfg(test)]

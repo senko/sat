@@ -268,3 +268,16 @@ repository. Read them before you start work. The product requirements
     of a real pi session. Real pi is an owner check.
 - The M9 works list is confirmed (docs/roadmap.md).
 - M9 is accepted (T9 done, 2026-12-21).
+
+## Decisions for M10 (2026-12-29)
+
+- T10, project command (targets.md): a project can have a command that
+  runs instead of the default shell. Empty (the default) means the
+  behaviour of today. The command can be any program, not only `ssh`. sat
+  may run it through the user's shell.
+- When a command ends in less than 5 seconds, a dialog says "The process
+  ... ended in ... with exit code ...", with the command on a line of its
+  own. (The owner chose this over a tab that stays open after a failure.)
+- Closing a tab while its command runs always asks first.
+- No way to open a plain shell in a project that has a command.
+- The M10 works list is confirmed (docs/roadmap.md).

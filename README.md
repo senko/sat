@@ -86,6 +86,11 @@ At the first start the sidebar has one empty project, "New Project".
 - **New project:** the "New Project" button. The project's edit dialog
   opens: set the name and the start directory (`~` means your home
   directory). The first shell opens when the dialog closes.
+- **Command:** a project can run a command instead of your shell in its
+  new tabs, for example `ssh myserver`. Set it in the edit dialog; leave
+  it empty for your shell. The command runs in your shell, so aliases,
+  pipes and `&&` work. Ctrl+Z ends a program in a pipeline, and one that
+  is not the last of several commands: there is no prompt to resume it.
 - **New shell:** the "+" button of a project, or Ctrl+Shift+T. For a
   shell in another project, Ctrl+Shift+O opens the project palette: type
   the start of the project name, then Enter.

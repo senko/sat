@@ -18,6 +18,7 @@ mod render;
 mod settings;
 mod sidebar;
 mod terminal;
+mod toast;
 mod view;
 
 use std::sync::atomic::{AtomicBool, Ordering};

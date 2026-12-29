@@ -26,6 +26,7 @@ use crate::{
     render::layer_name,
     sidebar::{self, RowInfo},
     terminal::Terminal,
+    toast,
     view::TerminalView,
 };
 
@@ -409,7 +410,7 @@ fn handle_call(
             clipboard_call(target, method, params, invocation);
         }
         "Notification" => {
-            let shown = clipboard::shown_notice().unwrap_or_default();
+            let shown = toast::shown().unwrap_or_default();
             let visible = target.app.toast_texts();
             invocation.return_value(Some(&(shown, visible).to_variant()));
         }

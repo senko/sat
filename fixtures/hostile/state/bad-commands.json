@@ -1,0 +1,1 @@
+{"version":1,"projects":[{"id":1,"name":"newline","dir":"/","command":"echo a\necho b"},{"id":2,"name":"escape","dir":"/","command":"echo \u001b[31m"},{"id":3,"name":"nul","dir":"/","command":"echo \u0000"},{"id":4,"name":"bidi","dir":"/","command":"echo \u202egnp.exe"},{"id":5,"name":"spaces","dir":"/","command":"  htop\n"}]}

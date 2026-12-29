@@ -18,7 +18,9 @@ emulation and has a different UI from other terminals.
    the starting directory of its shells. Defaults: name "New Project",
    directory `$HOME`. (Changed in M6: the project's edit dialog opens
    first, and the shell opens when the dialog closes; ground rules,
-   "Decisions for M6".)
+   "Decisions for M6".) A project can also have a command that its new
+   shells run instead of the default shell (M10; ground rules, "Decisions
+   for M10").
 4. **New shell.** The user can open a new shell in an existing project.
 5. **Order.** The user can reorder shells within a project, and reorder
    projects, with drag and drop. Moving shells between projects is not

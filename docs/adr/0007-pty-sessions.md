@@ -107,3 +107,45 @@ keep the reap on drop.
 A new terminal starts with the grid and cell size of the pane that will
 show it (`SessionOptions::cols`, `rows`, `cell_px`), not 80x24, so that
 the shell gets no SIGWINCH right after its start.
+
+## Addendum (2026-12-29): project command (M10)
+
+A project can have a command that its tabs run instead of the shell. sat
+starts it as `<shell> -i -c <command>` (`SessionOptions::run_in_shell`),
+with the shell of the "Shell" rule above.
+
+- Through a shell, not as an argument vector: quotes, variables, pipes and
+  `&&` work, and sat needs no parser of its own. (`link-command` runs
+  without a shell because a link is untrusted input; the command is the
+  user's own text.)
+- Interactive (`-i`), so that bash and zsh read `~/.bashrc` or `~/.zshrc`:
+  aliases, functions and `PATH` changes of the prompt work. Measured with
+  bash 5.2: without `-i`, an alias gives "command not found".
+- bash replaces itself with a simple command, and with the last command of
+  a list. The program is then the session leader, and
+  `Session::foreground_job` finds no job, as after `exec` at a prompt.
+  `Session::child_name` gives the name of such a program.
+- A command that starts with `-` does not work: the shell takes it as its
+  own options. `--` before it is not portable (fish takes it as the
+  command).
+- Ctrl+Z (measured with bash 5.2 and dash): a single command and the last
+  command of a list ignore it, because bash has replaced itself with them.
+  Any other program stops, and the shell, which has no prompt, does not
+  wait for it: a pipeline ends with exit code 148, a list goes on with its
+  next command, and the kernel ends the stopped program. The same happens
+  to every command with an `EXIT` trap in `~/.bashrc`, and with dash. No
+  fix: `set +m` before the command would prevent it in bash, but is not
+  portable, and sat would not see which program runs. The README names the
+  limit.
+- `Session::child_replaced` tells whether the shell has replaced itself: the
+  command line in `/proc` no longer ends with the arguments that sat gave.
+  The program name is not compared, because `$SHELL` can be a script that
+  starts the shell.
+- Nothing is specific to one program: ssh returns the exit code of the
+  remote command, and sat shows it like any other.
+
+**Exit status.** The GUI needs the exit status of a command. The PTY can
+report the end of file before the child watch fires. For a command, sat
+then waits for the child watch, at most 1 s (`EXIT_STATUS_WAIT`), and
+reports the end without a status after that (a program that closes its
+terminal and goes on). A shell still ends at the end of file.

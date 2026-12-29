@@ -15,12 +15,15 @@
 //!   `NewProject` and the new-shell key without a project use
 //!   [`App::new_project`]: one shell at once, no dialog.
 //! - New shell: at the end of its project, in the project's directory
-//!   ([`start_dir`]), shown and focused.
+//!   ([`start_dir`]), shown and focused. It runs the project's command, if
+//!   the project has one, else the user's shell.
 //! - Shell end: the row and the view go; the shell that
 //!   `Model::shell_after_removal` names is shown, else the status page.
-//!   The window stays.
+//!   The window stays. A command that ended soon after its start first
+//!   shows a notice (module `command_end`).
 //! - Close a shell (close button, Ctrl+Shift+W): at the prompt at once; with
-//!   a program in the foreground after a confirmation dialog. Its row and
+//!   a program in the foreground, and always for a project's command, after
+//!   a confirmation dialog. Its row and
 //!   view go as for a shell that ended; the terminal goes with the view,
 //!   and the closed PTY hangs up the shell.
 //! - Close the window (window button, Ctrl+Shift+Q): with shells open after
@@ -50,7 +53,7 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     rc::{Rc, Weak},
 };
@@ -64,6 +67,7 @@ use sat_core::{
     text::DEFAULT_PROJECT_NAME,
 };
 
+mod command_end;
 mod dialog;
 
 use crate::{
@@ -72,11 +76,16 @@ use crate::{
     palette::{self, Palette, PaletteInfo},
     sidebar::{self, Actions, Sidebar},
     terminal::{Callbacks, DEFAULT_TITLE, Terminal},
+    toast,
     view::{self, TerminalView},
 };
 
 /// Initial width of the sidebar in pixels.
 pub(crate) const SIDEBAR_WIDTH: i32 = 240;
+
+/// How long the message about a command that did not start shows, in
+/// seconds.
+const NOT_STARTED_SECONDS: u32 = 5;
 
 /// The stack page name of the status page.
 const EMPTY_PAGE: &str = "no-shell";
@@ -84,9 +93,11 @@ const EMPTY_PAGE: &str = "no-shell";
 /// One open shell.
 struct Shell {
     view: TerminalView,
-    /// The program name (for example "bash"): the row label without a
-    /// title.
+    /// The program name (for example "bash") or the command: the row label
+    /// without a title.
     name: String,
+    /// The project's command that it runs, if any.
+    command: Option<String>,
     /// The title that the program set, if any.
     title: Option<String>,
 }
@@ -152,6 +163,8 @@ pub(crate) struct App {
     palette: RefCell<Option<(u64, Palette)>>,
     /// The serial number of the last palette that opened.
     palette_serial: Cell<u64>,
+    /// Notices about ended commands that wait for the open dialog to close.
+    end_notices: RefCell<VecDeque<command_end::Notice>>,
 }
 
 /// A confirmation dialog that is open.
@@ -159,7 +172,8 @@ struct Alert {
     dialog: adw::AlertDialog,
     /// The response IDs, Cancel first.
     responses: Vec<&'static str>,
-    /// The shell that the dialog asks about (closing a shell), if any. When
+    /// The shell that the dialog is about (closing it, or the end of its
+    /// command), if any. When
     /// that shell ends, the dialog closes.
     shell: Option<ShellId>,
 }
@@ -212,6 +226,7 @@ impl App {
                 dialogs: RefCell::default(),
                 palette: RefCell::new(None),
                 palette_serial: Cell::new(0),
+                end_notices: RefCell::default(),
             }
         });
         app.connect_window();
@@ -330,22 +345,34 @@ impl App {
         }
     }
 
-    /// Opens a shell at the end of `project`, in the project's directory,
-    /// and shows it with the focus.
+    /// Opens a shell at the end of `project`, in the project's directory and
+    /// with the project's command, if any, and shows it with the focus. A
+    /// command does not start when the directory does not exist: a message
+    /// says so.
     pub(crate) fn new_shell(self: &Rc<Self>, project: ProjectId) -> anyhow::Result<ShellId> {
-        let (id, dir) = {
+        let (id, dir, command) = {
             let mut model = self.model.borrow_mut();
-            let dir = model
+            let (dir, command) = model
                 .project(project)
-                .map(|p| p.dir.clone())
+                .map(|p| (p.dir.clone(), p.command.clone()))
                 .ok_or_else(|| anyhow!("no project with ID {project}"))?;
-            (model.add_shell(project)?, dir)
+            let command = (!command.is_empty()).then_some(command);
+            if command.is_some() && !dir.is_empty() && !is_start_dir(&dir) {
+                // Not in the home directory, as a shell: the command can
+                // change or serve the files of the directory it is in.
+                let dir = command_end::shorten(&dir);
+                let text = format!("Command not started: \"{dir}\" does not exist");
+                toast::show(&self.toasts, &text, NOT_STARTED_SECONDS);
+                return Err(anyhow!(text));
+            }
+            (model.add_shell(project)?, dir, command)
         };
         let cwd = start_dir(&dir, &self.home);
         // The shell starts at the size of the pane, so that it is not
         // resized (SIGWINCH) right after its start.
         let size = view::grid_for(&self.stack).unwrap_or_default();
-        let terminal = match Terminal::start(id, cwd, size, self.callbacks(id)) {
+        let callbacks = self.callbacks(id);
+        let terminal = match Terminal::start(id, cwd, command.as_deref(), size, callbacks) {
             Ok(terminal) => terminal,
             Err(e) => {
                 // Not synced yet: only the model knows the shell.
@@ -361,7 +388,11 @@ impl App {
             .add_named(&view, Some(&sidebar::row_name(Row::Shell(id))));
         let shell = Shell {
             view,
-            name: terminal.program_name(),
+            name: match &command {
+                Some(command) => command_end::shorten(command),
+                None => terminal.program_name(),
+            },
+            command,
             title: None,
         };
         self.shells.borrow_mut().insert(id, shell);
@@ -518,6 +549,15 @@ impl App {
             move || {
                 if let Some(app) = closed.upgrade() {
                     app.palette_closed(serial);
+                    // Later: without animations the dialog reports its end
+                    // inside `close_palette`, before `palette_chosen` has
+                    // opened the new tab.
+                    let app = Rc::downgrade(&app);
+                    glib::idle_add_local_once(move || {
+                        if let Some(app) = app.upgrade() {
+                            app.show_next_end_notice();
+                        }
+                    });
                 }
             },
         );
@@ -633,7 +673,8 @@ impl App {
     }
 
     /// Closes shell `id` as its close button does: at once at the prompt,
-    /// after a question when a program runs in the foreground. Its row and
+    /// after a question when a program runs in the foreground or the shell
+    /// runs a project's command. Its row and
     /// view go as for a shell that ended ([`App::shell_ended`]), which
     /// hangs up the shell, and the shell from `Model::shell_after_removal`
     /// is shown.
@@ -642,7 +683,7 @@ impl App {
             .view(id)
             .ok_or_else(|| anyhow!("no shell with ID {id}"))?
             .terminal()
-            .and_then(Terminal::foreground_program);
+            .and_then(Terminal::running_program);
         if self.alert.borrow().is_some() {
             return Err(anyhow!("a dialog is already open"));
         }
@@ -702,23 +743,45 @@ impl App {
         dialog.set_response_appearance(confirm.0, adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some(CANCEL));
         dialog.set_close_response(CANCEL);
+        self.show_alert(&dialog, vec![CANCEL, confirm.0], shell, move |app, r| {
+            if r == confirm.0 {
+                on_confirm(app);
+            }
+        });
+    }
+
+    /// Shows `dialog`, which has the responses `responses` and is about
+    /// `shell`, as the open confirmation or notice. `on_response` runs once,
+    /// with the response; the dialog is no longer the open one then.
+    fn show_alert(
+        self: &Rc<Self>,
+        dialog: &adw::AlertDialog,
+        responses: Vec<&'static str>,
+        shell: Option<ShellId>,
+        on_response: impl Fn(&Rc<Self>, &str) + 'static,
+    ) {
         let weak = Rc::downgrade(self);
         // A dialog answers once: closing it after a response (as the
         // automation method does) emits the close response again.
         let answered = Cell::new(false);
-        dialog.connect_response(None, move |_, response| {
+        dialog.connect_response(None, move |dialog, response| {
             let Some(app) = weak.upgrade() else { return };
             if answered.replace(true) {
                 return;
             }
-            app.alert.borrow_mut().take();
-            if response == confirm.0 {
-                on_confirm(&app);
+            // Not the open one: `close_alert_about` took it out, and its
+            // close response must do nothing.
+            let is_open = |a: &Alert| a.dialog == *dialog;
+            if !app.alert.borrow().as_ref().is_some_and(is_open) {
+                return;
             }
+            app.alert.borrow_mut().take();
+            on_response(&app, response);
+            app.show_next_end_notice();
         });
         *self.alert.borrow_mut() = Some(Alert {
             dialog: dialog.clone(),
-            responses: vec![CANCEL, confirm.0],
+            responses,
             shell,
         });
         self.track_dialog(dialog.upcast_ref());
@@ -774,13 +837,16 @@ impl App {
         }
     }
 
-    /// Applies the edit dialog of `project`: the name and the start
-    /// directory (both already checked). False when the project is gone.
-    fn update_project(&self, project: ProjectId, name: &str, dir: Option<&str>) -> bool {
+    /// Applies the entries of the edit dialog of `project` (already
+    /// checked). Open shells keep their directory and command. False when
+    /// the project is gone.
+    fn update_project(&self, project: ProjectId, edits: &dialog::Edits) -> bool {
         {
             let mut model = self.model.borrow_mut();
-            if model.rename_project(project, name).is_err()
+            let dir = edits.dir.as_deref();
+            if model.rename_project(project, &edits.name).is_err()
                 || dir.is_some_and(|dir| model.set_project_dir(project, dir).is_err())
+                || model.set_project_command(project, &edits.command).is_err()
             {
                 return false;
             }
@@ -890,13 +956,13 @@ impl App {
             }
         });
         let weak = Rc::downgrade(self);
-        let exited = Box::new(move || {
+        let exited = Box::new(move |ended| {
             // Not inside the terminal's own callback: the removal drops the
             // terminal.
             let weak = weak.clone();
             glib::idle_add_local_once(move || {
                 if let Some(app) = weak.upgrade() {
-                    app.shell_ended(id);
+                    app.terminal_ended(id, ended);
                 }
             });
         });
@@ -951,25 +1017,12 @@ impl App {
     /// shell still runs, the kernel then hangs it up (SIGHUP, which the
     /// shell passes on to its jobs). The child watch reaps the process
     /// when it exits (ADR 0014 addendum "Lifetimes").
-    fn shell_ended(&self, id: ShellId) {
+    fn shell_ended(self: &Rc<Self>, id: ShellId) {
         let next = self.model.borrow().shell_after_removal(id);
         if self.model.borrow_mut().remove_shell(id).is_err() {
             return;
         }
-        // A question about this shell has no subject any more: close it
-        // (its response handler then finds no open dialog and does
-        // nothing).
-        let stale = {
-            let mut alert = self.alert.borrow_mut();
-            if alert.as_ref().is_some_and(|a| a.shell == Some(id)) {
-                alert.take()
-            } else {
-                None
-            }
-        };
-        if let Some(stale) = stale {
-            stale.dialog.force_close();
-        }
+        self.close_alert_about(id);
         let removed = self.shells.borrow_mut().remove(&id);
         if self.visible.get() == Some(id) {
             match next {
@@ -986,6 +1039,25 @@ impl App {
         self.sync_sidebar();
         self.save();
         log::debug!("shell {id} ended; showing {:?}", self.visible.get());
+        self.show_next_end_notice();
+    }
+
+    /// Closes the open confirmation or notice when it is about shell `id`,
+    /// which has ended: a question about it has no subject any more. (Its
+    /// response handler then finds that it is not the open dialog and does
+    /// nothing.)
+    fn close_alert_about(&self, id: ShellId) {
+        let stale = {
+            let mut alert = self.alert.borrow_mut();
+            if alert.as_ref().is_some_and(|a| a.shell == Some(id)) {
+                alert.take()
+            } else {
+                None
+            }
+        };
+        if let Some(stale) = stale {
+            stale.dialog.force_close();
+        }
     }
 
     /// Takes the keyboard focus away from `view` before the view goes. The
@@ -1219,13 +1291,19 @@ fn load_model(path: Option<PathBuf>, home: &Path) -> (Model, Saver) {
     (model, saver)
 }
 
+/// Whether a shell can start in `project_dir`: an absolute path of an
+/// existing directory.
+fn is_start_dir(project_dir: &str) -> bool {
+    let dir = Path::new(project_dir);
+    dir.is_absolute() && dir.is_dir()
+}
+
 /// The start directory of a new shell: the project's directory if it is
 /// an absolute path of an existing directory, else `home` (ADR 0007
 /// addendum).
 fn start_dir(project_dir: &str, home: &Path) -> PathBuf {
-    let dir = Path::new(project_dir);
-    if dir.is_absolute() && dir.is_dir() {
-        return dir.to_owned();
+    if is_start_dir(project_dir) {
+        return project_dir.into();
     }
     if !project_dir.is_empty() {
         log::warn!(

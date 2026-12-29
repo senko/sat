@@ -1,8 +1,8 @@
 //! The projects model and the drop and navigation logic of the sidebar,
 //! without GTK (ADR 0013).
 //!
-//! Projects have stable IDs (saved in the state file) and a name and a start
-//! directory. Each project keeps its shells as an ordered list of shell IDs
+//! Projects have stable IDs (saved in the state file), a name, a start
+//! directory and an optional command. Each project keeps its shells as an ordered list of shell IDs
 //! (runtime IDs, not saved). Moving a shell is one operation for both cases:
 //! within its project, and (later) into another project. The sidebar shows
 //! the model as a flat list of rows ([`Model::rows`]); a drop on that list
@@ -32,6 +32,9 @@ pub struct Project {
     /// The start directory of new shells. A string, not a path: the saved
     /// state is JSON. It may name a directory that does not exist.
     pub dir: String,
+    /// The command line that new shells run instead of the user's shell
+    /// (see [`text::clean_command`]); empty for none.
+    pub command: String,
     /// The shells, in sidebar order.
     pub shells: Vec<ShellId>,
 }
@@ -100,6 +103,9 @@ pub enum ModelError {
     /// The directory is empty, has a NUL or is too long.
     #[error("the directory is not usable")]
     BadDir,
+    /// The command has control characters or is too long.
+    #[error("the command is not usable")]
+    BadCommand,
     /// A project with shells cannot be removed.
     #[error("the project has open shells")]
     HasShells,
@@ -139,6 +145,7 @@ impl Model {
                 id: s.id,
                 name: s.name.clone(),
                 dir: s.dir.clone(),
+                command: s.command.clone(),
                 shells: Vec::new(),
             })
             .collect();
@@ -162,6 +169,7 @@ impl Model {
                 id: p.id,
                 name: p.name.clone(),
                 dir: p.dir.clone(),
+                command: p.command.clone(),
             })
             .collect()
     }
@@ -216,7 +224,8 @@ impl Model {
         id
     }
 
-    /// Adds a project at the end and returns its ID. The caller passes the
+    /// Adds a project at the end, without a command, and returns its ID. The
+    /// caller passes the
     /// defaults (`DEFAULT_PROJECT_NAME` and the home directory) and the
     /// model keeps them as given, except that a name that is empty after
     /// cleaning becomes [`DEFAULT_PROJECT_NAME`].
@@ -228,6 +237,7 @@ impl Model {
             // As the loader does: an unusable directory is cleared (the
             // GUI then starts shells in $HOME).
             dir: text::clean_dir(dir).unwrap_or_default(),
+            command: String::new(),
             shells: Vec::new(),
         });
         id
@@ -245,6 +255,16 @@ impl Model {
     pub fn set_project_dir(&mut self, id: ProjectId, dir: &str) -> Result<(), ModelError> {
         let dir = text::clean_dir(dir).ok_or(ModelError::BadDir)?;
         self.project_mut(id).ok_or(ModelError::UnknownProject)?.dir = dir;
+        Ok(())
+    }
+
+    /// Sets the command of a project (see [`text::clean_command`]); an
+    /// empty one means the user's shell.
+    pub fn set_project_command(&mut self, id: ProjectId, command: &str) -> Result<(), ModelError> {
+        let command = text::clean_command(command).ok_or(ModelError::BadCommand)?;
+        self.project_mut(id)
+            .ok_or(ModelError::UnknownProject)?
+            .command = command;
         Ok(())
     }
 
@@ -564,6 +584,22 @@ mod tests {
         assert_eq!(model.set_project_dir(first, "/srv"), Ok(()));
         let proj = model.project(first).expect("project");
         assert_eq!((proj.name.as_str(), proj.dir.as_str()), ("Play", "/srv"));
+        assert_eq!(proj.command, "");
+        assert_eq!(model.set_project_command(first, " htop -d 5 "), Ok(()));
+        assert_eq!(
+            model.set_project_command(first, "a\nb"),
+            Err(ModelError::BadCommand)
+        );
+        assert_eq!(
+            model.set_project_command(9, "htop"),
+            Err(ModelError::UnknownProject)
+        );
+        let command = |m: &Model| m.project(first).map(|p| p.command.clone());
+        assert_eq!(command(&model).as_deref(), Some("htop -d 5"));
+        let reloaded = Model::from_saved(&model.to_saved());
+        assert_eq!(command(&reloaded).as_deref(), Some("htop -d 5"));
+        assert_eq!(model.set_project_command(first, " "), Ok(()));
+        assert_eq!(command(&model).as_deref(), Some(""));
         let shell = model.add_shell(first).expect("shell");
         assert_eq!(model.remove_project(first), Err(ModelError::HasShells));
         model.remove_shell(shell).expect("remove");
@@ -590,6 +626,7 @@ mod tests {
             id,
             name: "x".into(),
             dir: "/".into(),
+            command: String::new(),
         };
         let mut m = Model::from_saved(&[saved(7), saved(3)]);
         assert_eq!(m.add_project("n", "/"), 8);

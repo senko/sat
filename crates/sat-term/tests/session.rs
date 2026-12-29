@@ -39,6 +39,13 @@ impl Shell {
     }
 
     fn start_with(name: &str, adjust: impl FnOnce(&mut SessionOptions)) -> Self {
+        let mut shell = Self::spawn_with(name, adjust);
+        shell.wait_until("the first prompt", |s| s.text().contains('$'));
+        shell
+    }
+
+    /// Like [`Shell::start_with`], without waiting for a prompt.
+    fn spawn_with(name: &str, adjust: impl FnOnce(&mut SessionOptions)) -> Self {
         let home = scratch(name);
         let env = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
         let mut options = SessionOptions {
@@ -59,14 +66,26 @@ impl Shell {
         };
         adjust(&mut options);
         let session = Session::spawn(options).expect("start bash");
-        let mut shell = Self {
+        Self {
             session,
             deadline: Instant::now() + DEADLINE,
             events: Vec::new(),
             home,
-        };
-        shell.wait_until("the first prompt", |s| s.text().contains('$'));
-        shell
+        }
+    }
+
+    /// Runs `command` with `SessionOptions::run_in_shell` in bash, with a
+    /// `~/.bashrc` that defines the alias `hello`.
+    fn run(name: &str, command: &str) -> Self {
+        Self::spawn_with(name, |o| {
+            let env = o.base_env.as_mut().expect("the test environment");
+            let home = env.iter().find(|(k, _)| k == "HOME").expect("HOME");
+            let bashrc = PathBuf::from(&home.1).join(".bashrc");
+            std::fs::write(bashrc, "alias hello='echo hello-from-alias'\n")
+                .expect("write ~/.bashrc");
+            env.push(("SHELL".into(), "/bin/bash".into()));
+            o.run_in_shell(command);
+        })
     }
 
     fn text(&self) -> String {
@@ -263,6 +282,93 @@ fn exit_status_and_eof() {
             .and_then(|s| s.code()),
         Some(3)
     );
+}
+
+#[test]
+fn a_command_runs_as_at_the_prompt_and_the_session_ends_with_it() {
+    let mut shell = Shell::run(
+        "command",
+        "hello; X='a  b'; echo \"$X\" | tr a-z A-Z && exit 7",
+    );
+    shell.wait_eof();
+    assert!(shell.has_line("hello-from-alias"), "{}", shell.text());
+    assert!(shell.has_line("A  B"), "{}", shell.text());
+    // No prompt, only the output.
+    assert!(!shell.text().contains('$'), "{}", shell.text());
+    assert_eq!(shell.wait_exit().code(), Some(7));
+}
+
+#[test]
+fn a_command_that_does_not_exist_ends_with_a_message() {
+    let mut shell = Shell::run("command-missing", "sat-no-such-program --flag");
+    shell.wait_eof();
+    assert!(shell.text().contains("not found"), "{}", shell.text());
+    assert_eq!(shell.wait_exit().code(), Some(127));
+}
+
+#[test]
+fn a_command_is_no_foreground_job_but_has_a_name() {
+    let mut shell = Shell::run("command-name", "echo ready; cat");
+    // bash replaces itself with the last program, which then leads the
+    // session. (At the exec, the name changes a moment before the command
+    // line, which `child_replaced` reads.)
+    shell.wait_until("cat", |s| {
+        s.has_line("ready") && s.session.child_name() == "cat" && s.session.child_replaced()
+    });
+    assert_eq!(shell.session.foreground_job(), None);
+    assert_eq!(shell.session.program(), "/bin/bash");
+    shell.send("typed\n\x04");
+    shell.wait_eof();
+    assert_eq!(shell.text().matches("typed").count(), 2);
+    assert_eq!(shell.wait_exit().code(), Some(0));
+    assert_eq!(shell.session.child_name(), "", "the process is reaped");
+    assert!(!shell.session.child_replaced());
+}
+
+#[test]
+fn a_shell_that_waits_for_a_program_is_not_replaced() {
+    // `exit` after it: bash cannot replace itself with cat.
+    let mut shell = Shell::run("command-waits", "echo ready; cat; exit 5");
+    shell.wait_until("cat", |s| {
+        s.has_line("ready") && s.session.program_running()
+    });
+    assert!(!shell.session.child_replaced());
+    shell.send("\x04");
+    shell.wait_eof();
+    assert_eq!(shell.wait_exit().code(), Some(5));
+}
+
+#[test]
+fn a_shell_behind_a_wrapper_script_is_not_replaced() {
+    let mut shell = Shell::spawn_with("command-wrapper", |o| {
+        let env = o.base_env.as_mut().expect("the test environment");
+        let home = env.iter().find(|(k, _)| k == "HOME").expect("HOME");
+        let wrapper = PathBuf::from(&home.1).join("my-shell");
+        // Another process writes it: a child of another test thread must
+        // not inherit an open file, or its start fails ("text file busy").
+        let written = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"printf '#!/bin/sh\nexec /bin/bash "$@"\n' >"$0"; chmod +x "$0""#,
+            ])
+            .arg(&wrapper)
+            .status()
+            .expect("run sh");
+        assert!(written.success());
+        env.push(("SHELL".into(), wrapper.into()));
+        o.run_in_shell("echo ready; cat; echo last; exec cat");
+    });
+    shell.wait_until("the first program", |s| {
+        s.has_line("ready") && s.session.program_running()
+    });
+    assert_eq!(shell.session.child_name(), "bash");
+    assert!(!shell.session.child_replaced());
+    shell.send("\x04");
+    shell.wait_until("the last program", |s| {
+        s.has_line("last") && s.session.child_name() == "cat" && s.session.child_replaced()
+    });
+    shell.send("\x04");
+    shell.wait_eof();
 }
 
 #[test]

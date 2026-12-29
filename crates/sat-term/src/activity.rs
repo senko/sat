@@ -330,8 +330,9 @@ impl Activity {
     }
 
     /// Removes working and blocked records (the program ended, or a new
-    /// shell prompt started).
-    fn remove_live_records(&mut self) {
+    /// shell prompt started). [`Activity::observe_program`] does it at the
+    /// end of a program; call it for an end that it cannot see.
+    pub fn remove_live_records(&mut self) {
         self.records.retain(|_, r| !is_live(r.state));
     }
 }

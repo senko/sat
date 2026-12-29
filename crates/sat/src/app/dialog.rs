@@ -2,13 +2,15 @@
 //!
 //! An `AdwDialog` with an `AdwEntryRow` for the name (`project-name`), an
 //! `AdwEntryRow` for the start directory (`project-dir`) with a folder
-//! button (`choose-folder`, a `GtkFileDialog`), Cancel (`dialog-cancel`) and
-//! Save (`dialog-save`) in the header bar, and a destructive Delete button
+//! button (`choose-folder`, a `GtkFileDialog`), an `AdwEntryRow` for the
+//! command (`project-command`, empty for the user's shell), Cancel
+//! (`dialog-cancel`) and Save (`dialog-save`) in the header bar, and a destructive Delete button
 //! (`delete-project`). The widget names are what the automation interface
 //! finds (`ActivateWidget`, `SetWidgetText`, `WidgetState`).
 //!
-//! - Save is sensitive only when [`validate`] accepts both entries: the
-//!   cleaned name is not empty and the directory is an existing directory.
+//! - Save is sensitive only when [`validate`] accepts the entries: the
+//!   cleaned name is not empty, the directory is an existing directory and
+//!   the command has no control characters.
 //!   Cancel, Escape and the end of the dialog discard the entries.
 //! - Delete is sensitive only while the project has no shells; the
 //!   application calls [`EditDialog::set_has_shells`] when shells open or
@@ -47,6 +49,7 @@ struct Form {
     home: PathBuf,
     name_row: adw::EntryRow,
     dir_row: adw::EntryRow,
+    command_row: adw::EntryRow,
     /// A refusal of the folder chooser (hidden when empty).
     message: gtk::Label,
     cancel: gtk::Button,
@@ -94,15 +97,29 @@ fn resolve_dir(raw: &str, home: &Path) -> Option<String> {
     (path.is_absolute() && path.is_dir()).then_some(dir)
 }
 
-/// The cleaned name and the directory to save (`None` inside: the
-/// directory is unchanged from `stored`, keep it), or `None` when Save must
-/// stay insensitive.
-fn validate(name: &str, dir: &str, home: &Path, stored: &str) -> Option<(String, Option<String>)> {
-    let name = text::clean_name(name)?;
-    if dir == stored {
-        return Some((name, None));
-    }
-    Some((name, Some(resolve_dir(dir, home)?)))
+/// What Save writes: the checked entries.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Edits {
+    /// The cleaned name.
+    pub(super) name: String,
+    /// The new directory; `None`: unchanged, keep the stored one.
+    pub(super) dir: Option<String>,
+    /// The cleaned command, empty for none.
+    pub(super) command: String,
+}
+
+/// Checks the texts of the entries. `stored_dir` is the directory that the
+/// project has now. `None` when Save must stay insensitive.
+fn validate(name: &str, dir: &str, command: &str, home: &Path, stored_dir: &str) -> Option<Edits> {
+    Some(Edits {
+        name: text::clean_name(name)?,
+        dir: if dir == stored_dir {
+            None
+        } else {
+            Some(resolve_dir(dir, home)?)
+        },
+        command: text::clean_command(command)?,
+    })
 }
 
 /// The entry text for a folder that the chooser returned. The saved state
@@ -156,9 +173,18 @@ fn build(app: &App, project: &Project, first_shell: bool) -> Form {
         .css_classes(["flat"])
         .build();
     dir_row.add_suffix(&choose);
+    // The title is the placeholder of an empty entry, so it says what an
+    // empty one means.
+    let command_row = adw::EntryRow::builder()
+        .title("Command (default: shell)")
+        .text(&project.command)
+        .activates_default(true)
+        .build();
+    command_row.set_widget_name("project-command");
     let group = adw::PreferencesGroup::new();
     group.add(&name_row);
     group.add(&dir_row);
+    group.add(&command_row);
     let message = gtk::Label::builder()
         .name("dialog-message")
         .css_classes(["error"])
@@ -220,6 +246,7 @@ fn build(app: &App, project: &Project, first_shell: bool) -> Form {
         home: app.home.clone(),
         name_row,
         dir_row,
+        command_row,
         message,
         cancel,
         save,
@@ -233,11 +260,13 @@ fn update(form: &Form) {
     let name = form.name_row.text();
     let dir = form.dir_row.text();
     let name_ok = text::clean_name(&name).is_some();
+    let command_ok = text::clean_command(&form.command_row.text()).is_some();
     let dir_valid = resolve_dir(&dir, &form.home).is_some();
     // An unchanged directory that is gone does not block Save; it is
     // marked as a warning, not an error.
     let dir_kept = dir.as_str() == form.stored_dir;
-    form.save.set_sensitive(name_ok && (dir_valid || dir_kept));
+    form.save
+        .set_sensitive(name_ok && command_ok && (dir_valid || dir_kept));
     let mark = |row: &adw::EntryRow, class: Option<&str>| {
         for c in ["error", "warning"] {
             row.remove_css_class(c);
@@ -247,6 +276,7 @@ fn update(form: &Form) {
         }
     };
     mark(&form.name_row, (!name_ok).then_some("error"));
+    mark(&form.command_row, (!command_ok).then_some("error"));
     let dir_mark = match (dir_valid, dir_kept) {
         (true, _) => None,
         (false, true) => Some("warning"),
@@ -264,7 +294,7 @@ fn show_message(form: &Form, message: Option<&str>) {
 /// Connects the signals. Every closure holds `form` and `app` weakly.
 fn connect(form: &Rc<Form>, app: &Rc<App>) {
     let weak = Rc::downgrade(form);
-    for row in [&form.name_row, &form.dir_row] {
+    for row in [&form.name_row, &form.dir_row, &form.command_row] {
         let weak = weak.clone();
         row.connect_changed(move |_| {
             if let Some(form) = weak.upgrade() {
@@ -297,6 +327,7 @@ fn connect(form: &Rc<Form>, app: &Rc<App>) {
                     app.first_shell_after_dialog(project);
                 }
             }
+            app.show_next_end_notice();
         }
     });
     connect_buttons(form, app);
@@ -320,12 +351,13 @@ fn connect_buttons(form: &Rc<Form>, app: &Rc<App>) {
         let checked = validate(
             form.name_row.text().as_str(),
             form.dir_row.text().as_str(),
+            form.command_row.text().as_str(),
             &form.home,
             &form.stored_dir,
         );
-        if let Some((name, dir)) = checked {
+        if let Some(edits) = checked {
             // False when the project is gone: nothing to save, no error.
-            app.update_project(form.project, &name, dir.as_deref());
+            app.update_project(form.project, &edits);
             form.dialog.close();
         }
     });
@@ -432,24 +464,33 @@ mod tests {
         let dir = scratch("validate");
         let d = dir.to_str().expect("UTF-8 path");
         let home = Path::new("/");
+        let work = |dir: Option<&str>, command: &str| {
+            Some(Edits {
+                name: "Work".to_owned(),
+                dir: dir.map(str::to_owned),
+                command: command.to_owned(),
+            })
+        };
         assert_eq!(
-            validate("  Work \u{202e}", d, home, "/old"),
-            Some(("Work".to_owned(), Some(d.to_owned())))
+            validate("  Work \u{202e}", d, "", home, "/old"),
+            work(Some(d), "")
         );
         for name in ["", "   ", "\u{200b}\n\t", "\u{202e}"] {
-            assert_eq!(validate(name, d, home, "/old"), None, "{name:?}");
+            assert_eq!(validate(name, d, "", home, "/old"), None, "{name:?}");
         }
-        assert_eq!(validate("Work", "/nonexistent/x", home, "/old"), None);
+        assert_eq!(validate("Work", "/nonexistent/x", "", home, "/old"), None);
+        assert_eq!(
+            validate("Work", d, " ssh host ", home, d),
+            work(None, "ssh host")
+        );
+        assert_eq!(validate("Work", d, "a\nb", home, d), None);
         // An unchanged directory, even one that is gone or empty, does not
         // block a rename; it is kept as it is.
         assert_eq!(
-            validate("Work", "/nonexistent/x", home, "/nonexistent/x"),
-            Some(("Work".to_owned(), None))
+            validate("Work", "/nonexistent/x", "", home, "/nonexistent/x"),
+            work(None, "")
         );
-        assert_eq!(
-            validate("Work", "", home, ""),
-            Some(("Work".to_owned(), None))
-        );
+        assert_eq!(validate("Work", "", "", home, ""), work(None, ""));
     }
 
     #[test]

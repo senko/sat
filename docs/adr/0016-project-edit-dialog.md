@@ -150,3 +150,13 @@ a directory change.
 - Lifetimes as above: the flag adds no reference; the `closed` handler
   holds the form and the application weakly, and drops the `EditDialog`
   before it starts the shell.
+
+## Addendum (2026-12-29): the command (M10)
+
+A third `AdwEntryRow`, `project-command`, edits the project's command (ADR
+0013 addendum). Its title, "Command (default: shell)", is also the
+placeholder of the empty entry. Save is insensitive for a command that
+`text::clean_command` refuses (the entry gets the `error` style); an
+empty one is valid. Save does not check that the program exists: the
+command is a shell command line. `App::update_project` takes the checked
+entries as one value (`dialog::Edits`). A change applies to new tabs.

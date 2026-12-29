@@ -4,20 +4,18 @@
 //! 52 with the target `p` or `s`).
 //!
 //! The copy notification ("N characters copied", ADR 0011 addendum):
-//! [`copy_with_notice`] writes the CLIPBOARD and calls `show_notice`,
-//! which shows an `AdwToast` in a toast overlay and keeps it in the
-//! thread-local `SHOWN`; [`shown_notice`] reads that record for the
-//! automation interface. `TerminalView::copy_to_clipboard` finds the
-//! overlay of a view.
+//! [`copy_with_notice`] writes the CLIPBOARD and shows an `AdwToast`
+//! (module `toast`). `TerminalView::copy_to_clipboard` finds the overlay of
+//! a view.
 //!
 //! Clipboard content is untrusted input from other applications: only text
 //! is read, and what the terminal does with it is limited by
 //! [`sat_term::Screen::encode_paste`] (sanitizing, 64 MiB at most).
 
-use std::cell::RefCell;
-
 use gtk::{gdk, gio, glib, prelude::*};
 use sat_term::ClipboardTarget;
+
+use crate::toast;
 
 /// Which clipboard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,13 +63,6 @@ pub(crate) fn set_text(display: &gdk::Display, kind: Kind, text: &str) {
 /// `AdwToast` is in whole seconds).
 const NOTICE_SECONDS: u32 = 2;
 
-thread_local! {
-    /// The copy notification that shows now, if any. GTK objects stay on
-    /// the main thread, so a thread-local is the one place for it. Cleared
-    /// when the toast is dismissed.
-    static SHOWN: RefCell<Option<adw::Toast>> = const { RefCell::new(None) };
-}
-
 /// The text of the copy notification for `count` characters.
 fn notice_text(count: usize) -> String {
     if count == 1 {
@@ -94,39 +85,8 @@ pub(crate) fn copy_with_notice(
     if let Some(overlay) = overlay
         && !text.is_empty()
     {
-        show_notice(overlay, &notice_text(text.chars().count()));
+        toast::show(overlay, &notice_text(text.chars().count()), NOTICE_SECONDS);
     }
-}
-
-/// Shows `title` as the only toast: the toast that shows now is dismissed
-/// first. A flood of writes then keeps at most two toasts (one leaving,
-/// one new) and a queue never builds up.
-fn show_notice(overlay: &adw::ToastOverlay, title: &str) {
-    if let Some(old) = SHOWN.with_borrow_mut(Option::take) {
-        old.dismiss();
-    }
-    let toast = adw::Toast::builder()
-        .title(title)
-        .timeout(NOTICE_SECONDS)
-        .build();
-    toast.connect_dismissed(|toast| {
-        SHOWN.with_borrow_mut(|shown| {
-            if shown.as_ref() == Some(toast) {
-                *shown = None;
-            }
-        });
-    });
-    SHOWN.with_borrow_mut(|shown| *shown = Some(toast.clone()));
-    overlay.add_toast(toast);
-}
-
-/// The title of the copy notification that shows now, `None` without one.
-pub(crate) fn shown_notice() -> Option<String> {
-    SHOWN.with_borrow(|shown| {
-        shown
-            .as_ref()
-            .map(|t| t.title().map(String::from).unwrap_or_default())
-    })
 }
 
 /// The most bytes that sat reads from a clipboard or sets with

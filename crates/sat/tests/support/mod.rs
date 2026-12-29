@@ -2253,6 +2253,7 @@ pub(crate) const DIALOG_SAVE: &str = "dialog-save";
 pub(crate) const DIALOG_CANCEL: &str = "dialog-cancel";
 pub(crate) const DIALOG_NAME: &str = "project-name";
 pub(crate) const DIALOG_DIR: &str = "project-dir";
+pub(crate) const DIALOG_COMMAND: &str = "project-command";
 pub(crate) const DIALOG_DELETE: &str = "delete-project";
 
 /// Clicks the "New Project" button of a sat that started empty. The new

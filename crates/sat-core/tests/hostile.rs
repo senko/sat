@@ -231,6 +231,8 @@ mod state {
         ("duplicate-ids.json", Expect::Loaded(2)),
         ("max-id.json", Expect::Loaded(1)),
         ("unknown-fields.json", Expect::Loaded(1)),
+        ("wrong-type-command.json", Expect::Rejected),
+        ("bad-commands.json", Expect::Loaded(5)),
     ];
 
     fn fixture_dir() -> PathBuf {
@@ -255,6 +257,11 @@ mod state {
             assert!(!p.name.chars().any(text::is_hidden_or_control), "{name}");
             assert!(!p.dir.contains('\0'), "{name}: NUL in a directory");
             assert!(p.dir.chars().count() <= text::MAX_DIR_CHARS, "{name}");
+            assert_eq!(
+                text::clean_command(&p.command).as_ref(),
+                Some(&p.command),
+                "{name}: unusable command"
+            );
         }
         for w in &loaded.warnings {
             assert!(
@@ -274,6 +281,7 @@ mod state {
                     id: 1,
                     name: "New Project".into(),
                     dir: "/home/u".into(),
+                    command: String::new(),
                 };
                 assert_eq!(loaded.projects, [fresh], "{name}");
                 let backup = backup
@@ -341,6 +349,11 @@ mod state {
         let p = expect("dup", &fixture("duplicate-ids.json"), Expect::Loaded(2));
         assert_eq!(p.iter().map(|p| p.id).collect::<Vec<_>>(), [1, 2]);
         assert_eq!(p.first().map(|p| p.name.as_str()), Some("first"));
+        let p = expect("commands", &fixture("bad-commands.json"), Expect::Loaded(5));
+        assert_eq!(
+            p.iter().map(|p| p.command.as_str()).collect::<Vec<_>>(),
+            ["", "", "", "", "htop"]
+        );
     }
 
     #[test]
@@ -366,6 +379,16 @@ mod state {
         json.push_str("]}");
         let p = expect("many", json.as_bytes(), Expect::Loaded(MAX_PROJECTS));
         assert_eq!(p.last().map(|p| p.id), Some(999));
+    }
+
+    #[test]
+    fn a_huge_command() {
+        let json = format!(
+            r#"{{"version":1,"projects":[{{"id":1,"name":"x","dir":"/","command":"{}"}}]}}"#,
+            "c".repeat(900 * 1024)
+        );
+        let p = expect("huge-command", json.as_bytes(), Expect::Loaded(1));
+        assert_eq!(p.first().map(|p| p.command.as_str()), Some(""));
     }
 
     #[test]
@@ -399,6 +422,7 @@ mod state {
                 id: i,
                 name: format!("name {i} \"q\" \\ ✓ \u{1f600}"),
                 dir: format!("/tmp/d {i}\n\t"),
+                command: format!("echo \"{i}\" '\\' ✓"),
             })
             .collect();
         state::save(&path, &projects).expect("save");

@@ -269,3 +269,57 @@ Drag and drop (M2 feature 4) follows the design above; details in
 - Keyboard: a click on a project row gives it the focus (it is not
   selected and not activated); from there the arrow keys move through
   the rows and Tab reaches the "+" button (tested with real key events).
+
+## Addendum: the end of a command (2026-12-29)
+
+A project can have a command (M10; ADR 0007 and 0013 addenda). A tab that
+runs one is a shell in the model and the sidebar, with these differences:
+
+- **Label:** the command (at most 200 characters) until the program sets a
+  title.
+- **Close:** always asks "<program> is running", also when the program is
+  the session leader (`Terminal::running_program`). sat cannot see whether
+  the program is idle (an `ssh` at a remote prompt).
+- **End:** a command that ends in less than 5 s after its start most
+  likely failed, and its message would go with the tab. sat then shows a
+  notice (module `app/command_end.rs`): an `AdwAlertDialog` "Command
+  ended" with "The process "..." ended in 0.31 s with exit code 255." and
+  one button, Close. The command is on a line of its own. The owner chose
+  this form, for every exit code (ground rules, "Decisions for M10"). The
+  notice shows the tab, with its output, behind it, also when the user had
+  another tab in the pane; that one comes back when the notice and its tab
+  close. In that case the notice ignores all input for its first second
+  (`IGNORE_INPUT`): a Return that the user types for the other tab must
+  not close it unread. After 5 s or more the tab closes at once.
+- **Start directory:** when the project's directory does not exist, a
+  shell starts in `$HOME`, but a command does not start: it could change
+  or serve the files there. A message over the pane says so (module
+  `toast`, 5 s).
+- **Foreground program** (ADR 0017 and 0018): bash runs each program of a
+  list (`a && b`) as a job, and replaces itself with the last one. The
+  end of `a` is not a return to a prompt: sat must not switch the mouse
+  off for `b`, or show "done". So sat observes no program while the shell
+  that it started for the command is still the child
+  (`Session::child_replaced` looks at `/proc/<pid>/cmdline`; one read for
+  each read of the PTY until the replacement). At the replacement the
+  earlier programs have ended, so their mouse reporting and their working
+  and blocked records go (`ssh host; bash` after a dropped connection).
+  sat checks this before it reads the PTY: the output that follows can
+  come from the last program, which keeps the mouse that it asks for.
+  After it the usual rules hold, because the command can be a shell with a
+  prompt of its own. A shell that never replaces itself (fish) shows no
+  "done".
+
+The notice uses the slot of the confirmation dialogs (`App.alert`), so the
+window keys do nothing while it is open, and `Alert` and `AlertRespond`
+see it (response `close`). Notices queue in `App.end_notices` while the
+edit dialog, the palette or another confirmation is open;
+`App::show_next_end_notice` runs whenever one of them has closed; for the
+palette from an idle callback, because without animations the palette
+closes at once, before its choice has opened the new tab. A tab that
+closes in the meantime gets no notice. A close question about the tab
+itself is replaced by the notice.
+
+When sat closes a dialog itself (`App::close_alert_about`: its shell
+ended), the dialog also sends its close response. `App::show_alert`
+ignores the response of a dialog that is not the one in `App.alert`.

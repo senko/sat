@@ -6,12 +6,15 @@
 //! {"version":1,"projects":[{"id":1,"name":"sat","dir":"/home/u/sat"}]}
 //! ```
 //!
+//! A project with a command also has `"command":"ssh host"`; without the
+//! field, the project runs the user's shell.
+//!
 //! Reading never panics (the file is untrusted input). A file that is too
 //! large, not a regular file, not JSON, of another version or with a wrong
 //! type is renamed to `state.json.bad` (replacing an older one), and the
 //! result is the same as for the first run. Single entries are repaired or
-//! dropped (duplicate IDs, too many projects, unusable names and
-//! directories), each with a warning; the rest loads.
+//! dropped (duplicate IDs, too many projects, unusable names, directories
+//! and commands), each with a warning; the rest loads.
 //!
 //! First run and recovery: [`load`] returns one project "New Project" with
 //! the start directory that the caller passes (the model reads no
@@ -59,6 +62,10 @@ pub struct SavedProject {
     pub name: String,
     /// The start directory, as a string (JSON strings are UTF-8).
     pub dir: String,
+    /// The command that runs instead of the user's shell; empty for none.
+    /// Files from before M10 do not have the field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub command: String,
 }
 
 /// The file as a whole.
@@ -147,6 +154,7 @@ fn fresh(dir: &str) -> Vec<SavedProject> {
         id: 1,
         name: DEFAULT_PROJECT_NAME.to_owned(),
         dir: dir.to_owned(),
+        command: String::new(),
     }]
 }
 
@@ -217,10 +225,15 @@ fn parse(bytes: &[u8]) -> Result<(Vec<SavedProject>, Vec<String>), String> {
             warnings.push(format!("project {}: unusable directory; cleared", p.id));
             String::new()
         });
+        let command = text::clean_command(&p.command).unwrap_or_else(|| {
+            warnings.push(format!("project {}: unusable command; cleared", p.id));
+            String::new()
+        });
         projects.push(SavedProject {
             id: p.id,
             name,
             dir,
+            command,
         });
     }
     Ok((projects, warnings))
@@ -341,6 +354,7 @@ mod tests {
             id,
             name: name.into(),
             dir: "/home/u".into(),
+            command: String::new(),
         }
     }
 
@@ -377,6 +391,40 @@ mod tests {
         assert_eq!(loaded.warnings, Vec::<String>::new());
         assert_eq!(loaded.origin, Origin::Loaded);
         assert!(!with_suffix(&path, ".tmp").exists());
+    }
+
+    #[test]
+    fn a_command_is_saved_and_an_empty_one_leaves_no_field() {
+        let dir = Scratch::new("command");
+        let path = dir.path().join("state.json");
+        let with = SavedProject {
+            command: r#"ssh -t host 'echo "a\b" ✓'"#.into(),
+            ..project(1, "remote")
+        };
+        let projects = vec![with, project(2, "local")];
+        save(&path, &projects).expect("save");
+        let text = fs::read_to_string(&path).expect("read");
+        assert_eq!(text.matches("\"command\"").count(), 1, "{text}");
+        let loaded = load(&path, "/home/u");
+        assert_eq!(loaded.projects, projects);
+        assert_eq!(loaded.warnings, Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_unusable_command_is_cleared_and_the_project_stays() {
+        let long = "x".repeat(text::MAX_COMMAND_CHARS + 1);
+        let json = format!(
+            r#"{{"version":1,"projects":[
+            {{"id":1,"name":"a","dir":"/","command":"echo a\nrm b"}},
+            {{"id":2,"name":"b","dir":"/","command":"{long}"}},
+            {{"id":3,"name":"c","dir":"/","command":"  htop  "}},
+            {{"id":4,"name":"d","dir":"/","command":" "}}]}}"#
+        );
+        let (_dir, _, loaded) = load_bytes("badcommand", json.as_bytes());
+        let commands: Vec<_> = loaded.projects.iter().map(|p| p.command.as_str()).collect();
+        assert_eq!(commands, ["", "", "htop", ""]);
+        assert_eq!(loaded.warnings.len(), 2, "{:?}", loaded.warnings);
+        assert_eq!(loaded.origin, Origin::Loaded);
     }
 
     #[test]

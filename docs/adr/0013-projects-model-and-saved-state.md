@@ -116,3 +116,18 @@ the tree). `THIRD_PARTY_NOTICES.md` lists them (ADR 0004).
 - Directories that are not UTF-8 cannot be saved as a project directory.
 - The hostile state files are in `fixtures/hostile/state/` (see
   [testing.md](../testing.md)).
+
+## Addendum (2026-12-29): project command (M10)
+
+- `Project` and `SavedProject` have a `command` (a `String`, empty for
+  none). In the file it is the optional field `"command"`; it is not
+  written when it is empty, so a file without commands is the same as
+  before. The version stays 1. An older sat ignores the field and drops
+  it at its next save.
+- `text::clean_command` trims the command and refuses control characters,
+  bidi controls and other invisible characters, and more than 4096
+  characters. It does not remove them silently, as for names: the text
+  that runs must be the text that the user sees. The loader clears an
+  unusable command with a warning; the project stays and runs the shell.
+  A `command` that is not a string makes the file unusable, as for the
+  other fields.

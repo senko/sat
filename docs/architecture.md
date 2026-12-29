@@ -160,8 +160,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `LinkCommand`, the parsed `link-command` value (program and arguments,
   `%s` for the target; ADR 0012 addendum).
 - `model`: `Model` holds the projects in order, each with a stable `u64`
-  ID (saved), a name, a start directory (`String`) and its shells in order
-  (runtime `u64` IDs, not saved). A shell belongs to one project. Moves are
+  ID (saved), a name, a start directory (`String`), a command (`String`,
+  empty for the user's shell) and its shells in order (runtime `u64` IDs,
+  not saved). A shell belongs to one project. Moves are
   `move_shell(shell, project, index)` and `move_project(project, index)`
   (`Move` is the value for both), so moving a shell to another project
   needs no model change. Pure functions for the GUI: `rows()`,
@@ -180,7 +181,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   `Model::to_saved` convert.
 - `text`: the character filter for titles and names
   (`is_hidden_or_control`, `strip_hidden`; `sat` uses it for terminal
-  titles and input method text), `clean_name`, `clean_dir`.
+  titles and input method text), `clean_name`, `clean_dir`,
+  `clean_command`.
 
 ## sat
 
@@ -215,11 +217,19 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   has no scrollbar (`EXTERNAL`). The paned keeps the sidebar at 150-600 px.
   The sidebar reports user actions to `App` through callbacks; it does not
   own the model.
+- `app/command_end.rs` (ADR 0014 addendum "The end of a command"): the
+  notice for a project's command that ended in less than 5 s, and the
+  queue of notices that wait for an open dialog. `App::new_shell` passes
+  the project's command to `Terminal::start`
+  (`SessionOptions::run_in_shell`); `Terminal` reports the exit status
+  and the run time (`Ended`).
+- `toast.rs`: short messages over the pane, one at a time (the copy
+  notification; a command that did not start).
 - `app/dialog.rs` ([ADR 0016](adr/0016-project-edit-dialog.md)): the project
-  edit dialog (`AdwDialog`: name and directory entries, folder chooser,
-  Cancel, Save, Delete). `App.edit` owns it while it is open; Save is
-  sensitive only for a valid name and an existing directory; Delete only
-  without shells, after a confirmation (`App::ask`). The window keys do
+  edit dialog (`AdwDialog`: name, directory and command entries, folder
+  chooser, Cancel, Save, Delete). `App.edit` owns it while it is open; Save
+  is sensitive only for a valid name, an existing directory and a usable
+  command; Delete only without shells, after a confirmation (`App::ask`). The window keys do
   nothing while it is open. The "New Project" button opens it for the new
   project; the first shell opens when it closes (ADR 0016, addendum).
 - `palette.rs` (M8 feature 1, ADR 0009 addendum "The project palette"): the
@@ -255,7 +265,8 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
   watch that reaps the shell. After each read it drains the screen events
   (the title goes through `sanitize_title`) and answers `WaitForText`
   waiters. EOF or the child watch ends the shell once (`exited` callback;
-  `App` removes the shell in an idle callback). The child watch outlives a
+  `App` removes the shell in an idle callback). For a project's command,
+  EOF waits up to 1 s for the child watch and its exit status. The child watch outlives a
   dropped terminal, so that GLib reaps the child (ADR 0007 addendum). A
   redraw callback runs after output that changed the screen
   (`Screen::needs_redraw`); a `clipboard_write` callback takes OSC 52

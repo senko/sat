@@ -429,6 +429,40 @@ window the keyboard; printable keys before the first click do not reach
 an entry). After a real Ctrl+PageDown, GTK has a wrong modifier state for
 printable keys until the next pointer event: click again before typing.
 
+## Project command tests
+
+`crates/sat/tests/project_command.rs` (M10; ADR 0014 addendum "The end of
+a command"). All commands are local; a test `~/.bashrc` defines an alias
+and the prompt. Cases: the "+" button, Ctrl+Shift+T and the palette run
+the command in the project's directory, with the alias; the row label is
+the command, then the title; the edit dialog sets, changes and clears the
+command, blocks Save for an unusable one, and open tabs stay; the first
+tab of a new project; the notice (exit code 0 and others, a signal, a
+program that closes its terminal, Return closes it, its tab with the
+output is behind it, also when another tab was in the pane, and keys typed
+for that tab do not close it); no notice after 5 s (this test takes 6 s),
+after a close by the user and for a plain shell; closing always asks; the
+notice replaces the close question of its tab; the last program of a list
+keeps the mouse, a shell at the end of a list does not get the mouse or
+the "blocked" record of an earlier program, and a hidden list is not
+"done" before its end, while a nested shell at its prompt is; notices wait
+for the edit dialog, the palette and each other (the palette also without
+animations, `gtk-enable-animations=false` in the test's `settings.ini`);
+a command does not start in a directory that does not exist; no terminal,
+dialog or child process is left.
+`crates/sat-term/tests/session.rs` tests `SessionOptions::run_in_shell`
+without a display (alias, exit code, missing program, process name, a
+script as `$SHELL`).
+
+Real keys for a dialog that has just opened: wait for the focus first
+(`wait_focus`; `GtkButton` for the notice, `palette-text` for the
+palette). Until the dialog is mapped, for up to about 25 ms, the focus is
+on nothing and the key is lost. Give the window the X focus before the
+dialog opens. To check the focus after a confirmation or a notice, close
+it with a real key: `AlertRespond` answers before the dialog closes, and
+the focus then ends on a sidebar row. A notice over another tab takes no
+keys for 1 s.
+
 ## Real input (XTest) and drag and drop
 
 `crates/sat/tests/dnd.rs` and `crates/sat/tests/sidebar_input.rs`
