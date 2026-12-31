@@ -24,12 +24,14 @@ use crate::terminal::Ended;
 /// A command that ends in less than this time gets a notice.
 const SOON: Duration = Duration::from_secs(5);
 
-/// How long a notice over a tab that the user did not have in the pane
-/// ignores all keys and clicks: they can be meant for the tab that the user
-/// typed in, and would close the notice unread.
+/// How long a notice ignores all keys and clicks, unless it comes at once
+/// over the tab that the user has in the pane: they can be meant for the
+/// tab or the dialog that the user was in, and would close the notice
+/// unread.
 const IGNORE_INPUT: Duration = Duration::from_secs(1);
 
-/// The most characters of a command in the notice and in a row label.
+/// The most characters of a command or a directory in a notice, a message
+/// or a row label.
 const MAX_SHOWN_CHARS: usize = 200;
 
 /// The response ID of the notice's only button.
@@ -41,13 +43,16 @@ pub(super) struct Notice {
     shell: ShellId,
     /// The text ([`notice_text`]).
     text: String,
+    /// The command ended in the tab in the pane, with no dialog open: the
+    /// notice takes input at once ([`IGNORE_INPUT`]).
+    in_view: bool,
 }
 
-/// `command` for display: at most [`MAX_SHOWN_CHARS`] characters, with "…"
-/// when it is cut.
-pub(super) fn shorten(command: &str) -> String {
-    let mut shown = text::strip_hidden(command, MAX_SHOWN_CHARS);
-    if command.chars().count() > MAX_SHOWN_CHARS {
+/// `text`, a command or a directory, for display: at most
+/// [`MAX_SHOWN_CHARS`] characters, with "…" when it is cut.
+pub(super) fn shorten(text: &str) -> String {
+    let mut shown = text::strip_hidden(text, MAX_SHOWN_CHARS);
+    if text.chars().count() > MAX_SHOWN_CHARS {
         shown.push('…');
     }
     shown
@@ -113,11 +118,14 @@ impl App {
             self.shell_ended(id);
             return;
         }
+        let in_view = self.visible_shell() == Some(id) && !self.dialog_open();
         // The notice replaces the question whether to close this tab.
         self.close_alert_about(id);
-        self.end_notices
-            .borrow_mut()
-            .push_back(Notice { shell: id, text });
+        self.end_notices.borrow_mut().push_back(Notice {
+            shell: id,
+            text,
+            in_view,
+        });
         self.show_next_end_notice();
     }
 
@@ -134,17 +142,22 @@ impl App {
             notices.retain(|notice| shells.contains_key(&notice.shell));
             notices.pop_front()
         };
-        let Some(Notice { shell, text }) = next else {
+        let Some(Notice {
+            shell,
+            text,
+            in_view,
+        }) = next
+        else {
             return;
         };
         let dialog = adw::AlertDialog::new(Some("Command ended"), Some(&text));
         dialog.add_response(CLOSE, "Close");
         dialog.set_default_response(Some(CLOSE));
         dialog.set_close_response(CLOSE);
-        let before = self.visible_shell().filter(|&visible| visible != shell);
-        if before.is_some() {
+        if !in_view {
             ignore_input_at_first(&dialog);
         }
+        let before = self.visible_shell().filter(|&visible| visible != shell);
         self.show_shell(shell, false);
         self.show_alert(&dialog, vec![CLOSE], Some(shell), move |app, _| {
             // First, because `shell_ended` shows the next notice.

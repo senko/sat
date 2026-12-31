@@ -6,7 +6,10 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use support::{
     Alert, DIALOG_CANCEL, DIALOG_COMMAND, DIALOG_NAME, DIALOG_SAVE, HomeFile, STATE_FILE, Sat,
@@ -14,7 +17,7 @@ use support::{
     xtest::{Xtest, keysym},
 };
 
-/// The state file text for project 1, "Work", in `/` with `command` (which
+/// The state file text for project 1, "Work", in `/usr` with `command` (which
 /// must need no JSON escapes other than those of `{:?}`).
 fn state(command: &str) -> String {
     format!(
@@ -36,12 +39,7 @@ fn start(name: &str, command: &str) -> Sat {
 }
 
 fn label_of(sat: &Sat, shell: u64) -> String {
-    let name = format!("shell-{shell}");
-    sat.sidebar_rows()
-        .into_iter()
-        .find(|r| r.name == name)
-        .unwrap_or_else(|| panic!("no row {name}"))
-        .label
+    sat.row_label(&format!("shell-{shell}"))
 }
 
 /// Waits for the notice about `command` and checks its form; `how` is the
@@ -157,6 +155,14 @@ fn the_dialog_sets_changes_and_clears_the_command() {
     );
     let plain = sat.new_shell(1);
     sat.expect_text(plain, "prompt$", WAIT);
+    // The tab that still runs the old command stays a command tab.
+    // (bash has replaced itself with cat by the time that cat reads.)
+    sat.send_text(shell, "x\n");
+    sat.expect_text(shell, "x\nx", WAIT);
+    sat.close_shell(shell);
+    assert_eq!(sat.wait_alert().heading, "cat is running");
+    sat.alert_respond("cancel");
+    assert!(sat.shells().contains(&shell));
 }
 
 #[test]
@@ -291,6 +297,54 @@ fn keys_that_the_user_types_in_another_tab_do_not_close_the_notice() {
 }
 
 #[test]
+fn a_notice_that_follows_another_ignores_input_at_first() {
+    let command = format!("echo ready; {UNTIL_GO}; echo refused; exit 3");
+    let sat = start("command-follows", &command);
+    let x = Xtest::connect(&sat);
+    x.focus_window();
+    let shells = [sat.new_shell(1), sat.new_shell(1)];
+    for shell in shells {
+        sat.expect_text(shell, "ready", WAIT);
+    }
+    // One command ends in the tab in the pane, one behind it, in any
+    // order. The second notice opens when the first one closes, over the
+    // tab that is in the pane then.
+    go(&sat);
+    wait_notice(&sat, &command, "with exit code 3.");
+    sat.wait_for("the ends", Sat::child_processes, Vec::is_empty);
+    let first = sat.visible_shell().0;
+    let pressed = Cell::new(Instant::now());
+    sat.wait_for(
+        "Return to close the first notice",
+        |sat| {
+            pressed.set(Instant::now());
+            x.key(&[], keysym::RETURN);
+            sat.wait_frames(3);
+            sat.shells()
+        },
+        |open| !open.contains(&first),
+    );
+    // As a double press of the key.
+    x.key(&[], keysym::RETURN);
+    sat.wait_frames(3);
+    let open = sat.shells().len();
+    if pressed.get().elapsed() < Duration::from_millis(900) {
+        assert_eq!(open, 1, "the key closed the second notice");
+    }
+    // Then Escape closes it, as every dialog.
+    sat.wait_for(
+        "Escape to close the second notice",
+        |sat| {
+            x.key(&[], keysym::ESCAPE);
+            sat.wait_frames(3);
+            sat.shells()
+        },
+        Vec::is_empty,
+    );
+    expect_all_free(&sat);
+}
+
+#[test]
 fn a_notice_comes_after_the_tab_that_the_palette_opens() {
     // Without animations a dialog reports its end while it closes.
     let command = format!("echo ready; {UNTIL_GO}; echo refused; exit 3");
@@ -342,7 +396,7 @@ fn a_command_does_not_start_when_the_directory_is_gone() {
     assert!(error.message().contains("/nonexistent/<disk>"), "{error}");
     assert_eq!(sat.shells(), [] as [u64; 0]);
     // The user sees why.
-    let want = "Command not started: \"/nonexistent/<disk>\" does not exist";
+    let want = "Command not started, no such directory: /nonexistent/<disk>";
     sat.wait_for(
         "the message in the window",
         Sat::notification,
@@ -422,6 +476,33 @@ fn a_hidden_command_is_done_only_when_a_nested_shell_is_at_its_prompt() {
     show_plain_tab(&sat);
     go(&sat);
     sat.wait_activity(shell, "done");
+    // Its prompt is idle, but it is the project's command: a close asks.
+    sat.close_shell(shell);
+    assert_eq!(sat.wait_alert().heading, "bash is running");
+}
+
+#[test]
+fn a_command_can_be_a_full_screen_program() {
+    let command = "vim -u NONE -i NONE";
+    let sat = start("command-vim", command);
+    let shell = sat.new_shell(1);
+    // vim marks the lines after the end of the file.
+    sat.expect_text(shell, "\n~\n~\n", WAIT);
+    sat.send_text(shell, "ihello from vim\x1b");
+    sat.expect_text(shell, "hello from vim", WAIT);
+    sat.send_text(shell, ":q!\r");
+    // It ends the tab: with a notice only when it was fast.
+    sat.wait_for(
+        "the end of vim",
+        |sat| (sat.child_processes(), sat.alert()),
+        |(children, _)| children.is_empty(),
+    );
+    sat.wait_frames(3);
+    if sat.alert().is_some() {
+        wait_notice(&sat, command, "with exit code 0.");
+        sat.alert_respond("close");
+    }
+    wait_gone(&sat, shell);
 }
 
 #[test]

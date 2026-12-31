@@ -36,14 +36,6 @@ fn wait_closed(sat: &Sat) {
     sat.wait_no_widget(SAVE);
 }
 
-fn label_of(sat: &Sat, row: &str) -> String {
-    sat.sidebar_rows()
-        .into_iter()
-        .find(|r| r.name == row)
-        .unwrap_or_else(|| panic!("no row {row}"))
-        .label
-}
-
 fn save_sensitive(sat: &Sat) -> bool {
     sat.widget_state(SAVE).sensitive
 }
@@ -73,7 +65,7 @@ fn the_dialog_shows_the_project_and_save_applies_it() {
         (projects[0].name.as_str(), projects[0].dir.as_str()),
         ("Work", work.as_str())
     );
-    assert_eq!(label_of(&sat, "project-1"), "Work");
+    assert_eq!(sat.row_label("project-1"), "Work");
     let state = sat.state_text();
     assert!(state.contains("\"name\": \"Work\""), "{state}");
     assert!(state.contains(&work), "{state}");
@@ -102,7 +94,7 @@ fn cancel_discards_the_changes() {
     let projects = sat.projects();
     assert_eq!(projects[0].name, "New Project");
     assert_ne!(projects[0].dir, work);
-    assert_eq!(label_of(&sat, "project-1"), "New Project");
+    assert_eq!(sat.row_label("project-1"), "New Project");
     assert_eq!(sat.state_text(), before);
     // Closing the dialog twice (it is gone) is an error, not a crash.
     assert!(sat.try_activate_widget(CANCEL).is_err());
@@ -173,7 +165,7 @@ fn a_project_whose_directory_is_gone_can_still_be_renamed() {
     let projects = sat.projects();
     assert_eq!(projects[0].name, "Renamed");
     assert_eq!(projects[0].dir, "/nonexistent/sat-gone");
-    assert_eq!(label_of(&sat, "project-1"), "Renamed");
+    assert_eq!(sat.row_label("project-1"), "Renamed");
     assert!(sat.state_text().contains("Renamed"), "{}", sat.state_text());
 }
 

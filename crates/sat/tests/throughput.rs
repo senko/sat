@@ -25,6 +25,10 @@
 //! screen, and a stream in which every word is a different OSC 8 link
 //! ([`osc8_file`]).
 //!
+//! M10 works item 11 (a project's command), one more case with the limits
+//! of the first: the corpus from the first program of a command list, when
+//! sat checks before each read whether the last program has started.
+//!
 //! M9 works item 10 (inline images), three more cases: the corpus with
 //! pi's image on the screen at the start (the limits of the first case);
 //! `cat` of 100 streams in pi's format of different 1920x1080 PNGs
@@ -44,7 +48,7 @@ use std::{
 };
 
 use support::{
-    SHELL, Sat, corpus, kitty,
+    DIALOG_COMMAND, DIALOG_SAVE, SHELL, Sat, corpus, kitty,
     xtest::{Xtest, keysym},
 };
 
@@ -278,9 +282,15 @@ fn cat_and_check(sat: &Sat, file: &Path, what: &str) {
             file.display()
         ),
     );
-    sat.expect_text(SHELL, "finished-2", CORPUS_WAIT);
-    let (frames, gap) = sat.frame_stats(SHELL, false);
-    let screen = sat.screen_text(SHELL);
+    check_limits(sat, SHELL, what);
+}
+
+/// Waits for the end of the `cat` that [`cat_and_check`] describes, in
+/// `shell`, and checks the limits.
+fn check_limits(sat: &Sat, shell: u64, what: &str) {
+    sat.expect_text(shell, "finished-2", CORPUS_WAIT);
+    let (frames, gap) = sat.frame_stats(shell, false);
+    let screen = sat.screen_text(shell);
     let total = parse_elapsed(&screen)
         .unwrap_or_else(|| panic!("no elapsed line on the screen:\n{screen}"));
     println!("{what}: total {total:.3} s, {frames} frames, longest gap {gap:?}");
@@ -310,6 +320,28 @@ fn cat_of_the_corpus_with_ctrl_held_over_the_grid_is_fast_and_smooth() {
         sat.wait_link_hover(SHELL, url);
         cat_and_check(&sat, &file, "throughput with Ctrl held");
     });
+}
+
+#[test]
+#[ignore = "needs a quiet machine and a release build; run alone (see the file comment)"]
+fn cat_of_the_corpus_in_a_command_list_is_fast_and_smooth() {
+    let file = corpus_file();
+    let sat = start("command");
+    sat.activate_widget("edit-project-1");
+    sat.wait_widget(DIALOG_SAVE);
+    // It waits for a line, so that the statistics start before the output.
+    let command = format!(
+        "read; TIMEFORMAT='elapsed=%R'; time cat {}; echo finished-$((1+1)); cat",
+        file.display()
+    );
+    sat.set_widget_text(DIALOG_COMMAND, &command);
+    sat.activate_widget(DIALOG_SAVE);
+    sat.wait_no_widget(DIALOG_SAVE);
+    let shell = sat.new_shell(1);
+    assert_eq!(sat.grid_size(shell), (GRID.0 as u16, GRID.1 as u16));
+    sat.frame_stats(shell, true);
+    sat.send_text(shell, "\n");
+    check_limits(&sat, shell, "throughput in a command list");
 }
 
 #[test]

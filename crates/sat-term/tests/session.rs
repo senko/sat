@@ -75,14 +75,25 @@ impl Shell {
     }
 
     /// Runs `command` with `SessionOptions::run_in_shell` in bash, with a
-    /// `~/.bashrc` that defines the alias `hello`.
+    /// `~/.bashrc` that defines the alias `hello` and the function `greet`,
+    /// and puts `~/bin` with the program `in-bin` in `PATH`.
     fn run(name: &str, command: &str) -> Self {
         Self::spawn_with(name, |o| {
             let env = o.base_env.as_mut().expect("the test environment");
             let home = env.iter().find(|(k, _)| k == "HOME").expect("HOME");
-            let bashrc = PathBuf::from(&home.1).join(".bashrc");
-            std::fs::write(bashrc, "alias hello='echo hello-from-alias'\n")
-                .expect("write ~/.bashrc");
+            let home = PathBuf::from(&home.1);
+            std::fs::write(
+                home.join(".bashrc"),
+                "alias hello='echo hello-from-alias'\n\
+                 greet() { echo \"$1-from-function\"; }\n\
+                 PATH=~/bin:$PATH\n",
+            )
+            .expect("write ~/.bashrc");
+            std::fs::create_dir_all(home.join("bin")).expect("create ~/bin");
+            // A link to a system program: writing a program and running it
+            // at once can fail with ETXTBSY while another test forks.
+            std::os::unix::fs::symlink("/usr/bin/basename", home.join("bin/in-bin"))
+                .expect("create ~/bin/in-bin");
             env.push(("SHELL".into(), "/bin/bash".into()));
             o.run_in_shell(command);
         })
@@ -288,11 +299,12 @@ fn exit_status_and_eof() {
 fn a_command_runs_as_at_the_prompt_and_the_session_ends_with_it() {
     let mut shell = Shell::run(
         "command",
-        "hello; X='a  b'; echo \"$X\" | tr a-z A-Z && exit 7",
+        "hello; greet hi; in-bin /x/from-path; X='a  b'; echo \"$X\" | tr a-z A-Z && exit 7",
     );
     shell.wait_eof();
-    assert!(shell.has_line("hello-from-alias"), "{}", shell.text());
-    assert!(shell.has_line("A  B"), "{}", shell.text());
+    for line in ["hello-from-alias", "hi-from-function", "from-path", "A  B"] {
+        assert!(shell.has_line(line), "{line}: {}", shell.text());
+    }
     // No prompt, only the output.
     assert!(!shell.text().contains('$'), "{}", shell.text());
     assert_eq!(shell.wait_exit().code(), Some(7));

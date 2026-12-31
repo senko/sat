@@ -911,7 +911,8 @@ The target is small; this section is the record.
    session; the close question; the notice after a command that ended
    soon. GUI tests with local commands (no network, no ssh). Addenda to
    ADR 0007, 0013, 0014 and 0016.
-2. Exit test, maintenance pass on the M10 changes.
+2. (done) Exit test, maintenance pass on the M10 changes (devlog,
+   2026-12-29). Works item 12, the owner check, is open.
 
 ### Works list (confirmed by the owner, 2026-12-29)
 
@@ -974,6 +975,10 @@ The target is small; this section is the record.
   box-drawing characters fill their inner gap with the cell background in
   the text layer, which hides an image below the text there (M9 feature
   2).
+- Speed on slow machines: on an i5-4460 `cat` of 100 MB takes 12 s in the
+  visible tab and 1.2 s in a hidden one (cairo, Xvfb; M10 exit test).
+  Probably the draws leave little time for reads; not measured. Measure
+  with the GL renderer on the desktop first.
 - An application icon (the desktop file uses the generic
   `utilities-terminal` icon).
 - Font size: not saved across restarts; Ctrl+scroll zoom; keypad keys

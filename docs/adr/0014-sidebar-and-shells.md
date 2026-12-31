@@ -288,13 +288,18 @@ runs one is a shell in the model and the sidebar, with these differences:
   this form, for every exit code (ground rules, "Decisions for M10"). The
   notice shows the tab, with its output, behind it, also when the user had
   another tab in the pane; that one comes back when the notice and its tab
-  close. In that case the notice ignores all input for its first second
-  (`IGNORE_INPUT`): a Return that the user types for the other tab must
-  not close it unread. After 5 s or more the tab closes at once.
+  close. After 5 s or more the tab closes at once.
+- **Input of the notice:** a notice ignores all input for its first second
+  (`IGNORE_INPUT`), unless it comes at once over the tab in the pane. A
+  Return that the user types for another tab, for a dialog or for the
+  notice before it must not close it unread.
 - **Start directory:** when the project's directory does not exist, a
   shell starts in `$HOME`, but a command does not start: it could change
   or serve the files there. A message over the pane says so (module
-  `toast`, 5 s).
+  `toast`, 5 s). A directory that the state file loader cannot use (a
+  control character, more than 4096 characters; only possible after an
+  edit by hand) is cleared, and an empty directory means `$HOME`, also
+  for a command.
 - **Foreground program** (ADR 0017 and 0018): bash runs each program of a
   list (`a && b`) as a job, and replaces itself with the last one. The
   end of `a` is not a return to a prompt: sat must not switch the mouse
@@ -306,6 +311,9 @@ runs one is a shell in the model and the sidebar, with these differences:
   and blocked records go (`ssh host; bash` after a dropped connection).
   sat checks this before it reads the PTY: the output that follows can
   come from the last program, which keeps the mouse that it asks for.
+  Without output there is no read: when the last program prints nothing
+  and its tab is in the pane, the mouse reporting of an earlier program
+  stays on until a tab switch.
   After it the usual rules hold, because the command can be a shell with a
   prompt of its own. A shell that never replaces itself (fish) shows no
   "done".

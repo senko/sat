@@ -337,7 +337,9 @@ view methods.
   overlay other than the stack (what is really in the widget tree; a
   toast that is leaving can still be there for the length of its
   animation).
-  See ADR 0011 addendum "the copy notification".
+  See ADR 0011 addendum "the copy notification". Since M10 it reports
+  each short message of the module `toast`, also the one about a command
+  that did not start (ADR 0014).
 
 ## Addendum (2026-12-11): the stored pointer position (M6 maintenance)
 

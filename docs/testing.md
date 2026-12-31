@@ -438,10 +438,13 @@ the command in the project's directory, with the alias; the row label is
 the command, then the title; the edit dialog sets, changes and clears the
 command, blocks Save for an unusable one, and open tabs stay; the first
 tab of a new project; the notice (exit code 0 and others, a signal, a
-program that closes its terminal, Return closes it, its tab with the
-output is behind it, also when another tab was in the pane, and keys typed
-for that tab do not close it); no notice after 5 s (this test takes 6 s),
-after a close by the user and for a plain shell; closing always asks; the
+program that closes its terminal, Return and Escape close it, its tab with
+the output is behind it, also when another tab was in the pane, and keys
+typed for that tab or for the notice before it do not close it); a
+full-screen program (vim); no notice after 5 s (this test takes 6 s),
+after a close by the user and for a plain shell; closing always asks, also
+when the command is a shell at its prompt, and after the command of the
+project was cleared; the
 notice replaces the close question of its tab; the last program of a list
 keeps the mouse, a shell at the end of a list does not get the mouse or
 the "blocked" record of an earlier program, and a hidden list is not
@@ -451,8 +454,8 @@ animations, `gtk-enable-animations=false` in the test's `settings.ini`);
 a command does not start in a directory that does not exist; no terminal,
 dialog or child process is left.
 `crates/sat-term/tests/session.rs` tests `SessionOptions::run_in_shell`
-without a display (alias, exit code, missing program, process name, a
-script as `$SHELL`).
+without a display (alias, function and `PATH` of `~/.bashrc`, exit code,
+missing program, process name, a script as `$SHELL`).
 
 Real keys for a dialog that has just opened: wait for the focus first
 (`wait_focus`; `GtkButton` for the notice, `palette-text` for the
@@ -883,6 +886,16 @@ random pixels for information) while the visible shell prints a line
 every 10 ms. sat logs every PTY read that holds the main thread 10 ms or
 more (`RUST_LOG=sat::terminal=debug`); the longest such read and the
 longest gap between draws of the visible view must stay within 100 ms.
+One case for M10 works item 11, `cat_of_the_corpus_in_a_command_list_...`:
+the first program of a project's command list writes the corpus, while sat
+checks before each read whether the last program has started (the limits
+of the first case).
+
+The limits belong to the machine of the M1 survey (i5-13500). On a slower
+one, compare with a build of the commit before the change (in the review
+worktree), in turn and with both orders: on an i5-4460 with 4 cores the
+corpus takes about 13 s, before M10 too (devlog, 2026-12-29).
+
 Run one with a name filter after `--test-threads=1`, for example
 `ctrl_held`, `osc8` or `pi_images`. The
 test uses the cairo renderer;

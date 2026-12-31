@@ -51,7 +51,11 @@ without a display (ground rules, requirement 14).
   drains the events, and reaps the child with a child watch. Dropping a
   session closes the PTY (the child gets SIGHUP) and reaps a child that
   has exited, unless the caller reaps it itself
-  (`leave_reaping_to_caller`, the GUI). `Session::program` is the program
+  (`leave_reaping_to_caller`, the GUI). `SessionOptions::run_in_shell`
+  makes the shell run a command (ADR 0007 addendum "project command");
+  `Session::child_replaced` tells whether that shell has replaced itself
+  with the command's last program, and `Session::child_name` names the
+  child as it is now (both read `/proc`). `Session::program` is the program
   that runs (the GUI's shell row name); `Session::foreground_job` names a
   program other than the shell in the foreground (`tcgetpgrp` on the PTY
   and a `/proc` read, for the close confirmation); `Session::program_running`
@@ -191,9 +195,9 @@ No GTK, no environment reads except the path helpers. ADR 0012 (config),
 - `app.rs` ([ADR 0014](adr/0014-sidebar-and-shells.md)): `App` owns the
   window (header bar, `GtkPaned` with the sidebar and an
   `AdwToastOverlay` around the `GtkStack` of the views; the overlay shows
-  the copy notification, ADR 0011), the `sat_core::model::Model` (the source of truth for projects, shells and
-  order), a map from shell IDs to views, titles and program names, the
-  visible shell and the state writer. New project, new shell (in the
+  short messages, module `toast`), the `sat_core::model::Model` (the source
+  of truth for projects, shells and order), a map from shell IDs to views,
+  titles and program names, the visible shell and the state writer. New project, new shell (in the
   project directory, else `$HOME`; at the pane's grid size), show a shell,
   shell end (`Model::shell_after_removal` picks the next shell; else the
   "No shell open" status page), the window title (visible shell's title,

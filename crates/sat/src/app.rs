@@ -135,7 +135,7 @@ pub(crate) struct App {
     window: adw::ApplicationWindow,
     paned: gtk::Paned,
     stack: gtk::Stack,
-    /// Around the stack: shows the copy notification.
+    /// Around the stack: shows short messages ([`toast`]).
     toasts: adw::ToastOverlay,
     sidebar: Sidebar,
     model: RefCell<Model>,
@@ -241,8 +241,8 @@ impl App {
     }
 
     /// The texts of the labels under the children of the toast overlay
-    /// other than the stack: what the user sees as the copy notification.
-    /// For the automation interface.
+    /// other than the stack: the short messages that the user sees
+    /// ([`toast`]). For the automation interface.
     pub(crate) fn toast_texts(&self) -> Vec<String> {
         let mut texts = Vec::new();
         let mut child = self.toasts.first_child();
@@ -347,26 +347,20 @@ impl App {
 
     /// Opens a shell at the end of `project`, in the project's directory and
     /// with the project's command, if any, and shows it with the focus. A
-    /// command does not start when the directory does not exist: a message
-    /// says so.
+    /// command does not start when the directory does not exist
+    /// ([`App::check_command_dir`]).
     pub(crate) fn new_shell(self: &Rc<Self>, project: ProjectId) -> anyhow::Result<ShellId> {
-        let (id, dir, command) = {
-            let mut model = self.model.borrow_mut();
-            let (dir, command) = model
-                .project(project)
-                .map(|p| (p.dir.clone(), p.command.clone()))
-                .ok_or_else(|| anyhow!("no project with ID {project}"))?;
-            let command = (!command.is_empty()).then_some(command);
-            if command.is_some() && !dir.is_empty() && !is_start_dir(&dir) {
-                // Not in the home directory, as a shell: the command can
-                // change or serve the files of the directory it is in.
-                let dir = command_end::shorten(&dir);
-                let text = format!("Command not started: \"{dir}\" does not exist");
-                toast::show(&self.toasts, &text, NOT_STARTED_SECONDS);
-                return Err(anyhow!(text));
-            }
-            (model.add_shell(project)?, dir, command)
-        };
+        let (dir, command) = self
+            .model
+            .borrow()
+            .project(project)
+            .map(|p| (p.dir.clone(), p.command.clone()))
+            .ok_or_else(|| anyhow!("no project with ID {project}"))?;
+        let command = (!command.is_empty()).then_some(command);
+        if command.is_some() {
+            self.check_command_dir(&dir)?;
+        }
+        let id = self.model.borrow_mut().add_shell(project)?;
         let cwd = start_dir(&dir, &self.home);
         // The shell starts at the size of the pane, so that it is not
         // resized (SIGWINCH) right after its start.
@@ -401,6 +395,24 @@ impl App {
         self.show_shell(id, true);
         log::debug!("shell {id} started in project {project}");
         Ok(id)
+    }
+
+    /// An error, and a message in the window, when the project's directory
+    /// `dir` is set but does not exist. A command then does not start: not
+    /// in the home directory, as a shell, because it can change or serve
+    /// the files of the directory it is in.
+    fn check_command_dir(&self, dir: &str) -> anyhow::Result<()> {
+        if dir.is_empty() || is_start_dir(dir) {
+            return Ok(());
+        }
+        // The reason comes first: the message has one line, and a long
+        // directory is cut at its end.
+        let text = format!(
+            "Command not started, no such directory: {}",
+            command_end::shorten(dir)
+        );
+        toast::show(&self.toasts, &text, NOT_STARTED_SECONDS);
+        Err(anyhow!(text))
     }
 
     /// Shows `shell` in the pane and selects its row; with `focus`, its

@@ -1292,6 +1292,15 @@ impl Sat {
             .collect()
     }
 
+    /// The label of the sidebar row with the widget name `name`.
+    pub(crate) fn row_label(&self, name: &str) -> String {
+        self.sidebar_rows()
+            .into_iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("no row {name}"))
+            .label
+    }
+
     /// The widget names of [`Sat::sidebar_rows`].
     pub(crate) fn row_names(&self) -> Vec<String> {
         self.sidebar_rows().into_iter().map(|r| r.name).collect()
@@ -2030,7 +2039,8 @@ impl Sat {
         self.try_clipboard_text(which).expect("ClipboardText")
     }
 
-    /// `Notification()`: the text of the copy notification that shows now
+    /// `Notification()`: the text of the short message that shows now, for
+    /// example the copy notification
     /// (sat's bookkeeping; empty for none) and the texts of the labels that
     /// the toast overlay shows around the terminal pane.
     pub(crate) fn notification(&self) -> (String, Vec<String>) {

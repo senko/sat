@@ -3,6 +3,56 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-29: M10 feature 2, maintenance pass and exit test
+
+One read-only reviewer went through the M10 diff (d7bfa57..effd04a),
+mapped the works list to its tests and read the code that was written
+after the code review of feature 1.
+
+- Bug fixed: a notice that opened when another notice or a dialog closed
+  took input at once when its tab was then in the pane, so a double Return
+  closed it unread. Now a notice ignores input for its first second unless
+  it comes at once over the tab in the pane (ADR 0014). The new test fails
+  without the fix.
+- The message about a command that did not start names the reason first
+  ("Command not started, no such directory: ..."): it has one line, and a
+  long directory is cut at its end.
+- Two limits documented in ADR 0014, not fixed: a last program that prints
+  nothing leaves the mouse reporting of an earlier one on until a tab
+  switch; a directory that the state file loader clears means `$HOME`,
+  also for a command.
+- Maintenance: `App::new_shell` shows no message while it holds the model
+  (`App::check_command_dir`); `Sat::row_label` replaces two copies in the
+  tests; architecture.md, ADR 0009 and comments name the new functions and
+  the `toast` module.
+- Tests for works items without one: a function and `PATH` of
+  `~/.bashrc`, a full-screen program (item 4); a tab whose project lost
+  its command (item 5); Escape closes the notice (item 7); a close of a
+  command that is an idle shell (item 8).
+- Throughput (works item 11), release, Xvfb, cairo. These runs were on
+  another machine than all earlier ones: an i5-4460 with 4 cores and
+  16 GB, not the i5-13500 of the M1 survey. The limit of 3.0 s does not
+  hold there, before M10 either, so the runs are a comparison:
+
+| 100 MB corpus | Runs | Longest gap |
+|---|---|---|
+| d7bfa57 (before M10) | 12.6, 13.0, 12.5, 12.9 s | 50 ms |
+| effd04a (feature 1) | 12.2, 13.5, 13.7, 13.3, 13.2 s | 103 ms |
+| This commit | 12.9, 12.2 s | 51 ms |
+| This commit, in a command list (new case) | 13.7, 13.1 s | 64 ms |
+
+- M10 does not change the corpus time beyond the differences between
+  builds. A command list costs about 7 % (one `/proc` read for each read
+  of the PTY). All gaps are within the limit of 150 ms. The case with Ctrl
+  held took 24.3 s and the OSC 8 stream 6.5 s (one run each on effd04a).
+  The limits themselves were not checked for M10: that needs the
+  i5-13500.
+- Found: on this machine the visible corpus takes ten times as long as
+  the hidden one (12 s and 1.2 s). Backlog.
+- All check steps pass on the final code: 834 tests, no failure (three
+  parallel lanes).
+- Next: the owner check (works item 12) and the acceptance of M10.
+
 ## 2026-12-29: M10 feature 1, project command
 
 The owner asked for a command per project that runs instead of the default
