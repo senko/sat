@@ -877,7 +877,7 @@ ground rules ("Decisions for M9").
     the file, temporary file and shared memory media.
 14. The M1 to M8 works lists still hold.
 
-## M10: T10, project command (in progress)
+## M10: T10, project command (done, accepted by the owner 2026-12-31)
 
 The owner's request (2026-12-28): a project can have a command that runs
 instead of the default shell. Empty (the default) means the behaviour of
@@ -912,7 +912,7 @@ The target is small; this section is the record.
    soon. GUI tests with local commands (no network, no ssh). Addenda to
    ADR 0007, 0013, 0014 and 0016.
 2. (done) Exit test, maintenance pass on the M10 changes (devlog,
-   2026-12-29). Works item 12, the owner check, is open.
+   2026-12-29). Works item 12, the owner check, passed (2026-12-31).
 
 ### Works list (confirmed by the owner, 2026-12-29)
 
@@ -945,7 +945,8 @@ The target is small; this section is the record.
 10. Not in M10: a second command per project, a plain shell in a project
     that has a command, the command in the palette rows, a restart key.
 11. The M1 to M9 works lists still hold.
-12. **Owner check:** daily use with the owner's own commands.
+12. **Owner check:** daily use with the owner's own commands. (Passed,
+    2026-12-31.)
 
 ## Backlog
 

@@ -3,6 +3,15 @@
 Newest entries first. One entry per commit or working session: what
 changed, why, and what is next.
 
+## 2026-12-31: M10 accepted
+
+- The owner confirmed the project command (works item 12) and accepted
+  M10. No details reported. T10 is done; M10 is closed.
+- Open: the throughput limits were not checked for M10 on the i5-13500
+  that they belong to (entry below). In the backlog: the slow output of a
+  visible tab on the i5-4460.
+- Next: the owner chooses the next target.
+
 ## 2026-12-29: M10 feature 2, maintenance pass and exit test
 
 One read-only reviewer went through the M10 diff (d7bfa57..effd04a),

@@ -281,3 +281,4 @@ repository. Read them before you start work. The product requirements
 - Closing a tab while its command runs always asks first.
 - No way to open a plain shell in a project that has a command.
 - The M10 works list is confirmed (docs/roadmap.md).
+- M10 is accepted (T10 done, 2026-12-31).
